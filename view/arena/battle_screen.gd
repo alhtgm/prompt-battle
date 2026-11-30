@@ -417,7 +417,8 @@ func refresh() -> void:
 			state += "　自爆まで %.1f 秒！" % float(r.get("fuse"))
 		if float(r.get("burn_t")) > 0.0:
 			state += "　火傷 %.1f 秒" % float(r.get("burn_t"))
-		side_names[i].text = "%s　HP %d / %d" % [r.name, roundi(r.hp), roundi(r.max_hp)]
+		side_names[i].text = "%s　HP %d / %d%s" % [r.name, roundi(r.hp), roundi(r.max_hp),
+			"（無限）" if "invincible" in sim and sim.invincible[i] else ""]
 		side_bars[i].max_value = r.max_hp
 		side_bars[i].value = r.hp
 		side_intents[i].text = "方針：%s" % state
