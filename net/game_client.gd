@@ -1,4 +1,5 @@
 # 通信対戦のクライアント。サーバーにつなぎ、届いた状態を試合の写し（RemoteSession）に当てはめる。
+# つなぐ先が ws:// か wss:// で始まれば WebSocket、そうでなければ ENet でつなぐ（net/transport.gd）。
 # 自分の機体の頭脳（本番のLLMか仮の頭脳）はこのPCで動かし、サーバーからの問い合わせに答えを返す。
 extends Node
 
@@ -6,6 +7,7 @@ const GameData := preload("res://core/game_data.gd")
 const Rng := preload("res://core/rng.gd")
 const Protocol := preload("res://net/protocol.gd")
 const RemoteSession := preload("res://net/remote_session.gd")
+const Transport := preload("res://net/transport.gd")
 
 enum Status { CONNECTING, LOBBY, MATCH, CLOSED }
 
@@ -23,9 +25,11 @@ var is_leader: bool = false
 var session: RemoteSession = null
 ## サーバーから最後に届いた、操作の間違い
 var last_op_error: String = ""
+## マッチングで受け取ったチケット（Cloud Run の形）。空なら hello に入れない。つながる前に入れる
+var ticket: String = ""
 
 var _mp: SceneMultiplayer
-var _peer: ENetMultiplayerPeer
+var _transport := Transport.new()
 var _brains: Dictionary = {}  # key → 頭脳
 var _brain_round: Dictionary = {}  # key → ラウンド
 
@@ -34,13 +38,12 @@ func connect_to(game_data: GameData, game_agents: RefCounted, host: String, port
 	data = game_data
 	agents = game_agents
 	my_name = player_name
-	_peer = ENetMultiplayerPeer.new()
-	var err: Error = _peer.create_client(host, port)
+	var err: Error = _transport.connect_to(host, port)
 	if err != OK:
-		_close("つなげない（%d）" % err)
+		_close(_transport.error_text)
 		return err
 	_mp = SceneMultiplayer.new()
-	_mp.multiplayer_peer = _peer
+	_mp.multiplayer_peer = _transport.peer
 	_mp.connected_to_server.connect(_on_connected)
 	_mp.connection_failed.connect(func() -> void: _close("サーバーにつながらなかった"))
 	_mp.server_disconnected.connect(func() -> void: _close("サーバーとの接続が切れた"))
@@ -65,7 +68,10 @@ func send(type: String, payload: Dictionary) -> void:
 
 
 func _on_connected() -> void:
-	send(Protocol.HELLO, {"version": Protocol.VERSION, "name": my_name})
+	var hello: Dictionary = {"version": Protocol.VERSION, "name": my_name}
+	if not ticket.is_empty():
+		hello["ticket"] = ticket  # 任意の項目なので、Protocol.VERSION は変えない
+	send(Protocol.HELLO, hello)
 
 
 func _on_packet(_from: int, packet: PackedByteArray) -> void:
@@ -135,13 +141,11 @@ func _close(why: String) -> void:
 	reason = why
 	session = null
 	_brains.clear()
-	if _peer != null:
-		_peer.close()
+	_transport.close()
 
 
 func _exit_tree() -> void:
-	if _peer != null:
-		_peer.close()
+	_transport.close()
 
 
 static func _dict(v: Variant) -> Dictionary:

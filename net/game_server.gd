@@ -1,6 +1,7 @@
 # 通信対戦のサーバー。画面なしで動き、試合（MatchSession）を計算して、各クライアントに見てよい分だけの状態を送る。
-# 待合室（最初に入った人が開始できる）→ 試合 → 最終順位 → 待合室、を繰り返す。足りない人数はCPUで埋める。
-# 接続が切れた人は、その機体とプロンプトのままCPUが引き継ぐ。同じ名前で入り直せば操作を取り戻せる。
+# 通信は ENet か WebSocket（net/transport.gd）。入れる人・始め方・終わったあとの動きは、置き場所の部品（net/hosting/）が決める。
+# 今の形（local_host）は、待合室（最初に入った人が開始できる）→ 試合 → 最終順位 → 待合室、を繰り返す。足りない人数はCPUで埋める。
+# 接続が切れた人は、その機体とプロンプトのままCPUが引き継ぐ。同じ名前（Cloud Run の形ではチケット）で入り直せば操作を取り戻せる。
 extends Node
 
 const GameData := preload("res://core/game_data.gd")
@@ -8,6 +9,8 @@ const MatchSession := preload("res://core/match_session.gd")
 const Protocol := preload("res://net/protocol.gd")
 const NetAgents := preload("res://net/net_agents.gd")
 const RemoteBrain := preload("res://net/remote_brain.gd")
+const Transport := preload("res://net/transport.gd")
+const LocalHost := preload("res://net/hosting/local_host.gd")
 
 const MAX_NAME: int = 16
 
@@ -21,9 +24,16 @@ var lobby: Array[Dictionary] = []
 var peer_of: Dictionary = {}
 var player_of: Dictionary = {}
 var last_error: String = ""
+## 通信の形（Transport.ENET か Transport.WEBSOCKET）と、WebSocket で待ち受けるアドレス。start の前に決める
+var transport_mode: String = Transport.ENET
+var bind_address: String = "*"
+## 置き場所の部品（net/hosting/）。start の前に入れなければ今の形（local_host）
+var hosting: Node = null
 
 var _mp: SceneMultiplayer
-var _peer: ENetMultiplayerPeer
+var _transport := Transport.new()
+## 入り直しの鍵（プレイヤーID → 名前かチケット。置き場所の部品が決める）
+var _key_of: Dictionary = {}
 var _online: Dictionary = {}
 var _brains: Dictionary = {}
 var _next_key: int = 1
@@ -39,13 +49,20 @@ var _last_sent: Dictionary = {}
 func start(game_data: GameData, port: int) -> Error:
 	data = game_data
 	_online = data.rules["online"]
-	_peer = ENetMultiplayerPeer.new()
-	var err: Error = _peer.create_server(port, int(data.rule("players")))
+	var err: Error = _transport.listen(transport_mode, port, int(data.rule("players")), bind_address)
 	if err != OK:
-		last_error = "ポート %d で待ち受けられない（%d）" % [port, err]
+		last_error = _transport.error_text
 		return err
+	if hosting == null:
+		hosting = LocalHost.new()
+	hosting.server = self
+	if hosting.get_parent() == null:
+		hosting.name = "Hosting"
+		add_child(hosting)
 	_mp = SceneMultiplayer.new()
-	_mp.multiplayer_peer = _peer
+	# クライアントどうしのやり取りは使わない（いつもサーバーとだけ話す）。ほかの人の出入りの知らせも送らない
+	_mp.server_relay = false
+	_mp.multiplayer_peer = _transport.peer
 	_mp.peer_connected.connect(_on_connected)
 	_mp.peer_disconnected.connect(_on_disconnected)
 	_mp.peer_packet.connect(_on_packet)
@@ -54,8 +71,7 @@ func start(game_data: GameData, port: int) -> Error:
 
 
 func stop() -> void:
-	if _peer != null:
-		_peer.close()
+	_transport.close()
 
 
 func _exit_tree() -> void:
@@ -111,7 +127,7 @@ func _on_packet(peer_id: int, packet: PackedByteArray) -> void:
 		Protocol.HELLO:
 			_on_hello(peer_id, msg)
 		Protocol.START:
-			if session == null and not lobby.is_empty() and int(lobby[0]["peer"]) == peer_id:
+			if session == null and not lobby.is_empty() and int(lobby[0]["peer"]) == peer_id and hosting.allows_manual_start():
 				_start_match()
 		Protocol.DRAFT_PICK:
 			_op(peer_id, func(pid: int) -> String: return session.draft_pick(pid, _dict(msg.get("picks"))))
@@ -139,17 +155,22 @@ func _on_hello(peer_id: int, msg: Dictionary) -> void:
 	if int(msg.get("version", 0)) != Protocol.VERSION:
 		_reject(peer_id, "ゲームの版が違う（サーバー %d / あなた %d）" % [Protocol.VERSION, int(msg.get("version", 0))])
 		return
+	var refused: String = hosting.check_join(msg)
+	if not refused.is_empty():
+		_reject(peer_id, refused)
+		return
 	var name: String = str(msg.get("name", "")).strip_edges().left(MAX_NAME)
 	if name.is_empty():
 		name = "プレイヤー"
 	if session != null:
-		# 試合中：同じ名前で切れていた人なら、その席に戻す
+		# 試合中：同じ鍵（名前かチケット）で切れていた人なら、その席に戻す
+		var key: String = hosting.seat_key(name, msg)
 		for p: Variant in session.players:
-			if p.name == name and peer_of.has(p.id) and int(peer_of[p.id]) == 0 and p.alive:
+			if _key_of.get(p.id, "") == key and peer_of.has(p.id) and int(peer_of[p.id]) == 0 and p.alive:
 				peer_of[p.id] = peer_id
 				player_of[peer_id] = p.id
 				p.is_human = true
-				_send(peer_id, Protocol.WELCOME, {"name": name})
+				_send(peer_id, Protocol.WELCOME, {"name": p.name})
 				_last_sent.erase(peer_id)
 				return
 		_reject(peer_id, "試合中なので入れない")
@@ -160,14 +181,23 @@ func _on_hello(peer_id: int, msg: Dictionary) -> void:
 	for e: Dictionary in lobby:
 		if e["name"] == name:
 			name = "%s%d" % [name, lobby.size() + 1]
-	lobby.append({"peer": peer_id, "name": name})
+	lobby.append({"peer": peer_id, "name": name, "key": hosting.seat_key(name, msg)})
 	_send(peer_id, Protocol.WELCOME, {"name": name})
 	_broadcast_lobby()
 
 
 func _reject(peer_id: int, reason: String) -> void:
 	_send(peer_id, Protocol.REJECT, {"reason": reason})
-	_peer.get_peer(peer_id).peer_disconnect_later()
+	if not _transport.kick_drops_unsent():
+		_transport.kick(peer_id)
+		return
+	# すぐ切ると理由が届かないので、少し待ってから切る（たいていは理由を受け取った相手が先に切る）
+	get_tree().create_timer(Transport.KICK_DELAY_SEC).timeout.connect(_kick_if_still_here.bind(peer_id))
+
+
+func _kick_if_still_here(peer_id: int) -> void:
+	if _mp != null and _mp.get_peers().has(peer_id):
+		_transport.kick(peer_id)
 
 
 func _op(peer_id: int, action: Callable) -> void:
@@ -192,9 +222,11 @@ func _start_match() -> void:
 		cpu += 1
 	peer_of.clear()
 	player_of.clear()
+	_key_of.clear()
 	for i: int in lobby.size():
 		peer_of[i] = int(lobby[i]["peer"])
 		player_of[int(lobby[i]["peer"])] = i
+		_key_of[i] = str(lobby[i].get("key", lobby[i]["name"]))
 	_brains.clear()
 	session = MatchSession.new(data, Time.get_ticks_usec() % 1000000 + 1, setup, NetAgents.new(self))
 	_shown_phase = ""
@@ -202,13 +234,23 @@ func _start_match() -> void:
 	_broadcast_lobby()
 
 
+## 置き場所の部品から、今の待合室の人で試合を始める（手動で開始しない形のため）
+func start_match_now() -> void:
+	if session == null and not lobby.is_empty():
+		_start_match()
+
+
+## 試合を終える。置き場所の部品がサーバーごと終える形なら、そのあと終える
 func _back_to_lobby() -> void:
 	session = null
 	peer_of.clear()
 	player_of.clear()
+	_key_of.clear()
 	_brains.clear()
 	_last_sent.clear()
 	_broadcast_lobby()
+	if hosting.ends_after_match():
+		hosting.finish()
 
 
 func _process(delta: float) -> void:

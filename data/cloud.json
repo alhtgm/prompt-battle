@@ -1,0 +1,13 @@
+{
+  "_notes": {
+    "about": "Cloud Run で動かすときの値（設計は server/docs/）。server は試合サーバー（net/hosting/cloudrun_host.gd）が使う",
+    "server.join_wait_sec": "最初の1人が入ってから、チケットの人が全員そろうのを待つ上限（秒）。過ぎたら今いる人で始め、空き席は CPU",
+    "server.idle_quit_sec": "誰も来ないまま、試合サーバーを終えるまでの時間（秒）",
+    "server.bind_address": "WebSocket で待ち受けるアドレス。Cloud Run の中では game-host が中継するので 127.0.0.1"
+  },
+  "server": {
+    "join_wait_sec": 15,
+    "idle_quit_sec": 120,
+    "bind_address": "127.0.0.1"
+  }
+}
