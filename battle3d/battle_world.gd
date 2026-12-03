@@ -1,18 +1,39 @@
-# 3Dのバトル1試合の世界（docs/design-3d.md「全体構成」）。ステージの当たり判定と機体を置き、操縦の入力を受け取る。
-# 段階1では地形と機体だけ。HP・武器・決着は段階2から足す。画面は持たない（view/arena3d/ が読んで描く）。
+# 3Dのバトル1試合の世界（docs/design-3d.md「全体構成」「決着」）。ステージの当たり判定と機体を置き、操縦の入力を受け取り、
+# 物理の刻みごとにルール（体当たりのダメージ、起き上がり、詰まりの押し離し、決着）を進める。画面は持たない（view/arena3d/ が読んで描く）。
 extends Node3D
 
 const Data3D := preload("res://battle3d/data3d.gd")
 const StageBuilder := preload("res://battle3d/stage_builder.gd")
 const RobotBody := preload("res://battle3d/robot_body.gd")
+const RobotRules := preload("res://battle3d/robot_rules.gd")
+
+const REASON_FALL: String = "fall"
+const REASON_DESTROYED: String = "destroyed"
+const REASON_TIME: String = "time"
 
 var data: Data3D
 var stage: Dictionary = {}
 var robots: Array[RobotBody] = []
+var rules: Array[RobotRules] = []
 var stage_bodies: Array[StaticBody3D] = []
 
+## 試合の経過時間（秒）と制限時間
+var time: float = 0.0
+var time_limit: float = 0.0
+var over: bool = false
+## 決着：{"winner": 0 / 1 / -1（引き分け）, "reason": REASON_*, "t": 秒}
+var result: Dictionary = {}
+## 起きたことの記録（古い順）。画面は読んだところまでを覚えておき、増えた分だけ使う
+## {"type": "ram", "t", "pos", "speed", "power", "damage": [0への, 1への]} / {"type": "self_right", "robot"} /
+## {"type": "unstick", "pos"} / {"type": "over", "winner", "reason"}
+var log: Array[Dictionary] = []
 
-## ステージを組み立て、出る位置に robot_count 体の機体を置く（最大2体）
+## 直前の刻みの前の速さ（体当たりの強さを、ぶつかって速さが変わる前の値で測るため）
+var _pre_vel: Array[Vector3] = []
+var _stuck_t: float = 0.0
+
+
+## ステージを組み立て、出る位置に robot_count 体の機体を置く（最大2体）。試合のルールは2体のときだけ進む
 func setup(game_data: Data3D, stage_id: String, robot_count: int = 2) -> void:
 	data = game_data
 	stage = data.get_stage(stage_id)
@@ -25,11 +46,30 @@ func setup(game_data: Data3D, stage_id: String, robot_count: int = 2) -> void:
 		r.setup(data.robot_cfg(), float(data.cfg["gravity"]))
 		add_child(r)
 		robots.append(r)
+		rules.append(RobotRules.new())
+		_pre_vel.append(Vector3.ZERO)
+		r.body_entered.connect(_on_robot_contact.bind(i))
+	restart()
+
+
+## 試合を最初からにする（機体を出る位置へ戻し、HPと時間を戻す）
+func restart() -> void:
+	time = 0.0
+	time_limit = float(_match()["time_limit_sec"])
+	over = false
+	result = {}
+	log.clear()
+	_stuck_t = 0.0
+	for i: int in robots.size():
+		rules[i].reset(float(data.robot_cfg()["max_hp"]))
+		robots[i].disabled = false
 		reset_robot(i)
 
 
-## 操縦の入力を入れる（手動運転もCPUもここを通す）
+## 操縦の入力を入れる（手動運転もCPUもここを通す）。試合が終わったあとは効かない
 func set_control(i: int, steer: float, throttle: float) -> void:
+	if over:
+		return
 	robots[i].steer = clampf(steer, -1.0, 1.0)
 	robots[i].throttle = clampf(throttle, -1.0, 1.0)
 
@@ -43,19 +83,170 @@ func reset_robot(i: int) -> void:
 ## 機体を地面の高さ ground に置く。facing_deg は +x から +z へ回る向き（stages3d.json と同じ）
 func place_robot(i: int, ground: Vector3, facing_deg: float) -> void:
 	var r: RobotBody = robots[i]
-	var xform := Transform3D(Basis(Vector3.UP, -deg_to_rad(facing_deg)),
-		ground + Vector3(0, r.rest_height(), 0))
-	r.global_transform = xform
-	r.linear_velocity = Vector3.ZERO
-	r.angular_velocity = Vector3.ZERO
 	r.steer = 0.0
 	r.throttle = 0.0
-	# 物理の側の位置もすぐに合わせる（次の刻みを待たずに置き直す）
-	PhysicsServer3D.body_set_state(r.get_rid(), PhysicsServer3D.BODY_STATE_TRANSFORM, xform)
-	PhysicsServer3D.body_set_state(r.get_rid(), PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, Vector3.ZERO)
-	PhysicsServer3D.body_set_state(r.get_rid(), PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, Vector3.ZERO)
+	_teleport(r, Transform3D(Basis(Vector3.UP, -deg_to_rad(facing_deg)), ground + Vector3(0, r.rest_height(), 0)))
 
 
 ## 機体が落下線より下にいるか
 func has_fallen(i: int) -> bool:
 	return robots[i].global_position.y < float(data.cfg["fall_y"])
+
+
+func time_left() -> float:
+	return maxf(0.0, time_limit - time)
+
+
+# ---- 刻みごとのルール ----
+
+func _physics_process(delta: float) -> void:
+	for i: int in robots.size():
+		_pre_vel[i] = robots[i].linear_velocity
+	if robots.size() < 2 or over:
+		return
+	time += delta
+	for i: int in 2:
+		rules[i].ram_cd = maxf(0.0, rules[i].ram_cd - delta)
+		_self_right(i, delta)
+	_unstick(delta)
+	_check_over()
+
+
+## ひっくり返ったまま決まった時間がたったら、その場でまっすぐに戻す
+func _self_right(i: int, delta: float) -> void:
+	var r: RobotBody = robots[i]
+	var cfg: Dictionary = _match()["self_right"]
+	var angle: float = rad_to_deg(acos(clampf(r.global_transform.basis.y.normalized().dot(Vector3.UP), -1.0, 1.0)))
+	if angle <= float(cfg["angle_deg"]) or has_fallen(i):
+		rules[i].flip_t = 0.0
+		return
+	rules[i].flip_t += delta
+	if rules[i].flip_t < float(cfg["sec"]):
+		return
+	rules[i].flip_t = 0.0
+	# 向きは、鼻先を上から見た向きのまま残す（鼻先が真上・真下なら、横の向きから決める）
+	var b: Basis = r.global_transform.basis
+	var f := Vector3(b.x.x, 0, b.x.z)
+	if f.length_squared() < 0.01:
+		var s := Vector3(b.z.x, 0, b.z.z)
+		f = Vector3(s.z, 0, -s.x)  # 横（+z）から見た前（+x）
+	var th: float = atan2(f.z, f.x)
+	var pos: Vector3 = r.global_position + Vector3(0, float(cfg["lift"]), 0)
+	_teleport(r, Transform3D(Basis(Vector3.UP, -th), pos))
+	log.append({"type": "self_right", "t": time, "robot": i})
+
+
+## 2体が触れ合ったまま、どちらもほとんど動かない状態が続いたら、押し離す
+func _unstick(delta: float) -> void:
+	var cfg: Dictionary = _match()["stuck"]
+	var a: RobotBody = robots[0]
+	var b: RobotBody = robots[1]
+	var slow: float = float(cfg["speed"])
+	var touching: bool = a.get_colliding_bodies().has(b)
+	if not touching or _flat(a.linear_velocity).length() >= slow or _flat(b.linear_velocity).length() >= slow:
+		_stuck_t = 0.0
+		return
+	_stuck_t += delta
+	if _stuck_t < float(cfg["sec"]):
+		return
+	_stuck_t = 0.0
+	var dir: Vector3 = _flat(b.global_position - a.global_position)
+	dir = dir.normalized() if dir.length_squared() > 1e-6 else Vector3.RIGHT
+	var push: float = float(cfg["push_speed"])
+	a.linear_velocity -= dir * push
+	b.linear_velocity += dir * push
+	log.append({"type": "unstick", "t": time, "pos": (a.global_position + b.global_position) * 0.5})
+
+
+func _check_over() -> void:
+	var fell: Array[bool] = [has_fallen(0), has_fallen(1)]
+	if fell[0] or fell[1]:
+		_finish(-1 if fell[0] and fell[1] else (1 if fell[0] else 0), REASON_FALL)
+		return
+	var dead: Array[bool] = [rules[0].hp <= 0.0, rules[1].hp <= 0.0]
+	if dead[0] or dead[1]:
+		_finish(-1 if dead[0] and dead[1] else (1 if dead[0] else 0), REASON_DESTROYED)
+		return
+	if time >= time_limit:
+		var r0: float = rules[0].hp_ratio()
+		var r1: float = rules[1].hp_ratio()
+		var winner: int = -1
+		if absf(r0 - r1) >= float(_match()["draw_hp_ratio_diff"]):
+			winner = 0 if r0 > r1 else 1
+		_finish(winner, REASON_TIME)
+
+
+func _finish(winner: int, reason: String) -> void:
+	over = true
+	result = {"winner": winner, "reason": reason, "t": time}
+	for r: RobotBody in robots:
+		r.steer = 0.0
+		r.throttle = 0.0
+	if reason == REASON_DESTROYED:
+		for i: int in 2:
+			robots[i].disabled = rules[i].hp <= 0.0
+	log.append({"type": "over", "t": time, "winner": winner, "reason": reason})
+
+
+# ---- 体当たり ----
+
+## 機体が何かに触れ始めたとき。相手の機体なら、ぶつかる前の速さで体当たりのダメージを決める
+func _on_robot_contact(other: Node, i: int) -> void:
+	if i != 0 or robots.size() < 2 or other != robots[1] or over:
+		return  # 2体の組は、0番の側の知らせだけで1回数える
+	var a: RobotBody = robots[0]
+	var b: RobotBody = robots[1]
+	var ram: Dictionary = data.cfg["ram"]
+	var n: Vector3 = b.global_position - a.global_position
+	n = n.normalized() if n.length_squared() > 1e-6 else Vector3.RIGHT
+	var speed: float = (_pre_vel[0] - _pre_vel[1]).dot(n)
+	var min_speed: float = float(ram["min_speed"])
+	if speed <= min_speed or rules[0].ram_cd > 0.0 or rules[1].ram_cd > 0.0:
+		return
+	var cd: float = float(ram["cooldown_sec"])
+	rules[0].ram_cd = cd
+	rules[1].ram_cd = cd
+	var base: float = (speed - min_speed) * float(ram["damage_coef"])
+	var tot: float = a.mass + b.mass
+	var to_b: float = _damage(1, 0, base * (a.mass / tot) * 2.0, a.global_position)
+	var to_a: float = _damage(0, 1, base * (b.mass / tot) * 2.0, b.global_position)
+	log.append({"type": "ram", "t": time, "pos": (a.global_position + b.global_position) * 0.5, "speed": speed,
+		"power": clampf(speed / float(ram["impact_full_speed"]), 0.0, 1.0), "damage": [to_a, to_b]})
+
+
+## victim に amount のダメージ（全体の倍率と、後ろから受けたときの倍率をかける）。入った量を返す
+func _damage(victim: int, attacker: int, amount: float, from: Vector3) -> float:
+	if amount <= 0.0:
+		return 0.0
+	var ram: Dictionary = data.cfg["ram"]
+	var r: RobotBody = robots[victim]
+	var fwd: Vector3 = _flat(r.global_transform.basis.x)
+	var to_from: Vector3 = _flat(from - r.global_position)
+	var mult: float = float(ram["damage_scale"])
+	if fwd.length_squared() > 1e-6 and to_from.length_squared() > 1e-6 \
+			and rad_to_deg(fwd.angle_to(to_from)) > float(ram["back_angle_deg"]):
+		mult *= float(ram["back_mult"])
+	var dmg: float = minf(amount * mult, rules[victim].hp)
+	rules[victim].hp -= dmg
+	rules[attacker].dealt += dmg
+	return dmg
+
+
+# ---- 手伝い ----
+
+func _match() -> Dictionary:
+	return data.cfg["match"]
+
+
+static func _flat(v: Vector3) -> Vector3:
+	return Vector3(v.x, 0, v.z)
+
+
+## 物理の体を、次の刻みを待たずに置き直す（止めて）
+static func _teleport(r: RobotBody, xform: Transform3D) -> void:
+	r.global_transform = xform
+	r.linear_velocity = Vector3.ZERO
+	r.angular_velocity = Vector3.ZERO
+	PhysicsServer3D.body_set_state(r.get_rid(), PhysicsServer3D.BODY_STATE_TRANSFORM, xform)
+	PhysicsServer3D.body_set_state(r.get_rid(), PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, Vector3.ZERO)
+	PhysicsServer3D.body_set_state(r.get_rid(), PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, Vector3.ZERO)

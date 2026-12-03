@@ -189,7 +189,13 @@
       "robot.angular_damp": "回転の減衰。大きいほど転がり続けない",
       "robot.linear_damp": "動きの減衰（空気抵抗の代わり）",
       "robot.friction": "箱が床や壁に触れたときの摩擦",
-      "robot.bounce": "箱が床や壁に当たったときの跳ね返り"
+      "robot.bounce": "箱が床や壁に当たったときの跳ね返り",
+      "robot.overspeed_drag": "アクセルを踏んだまま最高速度を超えたとき（坂を下るなど）、超えた分を1秒にどれだけ落とすか。小さいほど勢いが残る",
+      "robot.max_hp": "機体のHP。段階2は全機体で共通（あとでフレームのHPを使う）",
+      "ram": "体当たり。ぶつかる向きの速さ（2体の中心を結ぶ向き）が min_speed を超えた分 × damage_coef × 相手の重さの割合 × 2 を両方が受ける。初めは今のバトルの battle.collision と同じ値。damage_scale と back_* は battle.hit と同じ。impact_full_speed は演出の強さが最大になる速さ",
+      "match": "決着。time_limit_sec は制限時間、draw_hp_ratio_diff は時間切れで引き分けにする残りHPの割合の差",
+      "match.self_right": "ひっくり返ったら起き上がる。上の向きが angle_deg より傾いたまま sec 秒たったら、lift だけ持ち上げてまっすぐに戻す",
+      "match.stuck": "詰まりの押し離し。2体が触れ合ったまま、どちらも速さ speed 未満が sec 秒続いたら、反対向きに push_speed の速さで押し離す"
     },
     "gravity": 9.8,
     "fall_y": -5.0,
@@ -213,7 +219,24 @@
       "angular_damp": 1.0,
       "linear_damp": 0.05,
       "friction": 0.6,
-      "bounce": 0.1
+      "bounce": 0.1,
+      "overspeed_drag": 0.3,
+      "max_hp": 120.0
+    },
+    "ram": {
+      "min_speed": 5.0,
+      "damage_coef": 2.2,
+      "cooldown_sec": 0.7,
+      "damage_scale": 0.5,
+      "back_angle_deg": 120.0,
+      "back_mult": 1.5,
+      "impact_full_speed": 12.0
+    },
+    "match": {
+      "time_limit_sec": 75.0,
+      "draw_hp_ratio_diff": 0.01,
+      "self_right": { "angle_deg": 80.0, "sec": 3.0, "lift": 0.6 },
+      "stuck": { "speed": 0.5, "sec": 4.0, "push_speed": 3.0 }
     }
   }
 }

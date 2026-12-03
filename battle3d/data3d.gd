@@ -10,7 +10,19 @@ const ROBOT_NUMBERS: Dictionary = {
 	"mass": 0.01, "com_height_ratio": 0.0, "ride_height": 0.01, "ray_inset": 0.0, "ray_extra": 0.0,
 	"ray_spread": 0.1, "spring_hz": 0.1, "spring_damping": 0.0, "max_speed": 0.1, "reverse_mult": 0.0,
 	"drive_response": 0.0, "max_accel": 0.0, "grip": 0.0, "turn_rate_deg": 0.0, "turn_response": 0.0,
-	"angular_damp": 0.0, "linear_damp": 0.0, "friction": 0.0, "bounce": 0.0,
+	"angular_damp": 0.0, "linear_damp": 0.0, "friction": 0.0, "bounce": 0.0, "overspeed_drag": 0.0,
+	"max_hp": 1.0,
+}
+## battle3d.ram に必要な数値と、その下限
+const RAM_NUMBERS: Dictionary = {
+	"min_speed": 0.0, "damage_coef": 0.0, "cooldown_sec": 0.0, "damage_scale": 0.0, "back_angle_deg": 0.0,
+	"back_mult": 0.0, "impact_full_speed": 0.01,
+}
+## battle3d.match に必要な数値と、その下限（"self_right.sec" は match.self_right.sec）
+const MATCH_NUMBERS: Dictionary = {
+	"time_limit_sec": 1.0, "draw_hp_ratio_diff": 0.0,
+	"self_right.angle_deg": 1.0, "self_right.sec": 0.0, "self_right.lift": 0.0,
+	"stuck.speed": 0.0, "stuck.sec": 0.1, "stuck.push_speed": 0.0,
 }
 
 var errors: PackedStringArray = PackedStringArray()
@@ -72,6 +84,8 @@ func _load_cfg(battle3d: Variant) -> void:
 		return
 	for key: String in ROBOT_NUMBERS:
 		_check_number(robot, key, float(ROBOT_NUMBERS[key]), "battle3d.robot")
+	_check_group("ram", RAM_NUMBERS)
+	_check_group("match", MATCH_NUMBERS)
 	var size: Variant = robot.get("size")
 	if not _is_vec(size, 3, 0.01):
 		errors.append("rules.json：battle3d.robot.size は 0.01 以上の数3つ [長さ, 高さ, 幅] にする")
@@ -151,6 +165,25 @@ func _check_list(s: Dictionary, key: String, where: String, must: bool, check_on
 			errors.append("%s は { } にする" % w)
 			continue
 		check_one.call(e, w)
+
+
+## battle3d.<group> の数値を調べる。キーの "a.b" は入れ子の { a: { b } }
+func _check_group(group: String, numbers: Dictionary) -> void:
+	var g: Variant = cfg.get(group)
+	if not (g is Dictionary):
+		errors.append("rules.json：battle3d.%s を { } で書く" % group)
+		return
+	for path: String in numbers:
+		var parts: PackedStringArray = path.split(".")
+		var d: Variant = g
+		var where: String = "battle3d.%s" % group
+		for k: int in parts.size() - 1:
+			where += "." + parts[k]
+			d = (d as Dictionary).get(parts[k]) if d is Dictionary else null
+		if not (d is Dictionary):
+			errors.append("rules.json：%s を { } で書く" % where)
+			continue
+		_check_number(d, parts[parts.size() - 1], float(numbers[path]), where)
 
 
 func _check_number(d: Dictionary, key: String, lower: float, where: String) -> void:

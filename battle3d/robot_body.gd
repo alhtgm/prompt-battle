@@ -7,6 +7,8 @@ const StageBuilder := preload("res://battle3d/stage_builder.gd")
 ## 操縦の入力。steer は +1 で左（上から見て反時計回り）、throttle は +1 で前・-1 で後ろ
 var steer: float = 0.0
 var throttle: float = 0.0
+## 壊れた・試合が終わったなどで、操縦が効かない
+var disabled: bool = false
 
 ## 直近の刻みで地面に届いた光線の割合（0〜1）と、地面の向きの平均
 var ground_ratio: float = 0.0
@@ -32,6 +34,9 @@ func setup(cfg: Dictionary, gravity: float) -> void:
 	collision_mask = StageBuilder.LAYER_STAGE | StageBuilder.LAYER_ROBOT
 	continuous_cd = true
 	can_sleep = false
+	# 機体どうしの接触を BattleWorld が知るため（体当たり、詰まり）
+	contact_monitor = true
+	max_contacts_reported = 4
 	angular_damp = float(cfg["angular_damp"])
 	linear_damp = float(cfg["linear_damp"])
 	var default_g: float = float(ProjectSettings.get_setting("physics/3d/default_gravity", 9.8))
@@ -100,8 +105,8 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			state.apply_force(up * f, offset)
 	ground_ratio = float(hits) / float(_ray_origins.size())
 	ground_normal = normal_sum.normalized() if hits > 0 else Vector3.UP
-	if hits == 0:
-		return  # 空中では操縦が効かない
+	if hits == 0 or disabled:
+		return  # 空中では操縦が効かない。壊れた機体も動かない
 	_drive(state, xform, dt)
 
 
@@ -121,8 +126,13 @@ func _drive(state: PhysicsDirectBodyState3D, xform: Transform3D, dt: float) -> v
 	var max_speed: float = float(_cfg["max_speed"])
 	var target: float = t * max_speed * (float(_cfg["reverse_mult"]) if t < 0.0 else 1.0)
 	var v_f: float = lin.dot(fwd)
-	var step_max: float = float(_cfg["max_accel"]) * dt
-	var dv: float = clampf((target - v_f) * minf(1.0, float(_cfg["drive_response"]) * dt), -step_max, step_max)
+	var dv: float = 0.0
+	if t != 0.0 and v_f * target > 0.0 and absf(v_f) > absf(target):
+		# 坂を下るなどで、踏んでいる向きに最高速度を超えた分は、ゆっくりしか落とさない（勢いを体当たりに使えるように）
+		dv = -(v_f - target) * minf(1.0, float(_cfg["overspeed_drag"]) * dt)
+	else:
+		var step_max: float = float(_cfg["max_accel"]) * dt
+		dv = clampf((target - v_f) * minf(1.0, float(_cfg["drive_response"]) * dt), -step_max, step_max)
 	lin += fwd * dv * g
 
 	var v_s: float = lin.dot(side)

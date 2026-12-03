@@ -151,3 +151,145 @@ func test_steer_left_turns_counterclockwise_from_above() -> void:
 	var h: Vector3 = _heading(w, 0)
 	check(h.z < -0.3, "左へ曲がると -z の側を向く（向き %s）" % str(h))
 	w.queue_free()
+
+
+# ---- 段階2：2体とぶつかり合い ----
+
+## 機体 0 を走らせ続けて、条件を満たすか frames 刻みたつまで待つ。満たしたら true
+func _drive_until(w: BattleWorld, frames: int, steer: float, throttle: float, done: Callable) -> bool:
+	for k: int in frames:
+		w.set_control(0, steer, throttle)
+		await _wait_physics(1)
+		if done.call():
+			return true
+	return false
+
+
+## a が助走して、止まっている b に体当たりする。b が受けたダメージと、ぶつかる速さを返す
+func _ram_damage(a_ground: Vector3, b_ground: Vector3) -> Dictionary:
+	var w := _world(2)
+	w.place_robot(0, a_ground, 0)
+	w.place_robot(1, b_ground, 90)  # b は横を向けて止まっている
+	await _wait_physics(20)
+	var got: bool = await _drive_until(w, 360, 0.0, 1.0, func() -> bool:
+		return w.log.any(func(e: Dictionary) -> bool: return e["type"] == "ram"))
+	var out: Dictionary = {"hit": got, "damage": 0.0, "speed": 0.0}
+	for e: Dictionary in w.log:
+		if e["type"] == "ram":
+			out = {"hit": true, "damage": float(e["damage"][1]), "speed": float(e["speed"])}
+			break
+	w.queue_free()
+	return out
+
+
+func test_ram_downhill_hurts_more_than_on_flat() -> void:
+	# 同じ助走の長さで、高台から東の坂を下ってぶつかる場合と、平地でぶつかる場合を比べる
+	var downhill: Dictionary = await _ram_damage(Vector3(-3, 2, 0), Vector3(12.5, 0, 0))
+	var flat: Dictionary = await _ram_damage(Vector3(-3, 0, -12), Vector3(12.5, 0, -12))
+	check(downhill["hit"] and flat["hit"], "どちらもぶつかる")
+	check(flat["damage"] > 0.0, "平地でも最高速度でぶつかればダメージが入る（%.2f、速さ %.2f）" % [flat["damage"], flat["speed"]])
+	check(downhill["speed"] > flat["speed"] + 0.5,
+		"坂を下るとぶつかる速さが上がる（坂 %.2f / 平地 %.2f）" % [downhill["speed"], flat["speed"]])
+	check(downhill["damage"] > flat["damage"],
+		"坂を下ってぶつかると平地より大きいダメージ（坂 %.2f / 平地 %.2f）" % [downhill["damage"], flat["damage"]])
+
+
+func test_push_opponent_into_pit_wins_by_fall() -> void:
+	var w := _world(2)
+	# 北東の角の穴（x 9 から先に床がない）の手前に相手を置き、後ろから押し込む
+	w.place_robot(0, Vector3(1, 0, 12), 0)
+	w.place_robot(1, Vector3(6.5, 0, 12), 90)
+	await _wait_physics(20)
+	await _drive_until(w, 600, 0.0, 1.0, func() -> bool: return w.over)
+	check(w.over, "決着する")
+	check_eq(w.result.get("winner"), 0, "押し込んだ側の勝ち")
+	check_eq(w.result.get("reason"), BattleWorld.REASON_FALL, "落下で決着")
+	w.queue_free()
+
+
+func test_destroyed_when_hp_runs_out() -> void:
+	var w := _world(2)
+	w.place_robot(0, Vector3(-3, 0, -12), 0)
+	w.place_robot(1, Vector3(12.5, 0, -12), 90)
+	w.rules[1].hp = 0.5
+	await _wait_physics(20)
+	await _drive_until(w, 360, 0.0, 1.0, func() -> bool: return w.over)
+	check_eq(w.result.get("winner"), 0, "HPを削りきった側の勝ち")
+	check_eq(w.result.get("reason"), BattleWorld.REASON_DESTROYED, "破壊で決着")
+	check(w.robots[1].disabled, "壊れた機体は動かない")
+	w.queue_free()
+
+
+func test_time_limit_ends_in_draw_or_hp_ratio() -> void:
+	var w := _world(2)
+	w.time_limit = 1.0
+	await _wait_physics(70)
+	check(w.over, "制限時間で決着する")
+	check_eq(w.result.get("reason"), BattleWorld.REASON_TIME, "時間切れ")
+	check_eq(w.result.get("winner"), -1, "HPが同じなら引き分け")
+	w.restart()
+	w.time_limit = 1.0
+	w.rules[0].hp -= 10.0
+	await _wait_physics(70)
+	check_eq(w.result.get("winner"), 1, "残りHPの割合が高い方の勝ち")
+	w.queue_free()
+
+
+func test_flipped_robot_rights_itself() -> void:
+	var w := _world(2)
+	var r = w.robots[0]
+	# 平らな所で、裏返しにして置く
+	w.place_robot(0, Vector3(-11, 0.5, 10), 30)
+	r.global_transform = Transform3D(Basis(Vector3.RIGHT, PI) * r.global_transform.basis, r.global_position)
+	await _wait_physics(60)
+	check(r.tilt() > 1.5, "裏返しのまま止まっている（傾き %.2f）" % r.tilt())
+	var sec: float = float(w.data.cfg["match"]["self_right"]["sec"])
+	await _wait_physics(int(sec * 60.0) + 90)
+	check(r.tilt() < 0.05, "決まった時間で起き上がる（傾き %.3f）" % r.tilt())
+	check(w.log.any(func(e: Dictionary) -> bool: return e["type"] == "self_right" and e["robot"] == 0),
+		"起き上がったことが記録に残る")
+	check(r.ground_ratio == 1.0, "起き上がったあと接地している")
+	w.queue_free()
+
+
+func test_stuck_robots_are_pushed_apart() -> void:
+	var w := _world(2)
+	# 正面から押し合わせる（どちらも進めない）
+	w.place_robot(0, Vector3(-3, 0, -12), 0)
+	w.place_robot(1, Vector3(-0.9, 0, -12), 180)
+	await _wait_physics(10)
+	var sec: float = float(w.data.cfg["match"]["stuck"]["sec"])
+	for k: int in int(sec * 60.0) + 120:
+		w.set_control(0, 0.0, 0.3)
+		w.set_control(1, 0.0, 0.3)
+		await _wait_physics(1)
+		if w.log.any(func(e: Dictionary) -> bool: return e["type"] == "unstick"):
+			break
+	check(w.log.any(func(e: Dictionary) -> bool: return e["type"] == "unstick"), "押し合いが続くと押し離される")
+	w.queue_free()
+
+
+func test_numbers_stay_sane_in_a_scramble() -> void:
+	# 2体を高台の上でぶつけ合わせ、数値が壊れず、床をすり抜けないことを確かめる
+	var w := _world(2)
+	w.place_robot(0, Vector3(-3, 2, -3), 45)
+	w.place_robot(1, Vector3(3, 2, 3), 225)
+	w.time_limit = 1000.0
+	for k: int in 600:
+		var s: float = sin(float(k) * 0.05)
+		w.set_control(0, s, 1.0)
+		w.set_control(1, -s, 1.0)
+		await _wait_physics(1)
+		for i: int in 2:
+			var r = w.robots[i]
+			check(_finite(r.global_position) and _finite(r.linear_velocity) and _finite(r.angular_velocity),
+				"数値が壊れない（機体 %d、%d 刻み目）" % [i, k])
+			check(is_finite(w.rules[i].hp) and w.rules[i].hp >= 0.0 and w.rules[i].hp <= w.rules[i].max_hp,
+				"HPが範囲内（機体 %d）" % i)
+		if not failures.is_empty() or w.over:
+			break
+	for i: int in 2:
+		var p: Vector3 = w.robots[i].global_position
+		var inside: bool = absf(p.x) < 15.5 and absf(p.z) < 15.5
+		check(not inside or p.y > -0.2 or w.has_fallen(i), "穴の外で床をすり抜けていない（機体 %d、%s）" % [i, str(p)])
+	w.queue_free()

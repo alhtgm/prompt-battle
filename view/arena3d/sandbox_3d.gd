@@ -1,5 +1,5 @@
-# 3D物理の実験の試走場（開発用。製品には出さない）。段丘ステージで機体を手で運転して、走りの手触りと段差・坂を確かめる。
-# W/S：前後、A/D：曲がる、R：出る位置に戻す、C：カメラ（追いかける／見下ろす）。落ちたら少し待って自動で戻る。
+# 3D物理の実験の試走場（開発用。製品には出さない）。段丘ステージで2体を手で運転して、走りの手触り・段差・坂・ぶつかり合いを確かめる。
+# W/S：前後、A/D：曲がる、Tab：運転する機体を替える、R：運転中の機体を出る位置に戻す、Enter：試合をやり直す、C：カメラ。
 extends Node3D
 
 const Data3D := preload("res://battle3d/data3d.gd")
@@ -9,7 +9,14 @@ const StageView := preload("res://view/arena3d/stage_view.gd")
 const Robot3DView := preload("res://view/arena3d/robot3d_view.gd")
 
 const STAGE_ID: String = "terrace"
-const ROBOT_COLOR := Color(0.85, 0.35, 0.15)
+const ROBOT_COLORS: Array[Color] = [Color(0.85, 0.35, 0.15), Color(0.2, 0.45, 0.85)]
+const ROBOT_NAMES: Array[String] = ["赤", "青"]
+const REASON_TEXT: Dictionary = {"fall": "落下", "destroyed": "破壊", "time": "時間切れ"}
+## 体当たりの画面の揺れ（強さ 1 のときの幅 m）と、収まる速さ（1秒あたり）
+const SHAKE_MAX: float = 0.35
+const SHAKE_DECAY: float = 4.0
+## 画面に出す出来事の行数
+const LOG_LINES: int = 5
 ## 追いかけるカメラ：機体の後ろ・上への距離と、追いつく速さ（1秒あたり）
 const CHASE_BACK: float = 7.5
 const CHASE_UP: float = 4.0
@@ -17,16 +24,18 @@ const CHASE_FOLLOW: float = 5.0
 const OVERVIEW_POS := Vector3(0, 26, 24)
 ## 追いかけるカメラを、外周の壁からこれだけ内側に収める
 const CAMERA_WALL_MARGIN: float = 0.6
-## 落ちてから自動で戻るまでの秒数
-const FALL_RESET_SEC: float = 1.5
-
 var world: BattleWorld
+var robot_views: Array[Robot3DView] = []
+## 運転している機体の見た目（カメラが追う）
 var robot_view: Robot3DView
 var camera: Camera3D
 var hud: Label
+var input: ManualInput
 var _chase: bool = true
-var _c_was_down: bool = false
-var _fallen_for: float = 0.0
+var _keys_down: Dictionary = {}
+var _shake: float = 0.0
+var _log_read: int = 0
+var _lines: Array[String] = []
 
 
 func _ready() -> void:
@@ -36,16 +45,19 @@ func _ready() -> void:
 		return
 	world = BattleWorld.new()
 	add_child(world)
-	world.setup(data, STAGE_ID, 1)
+	world.setup(data, STAGE_ID, 2)
 
 	var stage_view := StageView.new()
 	add_child(stage_view)
 	stage_view.setup(world.stage, float(data.cfg["fall_y"]))
-	robot_view = Robot3DView.new()
-	add_child(robot_view)
-	robot_view.setup(world.robots[0], ROBOT_COLOR)
+	for i: int in world.robots.size():
+		var v := Robot3DView.new()
+		add_child(v)
+		v.setup(world.robots[i], ROBOT_COLORS[i])
+		robot_views.append(v)
+	robot_view = robot_views[0]
 
-	var input := ManualInput.new()
+	input = ManualInput.new()
 	add_child(input)
 	input.setup(world, 0)
 
@@ -69,26 +81,77 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if world == null:
 		return
-	var c_down: bool = Input.is_physical_key_pressed(KEY_C)
-	if c_down and not _c_was_down:
+	if _pressed(KEY_C):
 		_chase = not _chase
-	_c_was_down = c_down
+	if _pressed(KEY_TAB):
+		world.set_control(input.robot_index, 0.0, 0.0)
+		input.robot_index = 1 - input.robot_index
+		robot_view = robot_views[input.robot_index]
+	if _pressed(KEY_ENTER):
+		world.restart()
+		_log_read = 0
+		_lines.clear()
+	_read_log()
+	_shake = maxf(0.0, _shake - SHAKE_DECAY * delta)
 	_update_camera(delta)
+	_update_hud()
 
-	var r = world.robots[0]
-	if world.has_fallen(0):
-		_fallen_for += delta
-		if _fallen_for >= FALL_RESET_SEC:
-			world.reset_robot(0)
-			_fallen_for = 0.0
-	else:
-		_fallen_for = 0.0
+
+## キーが押された瞬間だけ true
+func _pressed(key: Key) -> bool:
+	var down: bool = Input.is_physical_key_pressed(key)
+	var was: bool = _keys_down.get(key, false)
+	_keys_down[key] = down
+	return down and not was
+
+
+## 試合の記録の増えた分を、画面の行と揺れにする
+func _read_log() -> void:
+	while _log_read < world.log.size():
+		var e: Dictionary = world.log[_log_read]
+		_log_read += 1
+		match e["type"]:
+			"ram":
+				var dmg: Array = e["damage"]
+				_lines.append("%5.1fs 体当たり！ 速さ %.1f　赤 -%.1f / 青 -%.1f" % [e["t"], e["speed"], dmg[0], dmg[1]])
+				_shake = maxf(_shake, float(e["power"]))
+			"self_right":
+				_lines.append("%5.1fs %s が起き上がった" % [e["t"], ROBOT_NAMES[e["robot"]]])
+			"unstick":
+				_lines.append("%5.1fs 詰まったので押し離した" % e["t"])
+			"over":
+				var w: int = e["winner"]
+				_lines.append("%5.1fs 決着：%s（%s）" % [e["t"], "引き分け" if w < 0 else ROBOT_NAMES[w] + "の勝ち",
+					REASON_TEXT.get(e["reason"], e["reason"])])
+	while _lines.size() > LOG_LINES:
+		_lines.pop_front()
+
+
+func _update_hud() -> void:
+	var r = world.robots[input.robot_index]
 	var v: Vector3 = r.linear_velocity
-	hud.text = "3D試走場（%s）\nW/S 前後　A/D 曲がる　R 戻す　C カメラ（%s）\n\n速さ %.1f m/s　高さ %.2f m　接地 %d/4　傾き %.0f°%s" % [
-		world.stage.get("name", STAGE_ID), "追いかける" if _chase else "見下ろす",
-		Vector2(v.x, v.z).length(), r.global_position.y, roundi(r.ground_ratio * 4.0),
-		rad_to_deg(acos(clampf(1.0 - r.tilt(), -1.0, 1.0))),
-		"\n\n落ちた！" if world.has_fallen(0) else ""]
+	var text: String = "3D試走場（%s）　残り %.0f 秒
+" % [world.stage.get("name", STAGE_ID), world.time_left()]
+	text += "W/S 前後　A/D 曲がる　Tab 機体を替える　R 戻す　Enter やり直す　C カメラ（%s）
+
+" % [
+		"追いかける" if _chase else "見下ろす"]
+	for i: int in world.robots.size():
+		text += "%s%s HP %.0f / %.0f
+" % ["▶" if i == input.robot_index else "　", ROBOT_NAMES[i],
+			world.rules[i].hp, world.rules[i].max_hp]
+	text += "
+速さ %.1f m/s　高さ %.2f m　接地 %d/4　傾き %.0f°
+
+" % [Vector2(v.x, v.z).length(),
+		r.global_position.y, roundi(r.ground_ratio * 4.0), rad_to_deg(acos(clampf(1.0 - r.tilt(), -1.0, 1.0)))]
+	text += "
+".join(_lines)
+	if world.over:
+		text += "
+
+Enter で次の試合"
+	hud.text = text
 
 
 func _update_camera(delta: float) -> void:
@@ -107,6 +170,9 @@ func _update_camera(delta: float) -> void:
 	want.z = clampf(want.z, -lim, lim)
 	camera.global_position = camera.global_position.lerp(want, minf(1.0, CHASE_FOLLOW * delta))
 	camera.look_at(target + Vector3(0, 0.8, 0))
+	if _shake > 0.0:
+		var t: float = float(Time.get_ticks_msec()) * 0.001
+		camera.global_position += Vector3(sin(t * 61.0), sin(t * 47.0 + 1.0), sin(t * 53.0 + 2.0)) * _shake * SHAKE_MAX
 
 
 func _add_lights() -> void:
