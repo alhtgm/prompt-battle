@@ -210,8 +210,40 @@ func _on_robot_contact(other: Node, i: int) -> void:
 	var tot: float = a.mass + b.mass
 	var to_b: float = _damage(1, 0, base * (a.mass / tot) * 2.0, a.global_position)
 	var to_a: float = _damage(0, 1, base * (b.mass / tot) * 2.0, b.global_position)
+	var power: float = clampf(speed / float(ram["impact_full_speed"]), 0.0, 1.0)
+	_chaos(n, speed, power)
 	log.append({"type": "ram", "t": time, "pos": (a.global_position + b.global_position) * 0.5, "speed": speed,
-		"power": clampf(speed / float(ram["impact_full_speed"]), 0.0, 1.0), "damage": [to_a, to_b]})
+		"power": power, "damage": [to_a, to_b]})
+
+
+## 体当たりで暴れる動き：突き飛ばす・浮かせる・ぶつかった向きへ転がす・かすめたら横に回す。
+## n は 0番から1番への向き。ぶつかる速さのうち相手が詰めた分が多いほど大きく受け、自分が詰めた分は recoil の割合だけ返る
+func _chaos(n: Vector3, speed: float, power: float) -> void:
+	var c: Dictionary = data.cfg["ram"]["chaos"]
+	var a: RobotBody = robots[0]
+	var b: RobotBody = robots[1]
+	var tot: float = a.mass + b.mass
+	var recoil: float = float(c["recoil"])
+	# 0番が詰めた分と1番が詰めた分（ぶつかる前の速さのうち、相手へ向かう成分）
+	var by_a: float = clampf(_pre_vel[0].dot(n) / speed, 0.0, 1.0)
+	var by_b: float = clampf(-_pre_vel[1].dot(n) / speed, 0.0, 1.0)
+	var flat_n: Vector3 = _flat(n)
+	flat_n = flat_n.normalized() if flat_n.length_squared() > 1e-6 else Vector3.RIGHT
+	# かすめた速さ（2体の中心を結ぶ向きに直交する、上から見た相対速度）
+	var rel: Vector3 = _flat(_pre_vel[0] - _pre_vel[1])
+	var tangent: Vector3 = rel - flat_n * rel.dot(flat_n)
+	var yaw: float = flat_n.cross(tangent).y * float(c["spin_coef"])
+	for i: int in 2:
+		var r: RobotBody = robots[i]
+		var away: Vector3 = flat_n if i == 1 else -flat_n
+		var hit_by_other: float = by_a if i == 1 else by_b
+		var share: float = (hit_by_other + recoil * (1.0 - hit_by_other)) * power
+		share *= ((a.mass if i == 1 else b.mass) / tot) * 2.0  # 軽い機体ほど大きく動く
+		r.linear_velocity += away * float(c["knock"]) * share + Vector3.UP * float(c["pop"]) * share
+		# 上の端が away の向きへ倒れる回転（軸は 上 × away）と、かすめた向きの横回転
+		r.angular_velocity += Vector3.UP.cross(away) * float(c["tumble"]) * share + Vector3.UP * yaw * share
+		r.slide_t = float(c["slide_sec"])
+		r.slide_control = float(c["slide_control"])
 
 
 ## victim に amount のダメージ（全体の倍率と、後ろから受けたときの倍率をかける）。入った量を返す

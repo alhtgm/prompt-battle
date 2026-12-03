@@ -293,3 +293,29 @@ func test_numbers_stay_sane_in_a_scramble() -> void:
 		var inside: bool = absf(p.x) < 15.5 and absf(p.z) < 15.5
 		check(not inside or p.y > -0.2 or w.has_fallen(i), "穴の外で床をすり抜けていない（機体 %d、%s）" % [i, str(p)])
 	w.queue_free()
+
+
+func test_ram_knocks_and_tilts_the_victim_more_than_the_rammer() -> void:
+	# 平地で止まっている相手の横腹へ体当たりすると、相手は傾いて飛ばされ、ぶつけた側はあまり傾かない
+	var w := _world(2)
+	w.time_limit = 1000.0
+	w.place_robot(0, Vector3(-7, 0, -12), 0)
+	w.place_robot(1, Vector3(6, 0, -12), 90)
+	await _wait_physics(20)
+	var hit: bool = await _drive_until(w, 300, 0.0, 1.0, func() -> bool:
+		return w.log.any(func(e: Dictionary) -> bool: return e["type"] == "ram"))
+	check(hit, "ぶつかる")
+	var start: Vector3 = w.robots[1].global_position
+	var tilt_a: float = 0.0
+	var tilt_b: float = 0.0
+	var dist_b: float = 0.0
+	for k: int in 120:
+		w.set_control(0, 0.0, 0.0)
+		await _wait_physics(1)
+		tilt_a = maxf(tilt_a, w.robots[0].tilt())
+		tilt_b = maxf(tilt_b, w.robots[1].tilt())
+		dist_b = maxf(dist_b, Vector2(w.robots[1].global_position.x - start.x, w.robots[1].global_position.z - start.z).length())
+	check(tilt_b > 1.0 - cos(deg_to_rad(15.0)), "相手は大きく傾く（傾き %.3f）" % tilt_b)
+	check(dist_b > 2.0, "相手は飛ばされる（%.2f m）" % dist_b)
+	check(tilt_a < tilt_b, "ぶつけた側は相手より傾かない（%.3f / %.3f）" % [tilt_a, tilt_b])
+	w.queue_free()

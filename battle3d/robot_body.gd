@@ -9,6 +9,9 @@ var steer: float = 0.0
 var throttle: float = 0.0
 ## 壊れた・試合が終わったなどで、操縦が効かない
 var disabled: bool = false
+## 体当たりを受けたあと滑る残り秒数と、その間に操縦と横滑りの止め方が効く割合（BattleWorld が入れる）
+var slide_t: float = 0.0
+var slide_control: float = 1.0
 
 ## 直近の刻みで地面に届いた光線の割合（0〜1）と、地面の向きの平均
 var ground_ratio: float = 0.0
@@ -80,6 +83,7 @@ func tilt() -> float:
 
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	var dt: float = state.step
+	slide_t = maxf(0.0, slide_t - dt)
 	var xform: Transform3D = state.transform
 	var up: Vector3 = xform.basis.y.normalized()
 	var space: PhysicsDirectSpaceState3D = state.get_space_state()
@@ -112,7 +116,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 
 ## 接地の割合に応じて、走る・横滑りを止める・曲がるを速さに直接効かせる（重さによらず同じ手触りにするため）
 func _drive(state: PhysicsDirectBodyState3D, xform: Transform3D, dt: float) -> void:
-	var g: float = ground_ratio
+	var g: float = ground_ratio * (slide_control if slide_t > 0.0 else 1.0)
 	var n: Vector3 = ground_normal
 	var fwd: Vector3 = xform.basis.x
 	fwd = (fwd - n * fwd.dot(n))

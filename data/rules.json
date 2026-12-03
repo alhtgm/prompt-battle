@@ -193,6 +193,7 @@
       "robot.overspeed_drag": "アクセルを踏んだまま最高速度を超えたとき（坂を下るなど）、超えた分を1秒にどれだけ落とすか。小さいほど勢いが残る",
       "robot.max_hp": "機体のHP。段階2は全機体で共通（あとでフレームのHPを使う）",
       "ram": "体当たり。ぶつかる向きの速さ（2体の中心を結ぶ向き）が min_speed を超えた分 × damage_coef × 相手の重さの割合 × 2 を両方が受ける。初めは今のバトルの battle.collision と同じ値。damage_scale と back_* は battle.hit と同じ。impact_full_speed は演出の強さが最大になる速さ",
+      "ram.chaos": "体当たりで暴れる動き（docs/design-3d.md「機体」の暴れ具合）。強さ（ぶつかる速さ ÷ impact_full_speed、最大1）に比例して、相手を突き飛ばす速さ knock、浮かせる速さ pop、ぶつかった向きへ転がす回転 tumble（ラジアン/秒）を足す。spin_coef はかすめた速さ（m/s）1あたりの横回転。ぶつけた側にも recoil の割合で同じものが返る（止まっている相手にぶつけたとき）。軽い機体ほど大きく動く。当たったあと slide_sec 秒は、走る・曲がる・横滑りを止めるが slide_control の割合しか効かない（滑る）",
       "match": "決着。time_limit_sec は制限時間、draw_hp_ratio_diff は時間切れで引き分けにする残りHPの割合の差",
       "match.self_right": "ひっくり返ったら起き上がる。上の向きが angle_deg より傾いたまま sec 秒たったら、lift だけ持ち上げてまっすぐに戻す",
       "match.stuck": "詰まりの押し離し。2体が触れ合ったまま、どちらも速さ speed 未満が sec 秒続いたら、反対向きに push_speed の速さで押し離す"
@@ -230,7 +231,16 @@
       "damage_scale": 0.5,
       "back_angle_deg": 120.0,
       "back_mult": 1.5,
-      "impact_full_speed": 12.0
+      "impact_full_speed": 12.0,
+      "chaos": {
+        "knock": 6.0,
+        "pop": 3.0,
+        "tumble": 4.0,
+        "spin_coef": 0.6,
+        "recoil": 0.3,
+        "slide_sec": 0.6,
+        "slide_control": 0.2
+      }
     },
     "match": {
       "time_limit_sec": 75.0,

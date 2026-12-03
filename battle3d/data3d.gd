@@ -17,6 +17,8 @@ const ROBOT_NUMBERS: Dictionary = {
 const RAM_NUMBERS: Dictionary = {
 	"min_speed": 0.0, "damage_coef": 0.0, "cooldown_sec": 0.0, "damage_scale": 0.0, "back_angle_deg": 0.0,
 	"back_mult": 0.0, "impact_full_speed": 0.01,
+	"chaos.knock": 0.0, "chaos.pop": 0.0, "chaos.tumble": 0.0, "chaos.spin_coef": 0.0, "chaos.recoil": 0.0,
+	"chaos.slide_sec": 0.0, "chaos.slide_control": 0.0,
 }
 ## battle3d.match に必要な数値と、その下限（"self_right.sec" は match.self_right.sec）
 const MATCH_NUMBERS: Dictionary = {
