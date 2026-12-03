@@ -10,10 +10,17 @@ const JUMP_DIST: float = 3.0
 ## 武器の印の色
 const LIFTER_COLOR := Color(0.75, 0.6, 0.15)
 const LAUNCHER_COLOR := Color(0.35, 0.37, 0.4)
+const BOOSTER_COLOR := Color(0.25, 0.25, 0.27)
+const BOOST_FLAME_COLOR := Color(1.0, 0.6, 0.2)
 
 var body: RobotBody
 ## 武器の印を入れる入れ物（付け替えたら作り直す）
 var _weapon_marks: Node3D
+## スキルの印を入れる入れ物と、ブースターの炎（使っている間だけ見せる）
+var _skill_marks: Node3D
+var _boost_flames: Array[MeshInstance3D] = []
+## ブースターが効いているか（画面が毎フレーム入れる）
+var boosting: bool = false
 var _prev: Transform3D
 var _curr: Transform3D
 
@@ -43,6 +50,8 @@ func setup(target: RobotBody, color: Color) -> void:
 			w.rotation = Vector3(PI * 0.5, 0, 0)
 	_weapon_marks = Node3D.new()
 	add_child(_weapon_marks)
+	_skill_marks = Node3D.new()
+	add_child(_skill_marks)
 	_curr = body.global_transform
 	_prev = _curr
 	global_transform = _curr
@@ -71,6 +80,34 @@ func set_weapons(ids: Array) -> void:
 				mt.reparent(_weapon_marks, false)
 
 
+## 付けているスキル（parts.json のスキルのID）の印を作り直す。ブースターは後ろの噴射口2つと、使っている間の炎
+func set_skills(ids: Array) -> void:
+	for c: Node in _skill_marks.get_children():
+		c.queue_free()
+	_boost_flames.clear()
+	var size: Vector3 = body.size
+	if not ids.has("skill_booster"):
+		return
+	for sz: float in [-1.0, 1.0]:
+		var nozzle := CylinderMesh.new()
+		nozzle.top_radius = 0.14
+		nozzle.bottom_radius = 0.18
+		nozzle.height = 0.35
+		var mn := _add(nozzle, Vector3(-size.x * 0.5 - 0.12, size.y * 0.1, sz * size.z * 0.25), BOOSTER_COLOR)
+		mn.rotation = Vector3(0, 0, PI * 0.5)  # 後ろ（-x）へ向ける
+		mn.reparent(_skill_marks, false)
+		var flame := SphereMesh.new()
+		flame.radius = 0.22
+		flame.height = 0.6
+		var mf := _add(flame, Vector3(-size.x * 0.5 - 0.5, size.y * 0.1, sz * size.z * 0.25), BOOST_FLAME_COLOR)
+		mf.rotation = Vector3(0, 0, PI * 0.5)
+		var m := mf.material_override as StandardMaterial3D
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mf.visible = false
+		mf.reparent(_skill_marks, false)
+		_boost_flames.append(mf)
+
+
 func _physics_process(_delta: float) -> void:
 	if not is_instance_valid(body):
 		return
@@ -85,6 +122,10 @@ func _process(_delta: float) -> void:
 		return
 	var t: float = Engine.get_physics_interpolation_fraction()
 	global_transform = _prev.interpolate_with(_curr, t)
+	for fl: MeshInstance3D in _boost_flames:
+		fl.visible = boosting
+		if boosting:
+			fl.scale = Vector3.ONE * (0.8 + 0.4 * absf(sin(float(Time.get_ticks_msec()) * 0.05)))
 
 
 func _add(mesh: Mesh, pos: Vector3, color: Color) -> MeshInstance3D:

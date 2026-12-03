@@ -12,6 +12,9 @@ var disabled: bool = false
 ## 体当たりを受けたあと滑る残り秒数と、その間に操縦と横滑りの止め方が効く割合（BattleWorld が入れる）
 var slide_t: float = 0.0
 var slide_control: float = 1.0
+## スキル（ブースター）で上がる、最高速度の倍率と、加速の倍率（BattleWorld のスキルが入れる。ふだんは 1）
+var speed_mult: float = 1.0
+var accel_mult: float = 1.0
 
 ## 直近の刻みで地面に届いた光線の割合（0〜1）と、地面の向きの平均
 var ground_ratio: float = 0.0
@@ -127,7 +130,7 @@ func _drive(state: PhysicsDirectBodyState3D, xform: Transform3D, dt: float) -> v
 	var lin: Vector3 = state.linear_velocity
 
 	var t: float = clampf(throttle, -1.0, 1.0)
-	var max_speed: float = float(_cfg["max_speed"])
+	var max_speed: float = float(_cfg["max_speed"]) * speed_mult
 	var target: float = t * max_speed * (float(_cfg["reverse_mult"]) if t < 0.0 else 1.0)
 	var v_f: float = lin.dot(fwd)
 	var dv: float = 0.0
@@ -135,8 +138,8 @@ func _drive(state: PhysicsDirectBodyState3D, xform: Transform3D, dt: float) -> v
 		# 坂を下るなどで、踏んでいる向きに最高速度を超えた分は、ゆっくりしか落とさない（勢いを体当たりに使えるように）
 		dv = -(v_f - target) * minf(1.0, float(_cfg["overspeed_drag"]) * dt)
 	else:
-		var step_max: float = float(_cfg["max_accel"]) * dt
-		dv = clampf((target - v_f) * minf(1.0, float(_cfg["drive_response"]) * dt), -step_max, step_max)
+		var step_max: float = float(_cfg["max_accel"]) * accel_mult * dt
+		dv = clampf((target - v_f) * minf(1.0, float(_cfg["drive_response"]) * accel_mult * dt), -step_max, step_max)
 	lin += fwd * dv * g
 
 	var v_s: float = lin.dot(side)

@@ -28,6 +28,8 @@ const WEAPON_NUMBERS: Dictionary = {
 	"rocket.gravity_scale": 0.0, "rocket.max_elevation_deg": 0.0, "rocket.muzzle_forward": 0.0,
 	"rocket.muzzle_up": 0.0, "rocket.hit_radius": 0.01, "rocket.splash_radius": 0.01, "rocket.pop": 0.0,
 }
+## battle3d.skills に必要な数値と、その下限
+const SKILL_NUMBERS: Dictionary = {"booster.kick_speed": 0.0, "booster.accel_mult": 0.0}
 ## battle3d.match に必要な数値と、その下限（"self_right.sec" は match.self_right.sec）
 const MATCH_NUMBERS: Dictionary = {
 	"time_limit_sec": 1.0, "draw_hp_ratio_diff": 0.0,
@@ -87,6 +89,14 @@ func weapon_def(id: String) -> GameData.PartDef:
 	return d if d != null and d.kind == "weapon" else null
 
 
+## スキルの型（parts.json）。なければ null
+func skill_def(id: String) -> GameData.PartDef:
+	if game_data == null:
+		return null
+	var d: GameData.PartDef = game_data.get_part(id)
+	return d if d != null and d.kind == "skill" else null
+
+
 ## 抽選するステータスの真ん中の値（3D物理の実験では抽選しない）
 static func mid_stat(def: GameData.PartDef, stat: String) -> float:
 	if not def.stats.has(stat):
@@ -140,6 +150,7 @@ func _load_cfg(battle3d: Variant) -> void:
 	_check_group("hit", HIT_NUMBERS)
 	_check_group("ram", RAM_NUMBERS)
 	_check_group("weapons", WEAPON_NUMBERS)
+	_check_group("skills", SKILL_NUMBERS)
 	_check_group("match", MATCH_NUMBERS)
 	_check_group("nav", NAV_NUMBERS)
 	_check_group("driver", DRIVER_NUMBERS)

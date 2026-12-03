@@ -41,7 +41,7 @@ static func build(world: Node3D, i: int) -> Dictionary:
 			"burning": false,
 			"near_pit": near_pit(world, p, near),
 			"intent": mr.intent,
-			"skills": [],
+			"skills": world.skills.observation(i),
 		},
 		"enemy": {
 			"hp": roundi(er.hp_ratio() * 100.0),

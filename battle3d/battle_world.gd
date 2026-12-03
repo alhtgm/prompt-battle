@@ -9,6 +9,7 @@ const RobotRules := preload("res://battle3d/robot_rules.gd")
 const Driver3D := preload("res://battle3d/driver_3d.gd")
 const Observation3D := preload("res://battle3d/observation_3d.gd")
 const Weapons3D := preload("res://battle3d/weapons_3d.gd")
+const Skills3D := preload("res://battle3d/skills_3d.gd")
 
 const REASON_FALL: String = "fall"
 const REASON_DESTROYED: String = "destroyed"
@@ -28,6 +29,8 @@ var prompts: Array[String] = []
 var drivers: Array[Driver3D] = []
 ## 武器（リフター、ロケット）と飛んでいる弾
 var weapons: Weapons3D
+## スキル（ブースター）
+var skills: Skills3D
 
 ## 試合の経過時間（秒）と制限時間
 var time: float = 0.0
@@ -38,7 +41,7 @@ var result: Dictionary = {}
 ## 起きたことの記録（古い順）。画面は読んだところまでを覚えておき、増えた分だけ使う
 ## {"type": "ram", "t", "pos", "speed", "power", "damage": [0への, 1への]} / {"type": "self_right", "robot"} /
 ## {"type": "lift", "robot", "target", "damage", "pos"} / {"type": "shot", "robot", "weapon", "id"} /
-## {"type": "explode", "robot", "id", "pos", "direct", "damage"} / {"type": "unstick", "pos"} / {"type": "rescue", "robot"} / {"type": "intent", "robot", "intent", "say"} / {"type": "over", "winner", "reason"}
+## {"type": "explode", "robot", "id", "pos", "direct", "damage"} / {"type": "skill", "robot", "behavior", "name"} / {"type": "unstick", "pos"} / {"type": "rescue", "robot"} / {"type": "intent", "robot", "intent", "say"} / {"type": "over", "winner", "reason"}
 var log: Array[Dictionary] = []
 
 ## 直前の刻みの前の速さ（体当たりの強さを、ぶつかって速さが変わる前の値で測るため）
@@ -68,6 +71,7 @@ func setup(game_data: Data3D, stage_id: String, robot_count: int = 2) -> void:
 	for i: int in robots.size():
 		drivers.append(Driver3D.new(self, i))
 	weapons = Weapons3D.new(self)
+	skills = Skills3D.new(self)
 	restart()
 
 
@@ -92,13 +96,27 @@ func set_brain(i: int, brain: Variant, prompt: String = "") -> void:
 		robots[i].throttle = 0.0
 
 
+## 機体 i にスキルを付ける（parts.json のスキルのID）。3Dでまだ動かないスキルと、ないIDは付けずに返す
+func set_skills(i: int, ids: Array) -> PackedStringArray:
+	var skipped: PackedStringArray = skills.set_skills(i, ids)
+	if brains[i] != null:
+		brains[i].begin(prompts[i], build_summary(i), data.rules_all)
+	return skipped
+
+
+## 手動運転などから、スキルを使いたいと伝える（index が -1 なら最初のスキル）。使えるようになった刻みで使う
+func use_skill(i: int, index: int = -1) -> void:
+	if not over and i < robots.size():
+		skills.request(i, index)
+
+
 ## 操縦士に渡す機体の説明（今のバトルの BattleSim.build_summary と同じ形。フレームはまだ共通の試作機）
 func build_summary(i: int) -> Dictionary:
 	var rc: Dictionary = data.robot_cfg()
 	return {
 		"frame": {"name": "試作機", "hp": float(rc["max_hp"]), "speed_penalty": 0.0, "mass": float(rc["mass"])},
 		"weapons": weapons.summary(i) if weapons != null else [],
-		"skills": [],
+		"skills": skills.summary(i) if skills != null else [],
 	}
 
 
@@ -116,6 +134,8 @@ func restart() -> void:
 		reset_robot(i)
 	if weapons != null:
 		weapons.reset()
+	if skills != null:
+		skills.reset()
 	for i: int in drivers.size():
 		drivers[i].reset()
 		if brains[i] != null:
@@ -169,6 +189,7 @@ func _physics_process(delta: float) -> void:
 		if brains[i] != null:
 			_think(i)  # 考える時刻なら戦況を渡す
 			_poll(i)  # 答えが届いていれば方針を入れ替える
+	skills.step(delta)  # 予約されたスキルを使い、効果を数える
 	for i: int in 2:
 		if brains[i] != null:
 			var c: Dictionary = drivers[i].drive(delta)  # 実行役
@@ -224,6 +245,9 @@ func _poll(i: int) -> void:
 		return
 	r.intent = intent
 	r.say = str((answer as Dictionary).get("say", "")).left(int(data.rules_all["agent"]["say_max_chars"]))
+	var sk: Variant = (answer as Dictionary).get("skill")
+	if (sk is int or sk is float) and int(sk) >= 0:
+		skills.request(i, int(sk))
 	log.append({"type": "intent", "t": time, "robot": i, "intent": r.intent, "say": r.say})
 
 

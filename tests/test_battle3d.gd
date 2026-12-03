@@ -591,3 +591,85 @@ func test_unknown_or_unsupported_weapons_are_skipped() -> void:
 	check_eq(w.weapons.slots[0].size(), 1, "リフターだけ付く")
 	check_eq(w.build_summary(0)["weapons"].size(), 1, "操縦士に渡す説明にも武器が入る")
 	w.queue_free()
+
+
+# ---- ブースター（スキル） ----
+
+func test_booster_speeds_up_and_waits_for_cooldown() -> void:
+	var w := _world(2)
+	w.set_skills(0, ["skill_booster"])
+	w.place_robot(0, Vector3(-8, 0, -12), 0)
+	await _drive_until(w, 75, 0.0, 1.0, func() -> bool: return false)
+	var normal: float = _flat_speed(w.robots[0])
+	w.use_skill(0)
+	var top: float = 0.0
+	for k: int in 40:
+		w.set_control(0, 0.0, 1.0)
+		await _wait_physics(1)
+		top = maxf(top, _flat_speed(w.robots[0]))
+	var used: int = w.log.filter(func(e: Dictionary) -> bool: return e["type"] == "skill").size()
+	check_eq(used, 1, "使える")
+	check(top > normal * 1.6, "速さが大きく上がる（ふつう %.1f → %.1f）" % [normal, top])
+	check(not w.skills.observation(0)[0]["ready"], "使ったあとはしばらく使えない")
+	w.use_skill(0)
+	await _wait_physics(30)
+	check_eq(w.log.filter(func(e: Dictionary) -> bool: return e["type"] == "skill").size(), 1, "待ち時間の間は使えない（予約は残る）")
+	w.queue_free()
+
+
+func test_boosted_ram_hurts_more() -> void:
+	var holders: Array = []
+	var worlds: Array[BattleWorld] = []
+	for boost: bool in [false, true]:
+		var w := _world_in_viewport(holders)
+		w.set_skills(0, ["skill_booster"])
+		w.place_robot(0, Vector3(-8, 0, -12), 0)
+		w.place_robot(1, Vector3(7, 0, -12), 90)
+		worlds.append(w)
+	await _wait_physics(20)
+	for f: int in 240:
+		for k: int in 2:
+			var w: BattleWorld = worlds[k]
+			var hit: bool = w.log.any(func(e: Dictionary) -> bool: return e["type"] == "ram")
+			w.set_control(0, 0.0, 0.0 if hit else 1.0)
+			if k == 1 and w.robots[0].global_position.x > -1.0:
+				w.use_skill(0)
+		await _wait_physics(1)
+	var dmg: Array[float] = []
+	for w: BattleWorld in worlds:
+		var d: float = 0.0
+		for e: Dictionary in w.log:
+			if e["type"] == "ram":
+				d = float(e["damage"][1])
+				break
+		dmg.append(d)
+	check(dmg[0] > 0.0, "ふつうの体当たりもダメージが入る（%.1f）" % dmg[0])
+	check(dmg[1] > dmg[0] * 2.0, "ブーストした体当たりはずっと強い（ふつう %.1f / ブースト %.1f）" % [dmg[0], dmg[1]])
+	for vp: Node in holders:
+		vp.queue_free()
+
+
+func test_cpu_uses_booster_when_charging() -> void:
+	var w := _world(2)
+	w.set_skills(0, ["skill_booster"])
+	await _wait_nav(w)
+	w.place_robot(0, Vector3(-6, 0, -12), 0)
+	w.place_robot(1, Vector3(4, 0, -12), 90)
+	w.set_brain(0, MockBrain.new(Rng.new(7)), "とにかく突撃して殴れ")
+	var used: bool = await _drive_until_cpu(w, 300, func() -> bool:
+		return w.log.any(func(e: Dictionary) -> bool: return e["type"] == "skill" and e["robot"] == 0))
+	check(used, "突撃中に相手が近いと、CPUがブースターを使う")
+	check(w.build_summary(0)["skills"].size() == 1, "操縦士に渡す説明にスキルが入る")
+	w.queue_free()
+
+
+func test_unsupported_skills_are_skipped() -> void:
+	var w := _world(2)
+	var skipped: PackedStringArray = w.set_skills(0, ["skill_booster", "skill_shield", "no_such_skill"])
+	check_eq(Array(skipped), ["skill_shield", "no_such_skill"], "3Dでまだ動かないスキルと、ないIDは付けない")
+	check_eq(w.skills.slots[0].size(), 1, "ブースターだけ付く")
+	w.queue_free()
+
+
+static func _flat_speed(r: Node3D) -> float:
+	return Vector2(r.linear_velocity.x, r.linear_velocity.z).length()

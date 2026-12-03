@@ -10,6 +10,9 @@ const Rng := preload("res://core/rng.gd")
 ## 試合ごとに順に使う武器の組み合わせと、その呼び名
 const LOADOUTS: Array = [["weapon_lifter"], ["weapon_rocket"], ["weapon_lifter", "weapon_rocket"], []]
 const LOADOUT_NAMES: Array[String] = ["リフター", "ロケット", "リフター＋ロケット", "武器なし"]
+## 試合ごとに順に使うスキルの組み合わせ（ブースターなし・あり）
+const SKILLSETS: Array = [[], ["skill_booster"]]
+const SKILLSET_NAMES: Array[String] = ["ブースターなし", "ブースターあり"]
 ## 試合ごとに順に使うプロンプト（今の仮の頭脳はキーワードで作風を決める）
 const PROMPTS: Array[String] = [
 	"相手が穴の近くに来たら穴に押し込め。それ以外は突撃しろ",
@@ -20,12 +23,13 @@ const PROMPTS: Array[String] = [
 	"ガンガン攻めろ。相手が穴の近くなら押し込め",
 ]
 
-## 試合数、同時に回す数、種の始まり、ステージ、制限時間（0 なら rules.json のまま）
+## 試合数、同時に回す数、種の始まり、ステージ、制限時間と機体のHP（0 なら rules.json のまま）
 var matches: int = 50
 var parallel: int = 25
 var seed_base: int = 1000
 var stage_id: String = "terrace"
 var time_limit: float = 0.0
+var max_hp: float = 0.0
 
 
 ## 全試合を回して、試合ごとの結果の配列を返す。各試合は辞書（_collect を参照）
@@ -34,6 +38,8 @@ func run(tree: SceneTree) -> Array[Dictionary]:
 	if not data.load_dir():
 		push_error("3Dのデータが読めない：%s" % ", ".join(data.errors))
 		return []
+	if max_hp > 0.0:
+		data.robot_cfg()["max_hp"] = max_hp
 	var out: Array[Dictionary] = []
 	var k: int = 0
 	while k < matches:
@@ -53,6 +59,7 @@ func run(tree: SceneTree) -> Array[Dictionary]:
 			var setup: Dictionary = _match_setup(k + j)
 			for i: int in 2:
 				w.set_weapons(i, LOADOUTS[setup["loadout"][i]])
+				w.set_skills(i, SKILLSETS[setup["skillset"][i]])
 				w.set_brain(i, MockBrain.new(Rng.new(seed_base + (k + j) * 2 + i)), PROMPTS[setup["prompt"][i]])
 			holders.append(vp)
 			worlds.append(w)
@@ -81,11 +88,14 @@ func run(tree: SceneTree) -> Array[Dictionary]:
 	return out
 
 
-## 試合 k の武器とプロンプトの組み合わせ（武器は4×4の16通りを順に回す）
+## 試合 k の武器・スキル・プロンプトの組み合わせ（武器は4×4の16通りを順に回し、ブースターは16試合ごとに組み合わせを替える）
 func _match_setup(k: int) -> Dictionary:
 	var nl: int = LOADOUTS.size()
+	var ns: int = SKILLSETS.size()
+	var block: int = k / (nl * nl)
 	return {
 		"loadout": [k % nl, (k / nl + k) % nl],
+		"skillset": [block % ns, (block / ns + block) % ns],
 		"prompt": [(k * 2) % PROMPTS.size(), (k * 2 + 1) % PROMPTS.size()],
 	}
 
@@ -106,7 +116,9 @@ func _collect(k: int, w: BattleWorld, setup: Dictionary, broken: bool) -> Dictio
 		"t": float(w.result.get("t", w.time)),
 		"hp": [w.rules[0].hp_ratio(), w.rules[1].hp_ratio()],
 		"loadout": setup["loadout"],
+		"skillset": setup["skillset"],
 		"broken": broken,
+		"boosts": int(count.get("skill", 0)),
 		"rams": int(count.get("ram", 0)),
 		"lifts": int(count.get("lift", 0)),
 		"shots": int(count.get("shot", 0)),
@@ -128,9 +140,10 @@ static func summarize(results: Array[Dictionary]) -> Dictionary:
 	var decided: int = 0
 	var t_sum: float = 0.0
 	var per_loadout: Dictionary = {}
+	var per_skillset: Dictionary = {}
 	var shots: int = 0
 	var hits: int = 0
-	var sums: Dictionary = {"rams": 0, "lifts": 0, "self_rights": 0, "rescues": 0, "unsticks": 0, "stuck": 0}
+	var sums: Dictionary = {"rams": 0, "lifts": 0, "self_rights": 0, "rescues": 0, "unsticks": 0, "stuck": 0, "boosts": 0}
 	var broken: int = 0
 	var unfinished: int = 0
 	for r: Dictionary in results:
@@ -150,9 +163,15 @@ static func summarize(results: Array[Dictionary]) -> Dictionary:
 			if w == i:
 				rec["wins"] = int(rec["wins"]) + 1
 			per_loadout[name] = rec
+			var sname: String = SKILLSET_NAMES[r["skillset"][i]]
+			var srec: Dictionary = per_skillset.get(sname, {"games": 0, "wins": 0})
+			srec["games"] = int(srec["games"]) + 1
+			if w == i:
+				srec["wins"] = int(srec["wins"]) + 1
+			per_skillset[sname] = srec
 		shots += int(r["shots"])
 		hits += int(r["hits"])
-		for key: String in ["rams", "lifts", "self_rights", "rescues", "unsticks"]:
+		for key: String in ["rams", "lifts", "self_rights", "rescues", "unsticks", "boosts"]:
 			sums[key] = int(sums[key]) + int(r[key])
 		sums["stuck"] = int(sums["stuck"]) + int(r["stuck"][0]) + int(r["stuck"][1])
 		if r["broken"]:
@@ -171,6 +190,7 @@ static func summarize(results: Array[Dictionary]) -> Dictionary:
 		"side0_win_rate": float(wins0) / maxf(1.0, float(decided)),
 		"avg_t": t_sum / maxf(1.0, float(n)),
 		"per_loadout": per_loadout,
+		"per_skillset": per_skillset,
 		"rocket_hit_rate": float(hits) / maxf(1.0, float(shots)),
 		"per_match": per_match,
 	}
@@ -194,9 +214,14 @@ static func report_lines(s: Dictionary, wall_sec: float) -> PackedStringArray:
 		var rec: Dictionary = s["per_loadout"].get(name, {"games": 0, "wins": 0})
 		lo.append("%s %.0f%%（%d戦）" % [name, 100.0 * float(rec["wins"]) / maxf(1.0, float(rec["games"])), rec["games"]])
 	lines.append("武器ごとの勝率：" + "　".join(lo))
+	var so := PackedStringArray()
+	for name: String in SKILLSET_NAMES:
+		var rec: Dictionary = s["per_skillset"].get(name, {"games": 0, "wins": 0})
+		so.append("%s %.0f%%（%d戦）" % [name, 100.0 * float(rec["wins"]) / maxf(1.0, float(rec["games"])), rec["games"]])
+	lines.append("スキルごとの勝率：" + "　".join(so))
 	var pm: Dictionary = s["per_match"]
-	lines.append("1試合あたり：体当たり %.1f　持ち上げ %.1f　起き上がり %.1f　救出 %.2f　押し離し %.2f　段差の抜け出し %.1f　ロケットの命中率 %.0f%%" % [
-		pm["rams"], pm["lifts"], pm["self_rights"], pm["rescues"], pm["unsticks"], pm["stuck"],
+	lines.append("1試合あたり：ブースト %.1f　体当たり %.1f　持ち上げ %.1f　起き上がり %.1f　救出 %.2f　押し離し %.2f　段差の抜け出し %.1f　ロケットの命中率 %.0f%%" % [
+		pm["boosts"], pm["rams"], pm["lifts"], pm["self_rights"], pm["rescues"], pm["unsticks"], pm["stuck"],
 		100.0 * float(s["rocket_hit_rate"])])
 	return lines
 
