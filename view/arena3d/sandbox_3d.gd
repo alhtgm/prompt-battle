@@ -1,6 +1,6 @@
 # 3D物理の実験の試走場（開発用。製品には出さない）。段丘ステージで、1体を手で運転し、もう1体はCPU（今の仮の頭脳）が動かす。
 # W/S：前後、A/D：曲がる、Space：ブースト（ブースターを付けているとき）、Tab：運転する機体を替える、P：2体ともCPUにして見る、
-# L：見ている機体の武器を替える、K：ブースターを付け外し、R：運転中の機体を出る位置に戻す、Enter：やり直す、C：カメラ。
+# L：見ている機体の武器を替える、K：ブースターを付け外し、G：ステージを替える、R：運転中の機体を出る位置に戻す、Enter：やり直す、C：カメラ。
 # 武器は前の扇に相手が入ると自動で使う。
 extends Node3D
 
@@ -14,7 +14,9 @@ const Weapon3DFxView := preload("res://view/arena3d/weapon3d_fx_view.gd")
 const MockBrain := preload("res://agent/mock_brain.gd")
 const Rng := preload("res://core/rng.gd")
 
-const STAGE_ID: String = "terrace"
+## G で順に替えるステージ（stages3d.json のID）。替えるときはシーンを読み直すので、番号は static で残す
+const STAGE_IDS: Array[String] = ["terrace", "bowl"]
+static var _stage_index: int = 0
 const ROBOT_COLORS: Array[Color] = [Color(0.85, 0.35, 0.15), Color(0.2, 0.45, 0.85)]
 const ROBOT_NAMES: Array[String] = ["赤", "青"]
 const REASON_TEXT: Dictionary = {"fall": "落下", "destroyed": "破壊", "time": "時間切れ"}
@@ -72,7 +74,7 @@ func _ready() -> void:
 		return
 	world = BattleWorld.new()
 	add_child(world)
-	world.setup(data, STAGE_ID, 2)
+	world.setup(data, STAGE_IDS[_stage_index % STAGE_IDS.size()], 2)
 
 	var stage_view := StageView.new()
 	add_child(stage_view)
@@ -124,6 +126,10 @@ func _process(delta: float) -> void:
 	if _pressed(KEY_P):
 		_watch = not _watch
 		_apply_pilots()
+	if _pressed(KEY_G):
+		_stage_index = (_stage_index + 1) % STAGE_IDS.size()
+		get_tree().reload_current_scene()
+		return
 	if _pressed(KEY_K):
 		_booster[_followed] = not _booster[_followed]
 		_apply_loadout(_followed)
@@ -207,10 +213,10 @@ func _read_log() -> void:
 
 func _update_hud() -> void:
 	var lines: Array[String] = []
-	lines.append("3D試走場（%s）　残り %.0f 秒" % [world.stage.get("name", STAGE_ID), world.time_left()])
+	lines.append("3D試走場（%s）　残り %.0f 秒" % [world.stage.get("name", ""), world.time_left()])
 	lines.append("W/S 前後　A/D 曲がる　Space ブースト　Tab 機体を替える　P 2体ともCPU（%s）　L 武器　K ブースター" % [
 		"オン" if _watch else "オフ"])
-	lines.append("R 戻す　Enter やり直す　C カメラ（%s）" % ["追いかける" if _chase else "見下ろす"])
+	lines.append("G ステージ　R 戻す　Enter やり直す　C カメラ（%s）" % ["追いかける" if _chase else "見下ろす"])
 	lines.append("")
 	for i: int in world.robots.size():
 		var rr: RobotRules = world.rules[i]

@@ -673,3 +673,47 @@ func test_unsupported_skills_are_skipped() -> void:
 
 static func _flat_speed(r: Node3D) -> float:
 	return Vector2(r.linear_velocity.x, r.linear_velocity.z).length()
+
+
+# ---- 段階6：すり鉢 ----
+
+func test_bowl_paths_go_down_the_ramps() -> void:
+	# 前のテストの網が残っている世界を避けて、別の世界に置く
+	var vp := SubViewport.new()
+	vp.own_world_3d = true
+	(Engine.get_main_loop() as SceneTree).root.add_child(vp)
+	var w := BattleWorld.new()
+	vp.add_child(w)
+	w.setup(_data(), "bowl", 2)
+	var map: RID = w.get_world_3d().navigation_map
+	var path: PackedVector3Array = PackedVector3Array()
+	for k: int in 60:
+		path = NavigationServer3D.map_get_path(map, Vector3(-9, 2, 9), Vector3(0, 0, -4.25), true)
+		if not path.is_empty():
+			break
+		await _wait_physics(1)
+	check(path.size() >= 2, "角の台から低い輪まで道が引ける（%d 点）" % path.size())
+	if path.size() >= 2:
+		check(path[path.size() - 1].y < 1.0, "道の終わりは低い輪（高さ %.2f）" % path[path.size() - 1].y)
+		var on_ramp: bool = false
+		for v: Vector3 in path:
+			on_ramp = on_ramp or (v.y > 0.6 and v.y < 1.9)
+		check(on_ramp, "道は坂を通る（崖を飛び降りない）")
+	for i: int in 2:
+		check(w.robots[i].global_position.y > 2.0, "機体 %d は角の台の上に出る" % i)
+	vp.queue_free()
+
+
+func test_bowl_cpu_matches_finish_sanely() -> void:
+	var runner := Battle3DRunner.new()
+	runner.matches = 24
+	runner.parallel = 24
+	runner.stage_id = "bowl"
+	var t0: int = Time.get_ticks_msec()
+	var results: Array[Dictionary] = await runner.run(Engine.get_main_loop() as SceneTree)
+	var s: Dictionary = Battle3DRunner.summarize(results)
+	check_eq(results.size(), 24, "24試合の結果がある")
+	check_eq(s["unfinished"], 0, "すべて決着する")
+	check_eq(s["broken"], 0, "数値が壊れない")
+	for line: String in Battle3DRunner.report_lines(s, float(Time.get_ticks_msec() - t0) / 1000.0):
+		print("    " + line)
