@@ -8,6 +8,7 @@ const RobotBody := preload("res://battle3d/robot_body.gd")
 const RobotRules := preload("res://battle3d/robot_rules.gd")
 const Driver3D := preload("res://battle3d/driver_3d.gd")
 const Observation3D := preload("res://battle3d/observation_3d.gd")
+const Weapons3D := preload("res://battle3d/weapons_3d.gd")
 
 const REASON_FALL: String = "fall"
 const REASON_DESTROYED: String = "destroyed"
@@ -25,6 +26,8 @@ var nav_region: NavigationRegion3D
 var brains: Array = []
 var prompts: Array[String] = []
 var drivers: Array[Driver3D] = []
+## 武器（リフター、ロケット）と飛んでいる弾
+var weapons: Weapons3D
 
 ## 試合の経過時間（秒）と制限時間
 var time: float = 0.0
@@ -34,7 +37,8 @@ var over: bool = false
 var result: Dictionary = {}
 ## 起きたことの記録（古い順）。画面は読んだところまでを覚えておき、増えた分だけ使う
 ## {"type": "ram", "t", "pos", "speed", "power", "damage": [0への, 1への]} / {"type": "self_right", "robot"} /
-## {"type": "unstick", "pos"} / {"type": "rescue", "robot"} / {"type": "intent", "robot", "intent", "say"} / {"type": "over", "winner", "reason"}
+## {"type": "lift", "robot", "target", "damage", "pos"} / {"type": "shot", "robot", "weapon", "id"} /
+## {"type": "explode", "robot", "id", "pos", "direct", "damage"} / {"type": "unstick", "pos"} / {"type": "rescue", "robot"} / {"type": "intent", "robot", "intent", "say"} / {"type": "over", "winner", "reason"}
 var log: Array[Dictionary] = []
 
 ## 直前の刻みの前の速さ（体当たりの強さを、ぶつかって速さが変わる前の値で測るため）
@@ -63,7 +67,16 @@ func setup(game_data: Data3D, stage_id: String, robot_count: int = 2) -> void:
 		r.body_entered.connect(_on_robot_contact.bind(i))
 	for i: int in robots.size():
 		drivers.append(Driver3D.new(self, i))
+	weapons = Weapons3D.new(self)
 	restart()
+
+
+## 機体 i に武器を付ける（parts.json の武器のID）。3Dでまだ動かない武器と、ないIDは付けずに返す
+func set_weapons(i: int, ids: Array) -> PackedStringArray:
+	var skipped: PackedStringArray = weapons.set_weapons(i, ids)
+	if brains[i] != null:
+		brains[i].begin(prompts[i], build_summary(i), data.rules_all)
+	return skipped
 
 
 ## 機体 i をCPUの操縦士に任せる（brain は agent/agent_brain.gd の形）。null で外す（手動に戻す）
@@ -73,18 +86,18 @@ func set_brain(i: int, brain: Variant, prompt: String = "") -> void:
 	rules[i].last_think_t = -INF
 	drivers[i].reset()
 	if brain != null:
-		brain.begin(prompt, build_summary(), data.rules_all)
+		brain.begin(prompt, build_summary(i), data.rules_all)
 	else:
 		robots[i].steer = 0.0
 		robots[i].throttle = 0.0
 
 
-## 操縦士に渡す機体の説明（今のバトルの BattleSim.build_summary と同じ形。段階3はパーツなし）
-func build_summary() -> Dictionary:
+## 操縦士に渡す機体の説明（今のバトルの BattleSim.build_summary と同じ形。フレームはまだ共通の試作機）
+func build_summary(i: int) -> Dictionary:
 	var rc: Dictionary = data.robot_cfg()
 	return {
 		"frame": {"name": "試作機", "hp": float(rc["max_hp"]), "speed_penalty": 0.0, "mass": float(rc["mass"])},
-		"weapons": [],
+		"weapons": weapons.summary(i) if weapons != null else [],
 		"skills": [],
 	}
 
@@ -101,10 +114,12 @@ func restart() -> void:
 		rules[i].reset(float(data.robot_cfg()["max_hp"]))
 		robots[i].disabled = false
 		reset_robot(i)
+	if weapons != null:
+		weapons.reset()
 	for i: int in drivers.size():
 		drivers[i].reset()
 		if brains[i] != null:
-			brains[i].begin(prompts[i], build_summary(), data.rules_all)
+			brains[i].begin(prompts[i], build_summary(i), data.rules_all)
 
 
 ## 操縦の入力を入れる（手動運転もCPUの実行役もここを通す）。試合が終わったあとは効かない
@@ -158,6 +173,7 @@ func _physics_process(delta: float) -> void:
 		if brains[i] != null:
 			var c: Dictionary = drivers[i].drive(delta)  # 実行役
 			set_control(i, float(c["steer"]), float(c["throttle"]))
+	weapons.step(delta)  # 武器の当たり判定とダメージ、飛んでいる弾
 	_unstick(delta)
 	_check_over()
 
@@ -332,8 +348,12 @@ func _on_robot_contact(other: Node, i: int) -> void:
 	rules[1].ram_cd = cd
 	var base: float = (speed - min_speed) * float(ram["damage_coef"])
 	var tot: float = a.mass + b.mass
-	var to_b: float = _damage(1, 0, base * (a.mass / tot) * 2.0, a.global_position)
-	var to_a: float = _damage(0, 1, base * (b.mass / tot) * 2.0, b.global_position)
+	# 距離を詰めた側が与える：受ける側は「相手が詰めた割合 + self_share × 自分が詰めた割合」を受ける
+	var by_a: float = clampf(_pre_vel[0].dot(n) / speed, 0.0, 1.0)
+	var by_b: float = clampf(-_pre_vel[1].dot(n) / speed, 0.0, 1.0)
+	var self_share: float = float(ram["self_share"])
+	var to_b: float = damage(1, 0, base * (a.mass / tot) * 2.0 * (by_a + self_share * by_b), a.global_position, "体当たり")
+	var to_a: float = damage(0, 1, base * (b.mass / tot) * 2.0 * (by_b + self_share * by_a), b.global_position, "体当たり")
 	var power: float = clampf(speed / float(ram["impact_full_speed"]), 0.0, 1.0)
 	_chaos(n, speed, power)
 	log.append({"type": "ram", "t": time, "pos": (a.global_position + b.global_position) * 0.5, "speed": speed,
@@ -370,11 +390,12 @@ func _chaos(n: Vector3, speed: float, power: float) -> void:
 		r.slide_control = float(c["slide_control"])
 
 
-## victim に amount のダメージ（全体の倍率と、後ろから受けたときの倍率をかける）。入った量を返す
-func _damage(victim: int, attacker: int, amount: float, from: Vector3) -> float:
-	if amount <= 0.0:
+## victim に amount のダメージ（全体の倍率と、後ろから受けたときの倍率をかける）。入った量を返す。
+## from は攻撃が来た位置、label は記録に残す武器の名前。武器（weapons_3d.gd）からも呼ぶ
+func damage(victim: int, attacker: int, amount: float, from: Vector3, label: String) -> float:
+	if amount <= 0.0 or over:
 		return 0.0
-	var ram: Dictionary = data.cfg["ram"]
+	var ram: Dictionary = data.cfg["hit"]
 	var r: RobotBody = robots[victim]
 	var fwd: Vector3 = _flat(r.global_transform.basis.x)
 	var to_from: Vector3 = _flat(from - r.global_position)
@@ -386,7 +407,7 @@ func _damage(victim: int, attacker: int, amount: float, from: Vector3) -> float:
 	rules[victim].hp -= dmg
 	rules[attacker].dealt += dmg
 	rules[victim].damage_since += dmg
-	rules[victim].notes.append("被弾:体当たり:%d" % roundi(dmg))
+	rules[victim].notes.append("被弾:%s:%d" % [label, roundi(dmg)])
 	return dmg
 
 

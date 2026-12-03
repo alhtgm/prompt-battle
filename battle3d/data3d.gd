@@ -4,6 +4,7 @@ extends RefCounted
 
 ## 登る向きに使える角度（坂の模様と経路探索をそろえるため、4方向だけにする）
 const RAMP_DIRS: Array[int] = [0, 90, 180, 270]
+const GameData := preload("res://core/game_data.gd")
 
 ## battle3d.robot に必要な数値と、その下限
 const ROBOT_NUMBERS: Dictionary = {
@@ -15,10 +16,17 @@ const ROBOT_NUMBERS: Dictionary = {
 }
 ## battle3d.ram に必要な数値と、その下限
 const RAM_NUMBERS: Dictionary = {
-	"min_speed": 0.0, "damage_coef": 0.0, "cooldown_sec": 0.0, "damage_scale": 0.0, "back_angle_deg": 0.0,
-	"back_mult": 0.0, "impact_full_speed": 0.01,
+	"min_speed": 0.0, "damage_coef": 0.0, "cooldown_sec": 0.0, "self_share": 0.0, "impact_full_speed": 0.01,
 	"chaos.knock": 0.0, "chaos.pop": 0.0, "chaos.tumble": 0.0, "chaos.spin_coef": 0.0, "chaos.recoil": 0.0,
 	"chaos.slide_sec": 0.0, "chaos.slide_control": 0.0,
+}
+## battle3d.hit に必要な数値と、その下限
+const HIT_NUMBERS: Dictionary = {"damage_scale": 0.0, "back_angle_deg": 0.0, "back_mult": 0.0}
+## battle3d.weapons に必要な数値と、その下限
+const WEAPON_NUMBERS: Dictionary = {
+	"lift.enemy_radius": 0.0, "lift.max_height_diff": 0.0, "lift.up_speed": 0.0, "lift.spin": 0.0,
+	"rocket.gravity_scale": 0.0, "rocket.max_elevation_deg": 0.0, "rocket.muzzle_forward": 0.0,
+	"rocket.muzzle_up": 0.0, "rocket.hit_radius": 0.01, "rocket.splash_radius": 0.01, "rocket.pop": 0.0,
 }
 ## battle3d.match に必要な数値と、その下限（"self_right.sec" は match.self_right.sec）
 const MATCH_NUMBERS: Dictionary = {
@@ -45,6 +53,8 @@ const DRIVER_NUMBERS: Dictionary = {
 }
 
 var errors: PackedStringArray = PackedStringArray()
+## パーツの定義（data/ の4ファイル。武器の数値を parts.json から読む）
+var game_data: GameData
 ## rules.json の中身まるごと（操縦士の begin に渡す。考える間隔などは agent から読む）
 var rules_all: Dictionary = {}
 ## rules.json の battle3d（_notes を除く）
@@ -62,7 +72,27 @@ func load_dir(dir: String = "res://data") -> bool:
 	var b3: Variant = (rules as Dictionary).get("battle3d") if rules is Dictionary else null
 	var ok: bool = load_from_values(b3, stages_json)
 	rules_all = (rules as Dictionary).duplicate(true) if rules is Dictionary else {}
+	game_data = GameData.new()
+	if not game_data.load_dir(dir):
+		errors.append_array(game_data.errors)
+		ok = false
 	return ok
+
+
+## 武器の型（parts.json）。なければ null
+func weapon_def(id: String) -> GameData.PartDef:
+	if game_data == null:
+		return null
+	var d: GameData.PartDef = game_data.get_part(id)
+	return d if d != null and d.kind == "weapon" else null
+
+
+## 抽選するステータスの真ん中の値（3D物理の実験では抽選しない）
+static func mid_stat(def: GameData.PartDef, stat: String) -> float:
+	if not def.stats.has(stat):
+		return 0.0
+	var r: GameData.StatRange = def.stats[stat]
+	return (r.min_value + r.max_value) * 0.5
 
 
 func load_from_values(battle3d: Variant, stages_json: Variant) -> bool:
@@ -107,7 +137,9 @@ func _load_cfg(battle3d: Variant) -> void:
 		return
 	for key: String in ROBOT_NUMBERS:
 		_check_number(robot, key, float(ROBOT_NUMBERS[key]), "battle3d.robot")
+	_check_group("hit", HIT_NUMBERS)
 	_check_group("ram", RAM_NUMBERS)
+	_check_group("weapons", WEAPON_NUMBERS)
 	_check_group("match", MATCH_NUMBERS)
 	_check_group("nav", NAV_NUMBERS)
 	_check_group("driver", DRIVER_NUMBERS)

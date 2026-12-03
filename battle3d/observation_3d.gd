@@ -15,7 +15,7 @@ static func build(world: Node3D, i: int) -> Dictionary:
 	var en = world.robots[1 - i]
 	var mr = world.rules[i]
 	var er = world.rules[1 - i]
-	var back_angle: float = deg_to_rad(float(world.data.cfg["ram"]["back_angle_deg"]))
+	var back_angle: float = deg_to_rad(float(world.data.cfg["hit"]["back_angle_deg"]))
 	var p: Vector3 = me.global_position
 	var e: Vector3 = en.global_position
 	var ex: float = e.x - p.x
@@ -35,7 +35,7 @@ static func build(world: Node3D, i: int) -> Dictionary:
 			"pos": [snappedf(p.x, 0.1), snappedf(p.z, 0.1)],
 			"height": snappedf(my_h, 0.1),
 			"facing": roundi(rad_to_deg(th_me)),
-			"ammo": null,
+			"ammo": world.weapons.ammo_total(i),
 			"stunned": is_flipped(me),
 			"flipped": is_flipped(me),
 			"burning": false,

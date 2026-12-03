@@ -1,5 +1,6 @@
 # 3D物理の実験の試走場（開発用。製品には出さない）。段丘ステージで、1体を手で運転し、もう1体はCPU（今の仮の頭脳）が動かす。
-# W/S：前後、A/D：曲がる、Tab：運転する機体を替える、P：2体ともCPUにして見る、R：運転中の機体を出る位置に戻す、Enter：やり直す、C：カメラ。
+# W/S：前後、A/D：曲がる、Tab：運転する機体を替える、P：2体ともCPUにして見る、L：見ている機体の武器を替える、
+# R：運転中の機体を出る位置に戻す、Enter：やり直す、C：カメラ。武器は前の扇に相手が入ると自動で使う。
 extends Node3D
 
 const Data3D := preload("res://battle3d/data3d.gd")
@@ -8,6 +9,7 @@ const ManualInput := preload("res://battle3d/manual_input.gd")
 const StageView := preload("res://view/arena3d/stage_view.gd")
 const Robot3DView := preload("res://view/arena3d/robot3d_view.gd")
 const RobotRules := preload("res://battle3d/robot_rules.gd")
+const Weapon3DFxView := preload("res://view/arena3d/weapon3d_fx_view.gd")
 const MockBrain := preload("res://agent/mock_brain.gd")
 const Rng := preload("res://core/rng.gd")
 
@@ -17,6 +19,11 @@ const ROBOT_NAMES: Array[String] = ["赤", "青"]
 const REASON_TEXT: Dictionary = {"fall": "落下", "destroyed": "破壊", "time": "時間切れ"}
 ## CPUのプロンプト（今の仮の頭脳はキーワードで作風を決める）
 const CPU_PROMPTS: Array[String] = ["相手が穴の近くに来たら穴に押し込め。それ以外は突撃しろ", "ガンガン攻めろ。相手が穴の近くなら押し込め"]
+## L で順に替える武器の組み合わせ（parts.json の武器のID）と、その呼び名
+const LOADOUTS: Array = [["weapon_lifter"], ["weapon_rocket"], ["weapon_lifter", "weapon_rocket"], []]
+const LOADOUT_TEXT: Array[String] = ["リフター", "ロケット", "リフター＋ロケット", "武器なし"]
+## はじめの武器（赤、青）。LOADOUTS の番号
+const FIRST_LOADOUTS: Array[int] = [0, 1]
 const INTENT_TEXT: Dictionary = {
 	"charge": "突撃", "flank": "回り込み", "keep_distance": "距離をとる", "retreat": "下がる", "push_to_pit": "穴へ押し込む",
 	"go_repair": "回復へ", "circle": "周回", "hold": "待つ", "take_high": "高台を取る",
@@ -49,6 +56,8 @@ var _lines: Array[String] = []
 var _watch: bool = false
 var _followed: int = 0
 var _seed: int = 0
+## 機体ごとの今の武器（LOADOUTS の番号）
+var _loadout: Array[int] = []
 
 
 func _ready() -> void:
@@ -68,7 +77,12 @@ func _ready() -> void:
 		add_child(v)
 		v.setup(world.robots[i], ROBOT_COLORS[i])
 		robot_views.append(v)
+		_loadout.append(FIRST_LOADOUTS[i])
+		_apply_loadout(i)
 	robot_view = robot_views[0]
+	var fx := Weapon3DFxView.new()
+	add_child(fx)
+	fx.setup(world)
 
 	input = ManualInput.new()
 	add_child(input)
@@ -104,6 +118,9 @@ func _process(delta: float) -> void:
 	if _pressed(KEY_P):
 		_watch = not _watch
 		_apply_pilots()
+	if _pressed(KEY_L):
+		_loadout[_followed] = (_loadout[_followed] + 1) % LOADOUTS.size()
+		_apply_loadout(_followed)
 	if _pressed(KEY_ENTER):
 		world.restart()
 		_log_read = 0
@@ -125,6 +142,11 @@ func _apply_pilots() -> void:
 			_seed += 1
 			world.set_brain(i, MockBrain.new(Rng.new(_seed)), CPU_PROMPTS[i])
 	robot_view = robot_views[_followed]
+
+
+func _apply_loadout(i: int) -> void:
+	world.set_weapons(i, LOADOUTS[_loadout[i]])
+	robot_views[i].set_weapons(LOADOUTS[_loadout[i]])
 
 
 ## キーが押された瞬間だけ true
@@ -149,6 +171,14 @@ func _read_log() -> void:
 				_lines.append("%5.1fs %s が起き上がった" % [e["t"], ROBOT_NAMES[e["robot"]]])
 			"unstick":
 				_lines.append("%5.1fs 詰まったので押し離した" % e["t"])
+			"lift":
+				_lines.append("%5.1fs %s がリフターで持ち上げた（%.1f）" % [e["t"], ROBOT_NAMES[e["robot"]], e["damage"]])
+				_shake = maxf(_shake, 0.5)
+			"explode":
+				if float(e["damage"]) > 0.0:
+					_lines.append("%5.1fs %s のロケット%s（%.1f）" % [e["t"], ROBOT_NAMES[e["robot"]],
+						"が直撃" if e["direct"] else "の爆風", e["damage"]])
+				_shake = maxf(_shake, 0.4 if float(e["damage"]) > 0.0 else 0.15)
 			"rescue":
 				_lines.append("%5.1fs %s が乗り上げたので戻した" % [e["t"], ROBOT_NAMES[e["robot"]]])
 			"over":
@@ -162,13 +192,15 @@ func _read_log() -> void:
 func _update_hud() -> void:
 	var lines: Array[String] = []
 	lines.append("3D試走場（%s）　残り %.0f 秒" % [world.stage.get("name", STAGE_ID), world.time_left()])
-	lines.append("W/S 前後　A/D 曲がる　Tab 運転する機体を替える　P 2体ともCPU（%s）　R 戻す　Enter やり直す　C カメラ（%s）" % [
+	lines.append("W/S 前後　A/D 曲がる　Tab 機体を替える　P 2体ともCPU（%s）　L 武器　R 戻す　Enter やり直す　C カメラ（%s）" % [
 		"オン" if _watch else "オフ", "追いかける" if _chase else "見下ろす"])
 	lines.append("")
 	for i: int in world.robots.size():
 		var rr: RobotRules = world.rules[i]
 		var who: String = "手動" if world.brains[i] == null else "CPU %s「%s」" % [INTENT_TEXT.get(rr.intent, rr.intent), rr.say]
-		lines.append("%s%s HP %.0f / %.0f　%s" % ["▶" if i == _followed else "　", ROBOT_NAMES[i], rr.hp, rr.max_hp, who])
+		var ammo: Variant = world.weapons.ammo_total(i)
+		lines.append("%s%s HP %.0f / %.0f　%s%s　%s" % ["▶" if i == _followed else "　", ROBOT_NAMES[i], rr.hp, rr.max_hp,
+			LOADOUT_TEXT[_loadout[i]], "" if ammo == null else "（弾 %d）" % int(ammo), who])
 	var r = world.robots[_followed]
 	var v: Vector3 = r.linear_velocity
 	lines.append("")

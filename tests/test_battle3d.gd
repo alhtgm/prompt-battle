@@ -7,6 +7,7 @@ const BattleWorld := preload("res://battle3d/battle_world.gd")
 const AgentBrain := preload("res://agent/agent_brain.gd")
 const MockBrain := preload("res://agent/mock_brain.gd")
 const Rng := preload("res://core/rng.gd")
+const Weapons3D := preload("res://battle3d/weapons_3d.gd")
 
 
 ## いつも同じ方針を返す操縦士（実行役だけを確かめるため）
@@ -437,7 +438,9 @@ func test_cpu_matches_finish() -> void:
 		vp.add_child(w)
 		w.setup(data, STAGE, 2)
 		w.time_limit = 30.0
+		var loadouts: Array = [["weapon_lifter"], ["weapon_rocket"], ["weapon_lifter", "weapon_rocket"], []]
 		for i: int in 2:
+			w.set_weapons(i, loadouts[(k + i * 2) % loadouts.size()])
 			w.set_brain(i, MockBrain.new(Rng.new(500 + k * 10 + i)), prompts[(k + i) % prompts.size()])
 		worlds.append(w)
 		holders.append(vp)
@@ -474,3 +477,142 @@ func _drive_until_cpu(w: BattleWorld, frames: int, done: Callable) -> bool:
 		if done.call():
 			return true
 	return false
+
+
+
+# ---- 段階4：武器 ----
+
+## 別々の世界（SubViewport）に BattleWorld を置く（何試合かを同時に回すため）
+func _world_in_viewport(holders: Array) -> BattleWorld:
+	var vp := SubViewport.new()
+	vp.own_world_3d = true
+	(Engine.get_main_loop() as SceneTree).root.add_child(vp)
+	var w := BattleWorld.new()
+	vp.add_child(w)
+	w.setup(_data(), STAGE, 2)
+	w.time_limit = 1000.0
+	holders.append(vp)
+	return w
+
+
+func test_ram_damage_goes_to_who_closed_the_gap() -> void:
+	# 止まっている相手にぶつけると、相手は大きく、ぶつけた側は self_share の割合だけ受ける
+	var w := _world(2)
+	w.place_robot(0, Vector3(-7, 0, -12), 0)
+	w.place_robot(1, Vector3(6, 0, -12), 90)
+	await _wait_physics(20)
+	await _drive_until(w, 300, 0.0, 1.0, func() -> bool:
+		return w.log.any(func(e: Dictionary) -> bool: return e["type"] == "ram"))
+	var ram: Dictionary = {}
+	for e: Dictionary in w.log:
+		if e["type"] == "ram":
+			ram = e
+			break
+	check(not ram.is_empty(), "ぶつかる")
+	if not ram.is_empty():
+		var to_rammer: float = float(ram["damage"][0])
+		var to_victim: float = float(ram["damage"][1])
+		var share: float = float(w.data.cfg["ram"]["self_share"])
+		check(to_victim > 0.0 and to_rammer < to_victim, "受ける側の方が大きい（ぶつけた側 %.2f / 相手 %.2f）" % [to_rammer, to_victim])
+		check(absf(to_rammer - to_victim * share) < to_victim * 0.1 + 0.05,
+			"ぶつけた側は相手のおよそ %.1f 倍（%.2f / %.2f）" % [share, to_rammer, to_victim])
+	w.queue_free()
+
+
+func test_launch_angle_reaches_the_target() -> void:
+	var g: float = 9.8
+	var speed: float = 16.0
+	for target: Vector2 in [Vector2(10, 0), Vector2(12, -2), Vector2(8, 2)]:
+		var a: Variant = Weapons3D.launch_angle(target.x, target.y, speed, g)
+		check(a != null, "届く距離なら角度が出る（%s）" % str(target))
+		if a != null:
+			var t: float = target.x / (speed * cos(float(a)))
+			var y: float = speed * sin(float(a)) * t - 0.5 * g * t * t
+			check(absf(y - target.y) < 0.01, "その角度で撃つと狙った高さを通る（%s：%.3f）" % [str(target), y])
+	check(Weapons3D.launch_angle(30.0, 0.0, speed, g) == null, "届かない距離では角度が出ない")
+	var low: float = float(Weapons3D.launch_angle(12.0, -2.0, speed, g))
+	var high: float = float(Weapons3D.launch_angle(12.0, 2.0, speed, g))
+	check(low < high, "低い所を狙う方が浅い角度で届く")
+
+
+func test_lifter_lifts_and_damages() -> void:
+	var w := _world(2)
+	w.set_weapons(0, ["weapon_lifter"])
+	w.place_robot(0, Vector3(-7, 0, -12), 0)
+	w.place_robot(1, Vector3(-1, 0, -12), 90)
+	await _wait_physics(20)
+	var max_tilt: float = 0.0
+	var lifted: bool = false
+	for k: int in 240:
+		lifted = lifted or w.log.any(func(e: Dictionary) -> bool: return e["type"] == "lift")
+		w.set_control(0, 0.0, 0.0 if lifted else 1.0)
+		await _wait_physics(1)
+		max_tilt = maxf(max_tilt, w.robots[1].tilt())
+	check(lifted, "近づくとリフターで持ち上げる")
+	check(w.rules[1].hp < w.rules[1].max_hp, "持ち上げた相手にダメージが入る（HP %.1f）" % w.rules[1].hp)
+	check(max_tilt > 1.0 - cos(deg_to_rad(45.0)), "相手は大きく傾く（傾き %.2f）" % max_tilt)
+	w.queue_free()
+
+
+func test_lifter_flips_sometimes_not_always() -> void:
+	# 相手の向きを12通りに変えて同時に持ち上げる。ひっくり返る（起き上がりが記録される）のは、全部でも0でもない
+	var holders: Array = []
+	var worlds: Array[BattleWorld] = []
+	for k: int in 12:
+		var w := _world_in_viewport(holders)
+		w.set_weapons(0, ["weapon_lifter"])
+		w.place_robot(0, Vector3(-7, 0, -12), 0)
+		w.place_robot(1, Vector3(-1, 0, -12), 30.0 * k)
+		worlds.append(w)
+	await _wait_physics(20)
+	for f: int in 60 * 6:
+		for w: BattleWorld in worlds:
+			var lifted: bool = w.log.any(func(e: Dictionary) -> bool: return e["type"] == "lift")
+			w.set_control(0, 0.0, 0.0 if lifted else 1.0)
+		await _wait_physics(1)
+	var lifted_n: int = 0
+	var flipped_n: int = 0
+	for w: BattleWorld in worlds:
+		if w.log.any(func(e: Dictionary) -> bool: return e["type"] == "lift"):
+			lifted_n += 1
+		if w.log.any(func(e: Dictionary) -> bool: return e["type"] == "self_right" and e["robot"] == 1):
+			flipped_n += 1
+	check_eq(lifted_n, 12, "どの向きでも持ち上げる")
+	check(flipped_n > 0 and flipped_n < 12, "ひっくり返るのは毎回ではない（%d / 12）" % flipped_n)
+	for vp: Node in holders:
+		vp.queue_free()
+
+
+func test_rocket_from_high_ground_hits_target_below() -> void:
+	var w := _world(2)
+	w.set_weapons(1, [])
+	w.set_weapons(0, ["weapon_rocket"])
+	w.place_robot(0, Vector3(2, 2, -2), rad_to_deg(atan2(-6.0, 10.0)))  # 高台の上から、下の相手の方を向く
+	w.place_robot(1, Vector3(12, 0, -8), 90)
+	await _wait_physics(240)
+	var shots: int = w.log.filter(func(e: Dictionary) -> bool: return e["type"] == "shot").size()
+	var hits: int = w.log.filter(func(e: Dictionary) -> bool: return e["type"] == "explode" and float(e["damage"]) > 0.0).size()
+	check(shots > 0, "撃つ")
+	check(hits > 0, "高台から撃ったロケットが下の相手に届く（撃った %d / 当たった %d）" % [shots, hits])
+	check(w.rules[1].hp < w.rules[1].max_hp, "相手にダメージが入る")
+	check_eq(w.weapons.ammo_total(0), 6 - shots, "撃った分だけ弾が減る")
+	w.queue_free()
+
+
+func test_rocket_holds_fire_out_of_range() -> void:
+	var w := _world(2)
+	w.set_weapons(0, ["weapon_rocket"])
+	w.place_robot(0, Vector3(-13, 0, -12), 0)
+	w.place_robot(1, Vector3(13, 0, -12), 90)  # 26m先（射程18mより遠い）
+	await _wait_physics(120)
+	check(not w.log.any(func(e: Dictionary) -> bool: return e["type"] == "shot"), "射程の外では撃たない")
+	w.queue_free()
+
+
+func test_unknown_or_unsupported_weapons_are_skipped() -> void:
+	var w := _world(2)
+	var skipped: PackedStringArray = w.set_weapons(0, ["weapon_lifter", "weapon_saw", "no_such_weapon"])
+	check_eq(Array(skipped), ["weapon_saw", "no_such_weapon"], "3Dでまだ動かない武器と、ないIDは付けない")
+	check_eq(w.weapons.slots[0].size(), 1, "リフターだけ付く")
+	check_eq(w.build_summary(0)["weapons"].size(), 1, "操縦士に渡す説明にも武器が入る")
+	w.queue_free()
