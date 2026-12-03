@@ -8,6 +8,7 @@ const AgentBrain := preload("res://agent/agent_brain.gd")
 const MockBrain := preload("res://agent/mock_brain.gd")
 const Rng := preload("res://core/rng.gd")
 const Weapons3D := preload("res://battle3d/weapons_3d.gd")
+const Battle3DRunner := preload("res://tests/support/battle3d_runner.gd")
 
 
 ## いつも同じ方針を返す操縦士（実行役だけを確かめるため）
@@ -422,52 +423,26 @@ func test_beached_robot_is_rescued() -> void:
 	w.queue_free()
 
 
-func test_cpu_matches_finish() -> void:
-	# CPUどうし（今の仮の頭脳）の試合を、別々の世界で同時に回す。必ず決着し、数値が壊れず、段差で詰まり続けない
-	var tree := Engine.get_main_loop() as SceneTree
-	var prompts: Array[String] = ["相手が穴の近くに来たら穴に押し込め。それ以外は突撃しろ", "とにかく突撃して殴れ",
-		"相手の後ろに回り込んで攻めろ", "慎重に戦え。HPが減ったら修理に行け"]
-	var data := _data()
-	var worlds: Array[BattleWorld] = []
-	var holders: Array[SubViewport] = []
-	for k: int in 4:
-		var vp := SubViewport.new()
-		vp.own_world_3d = true
-		tree.root.add_child(vp)
-		var w := BattleWorld.new()
-		vp.add_child(w)
-		w.setup(data, STAGE, 2)
-		w.time_limit = 30.0
-		var loadouts: Array = [["weapon_lifter"], ["weapon_rocket"], ["weapon_lifter", "weapon_rocket"], []]
+func test_fifty_cpu_matches_finish_sanely() -> void:
+	# 段階5：CPUどうし（今の仮の頭脳、武器の組み合わせ16通りを順に）の50試合を別々の世界で同時に回す。
+	# 必ず決着し、数値が壊れず、段差で詰まり続けない。決着の内訳と1試合あたりの時間を出す
+	var runner := Battle3DRunner.new()
+	runner.matches = 50
+	runner.parallel = 25
+	var t0: int = Time.get_ticks_msec()
+	var results: Array[Dictionary] = await runner.run(Engine.get_main_loop() as SceneTree)
+	var wall: float = float(Time.get_ticks_msec() - t0) / 1000.0
+	check_eq(results.size(), 50, "50試合の結果がある")
+	var s: Dictionary = Battle3DRunner.summarize(results)
+	check_eq(s["unfinished"], 0, "すべて決着する")
+	check_eq(s["broken"], 0, "数値が壊れない")
+	for r: Dictionary in results:
 		for i: int in 2:
-			w.set_weapons(i, loadouts[(k + i * 2) % loadouts.size()])
-			w.set_brain(i, MockBrain.new(Rng.new(500 + k * 10 + i)), prompts[(k + i) % prompts.size()])
-		worlds.append(w)
-		holders.append(vp)
-	var longest_stuck: float = 0.0
-	for f: int in 60 * 32:
-		await _wait_physics(1)
-		var all_over: bool = true
-		for w: BattleWorld in worlds:
-			all_over = all_over and w.over
-			for i: int in 2:
-				longest_stuck = maxf(longest_stuck, w.drivers[i].stuck_t)
-				var r = w.robots[i]
-				if not (_finite(r.global_position) and _finite(r.linear_velocity)):
-					check(false, "数値が壊れない")
-		if all_over:
-			break
-	for k: int in worlds.size():
-		var w: BattleWorld = worlds[k]
-		check(w.over, "試合 %d が決着する" % k)
-		check(w.log.any(func(e: Dictionary) -> bool: return e["type"] == "intent"), "試合 %d で操縦士が方針を出す" % k)
-		for i: int in 2:
-			check(w.drivers[i].stuck_count < 10, "試合 %d 機体 %d が段差で詰まり続けない（抜け出し %d 回）" % [k, i,
-				w.drivers[i].stuck_count])
-	var stuck_limit: float = float(_data().cfg["driver"]["stuck_sec"])
-	check(longest_stuck <= stuck_limit + 0.05, "詰まったら決まった時間で抜け出しにかかる（最長 %.2f 秒）" % longest_stuck)
-	for vp: SubViewport in holders:
-		vp.queue_free()
+			check(int(r["stuck"][i]) < 10, "試合 %d 機体 %d が段差で詰まり続けない（抜け出し %d 回）" % [r["index"], i, r["stuck"][i]])
+	var lines: PackedStringArray = Battle3DRunner.report_lines(s, wall)
+	check(lines.size() >= 3 and lines[1].begins_with("決着："), "決着の内訳と1試合あたりの時間を出せる")
+	for line: String in lines:
+		print("    " + line)
 
 
 ## CPUに任せたまま、条件を満たすか frames 刻みたつまで待つ

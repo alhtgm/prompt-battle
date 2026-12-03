@@ -1,6 +1,6 @@
 # 自動テストの入口。tests/ にある test_*.gd を順に実行し、失敗があれば終了コード 1 で終わる。
-# 実行：godot --headless --path . -s tests/run_all.gd
-# 一部だけ：godot --headless --path . -s tests/run_all.gd -- --only=test_match（ファイル名に含む文字で絞る）
+# 実行：godot --headless --fixed-fps 60 --path . -s tests/run_all.gd（--fixed-fps 60 で、物理の刻みを待つテストも実時間を待たない）
+# 一部だけ：godot --headless --fixed-fps 60 --path . -s tests/run_all.gd -- --only=test_match（ファイル名に含む文字で絞る）
 extends SceneTree
 
 const TEST_DIR: String = "res://tests"
