@@ -1,0 +1,136 @@
+# 機体1体の物理（docs/design-3d.md「機体（アーケード式）」）。箱1つの剛体を、四隅から下へ飛ばす光線とバネで浮かせ、
+# 接地しているときだけ「走る・曲がる・横滑りを止める」を効かせる。空中では物理のまま飛び、転がる。前は +x。
+extends RigidBody3D
+
+const StageBuilder := preload("res://battle3d/stage_builder.gd")
+
+## 操縦の入力。steer は +1 で左（上から見て反時計回り）、throttle は +1 で前・-1 で後ろ
+var steer: float = 0.0
+var throttle: float = 0.0
+
+## 直近の刻みで地面に届いた光線の割合（0〜1）と、地面の向きの平均
+var ground_ratio: float = 0.0
+var ground_normal: Vector3 = Vector3.UP
+
+var size: Vector3 = Vector3.ONE
+var _cfg: Dictionary = {}
+## 光線を出す四隅（機体の原点から見た位置）
+var _ray_origins: Array[Vector3] = []
+var _rest_len: float = 0.0
+var _ray_len: float = 0.0
+var _spring_k: float = 0.0
+var _spring_c: float = 0.0
+
+
+## cfg は rules.json の battle3d.robot、gravity は battle3d.gravity
+func setup(cfg: Dictionary, gravity: float) -> void:
+	_cfg = cfg
+	var s: Array = cfg["size"]
+	size = Vector3(float(s[0]), float(s[1]), float(s[2]))
+	mass = float(cfg["mass"])
+	collision_layer = StageBuilder.LAYER_ROBOT
+	collision_mask = StageBuilder.LAYER_STAGE | StageBuilder.LAYER_ROBOT
+	continuous_cd = true
+	can_sleep = false
+	angular_damp = float(cfg["angular_damp"])
+	linear_damp = float(cfg["linear_damp"])
+	var default_g: float = float(ProjectSettings.get_setting("physics/3d/default_gravity", 9.8))
+	gravity_scale = gravity / maxf(default_g, 0.001)
+	center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
+	center_of_mass = Vector3(0, -size.y * 0.5 + size.y * float(cfg["com_height_ratio"]), 0)
+	var mat := PhysicsMaterial.new()
+	mat.friction = float(cfg["friction"])
+	mat.bounce = float(cfg["bounce"])
+	physics_material_override = mat
+
+	var cs := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = size
+	cs.shape = box
+	add_child(cs)
+
+	var spread: float = float(cfg["ray_spread"])
+	var inset: float = float(cfg["ray_inset"])
+	var y0: float = -size.y * 0.5 + inset
+	for sx: float in [-1.0, 1.0]:
+		for sz: float in [-1.0, 1.0]:
+			_ray_origins.append(Vector3(sx * size.x * 0.5 * spread, y0, sz * size.z * 0.5 * spread))
+	_rest_len = inset + float(cfg["ride_height"])
+	_ray_len = _rest_len + float(cfg["ray_extra"])
+	# バネ4本で重さを支える。揺れの速さと減衰の割合から、重さによらない固さを決める
+	var omega: float = TAU * float(cfg["spring_hz"])
+	_spring_k = mass * omega * omega / 4.0
+	_spring_c = 2.0 * float(cfg["spring_damping"]) * mass * omega / 4.0
+
+
+## 地面に置いたときの、機体の中心の高さ（地面からの）
+func rest_height() -> float:
+	return size.y * 0.5 + float(_cfg["ride_height"])
+
+
+## 上の向きが真上からどれだけ傾いているか（0 が水平、1 が真横、2 が真っ逆さま）
+func tilt() -> float:
+	return 1.0 - global_transform.basis.y.normalized().dot(Vector3.UP)
+
+
+func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
+	var dt: float = state.step
+	var xform: Transform3D = state.transform
+	var up: Vector3 = xform.basis.y.normalized()
+	var space: PhysicsDirectSpaceState3D = state.get_space_state()
+	var hits: int = 0
+	var normal_sum := Vector3.ZERO
+	for o: Vector3 in _ray_origins:
+		var from: Vector3 = xform * o
+		var to: Vector3 = from - up * _ray_len
+		var q := PhysicsRayQueryParameters3D.create(from, to, StageBuilder.LAYER_STAGE, [get_rid()])
+		var hit: Dictionary = space.intersect_ray(q)
+		if hit.is_empty():
+			continue
+		hits += 1
+		normal_sum += hit["normal"]
+		var dist: float = from.distance_to(hit["position"])
+		var compression: float = _rest_len - dist
+		if compression <= 0.0:
+			continue  # 光線は届いたが、バネは伸びきっている（押し上げない）
+		var offset: Vector3 = from - xform.origin
+		var v_point: Vector3 = state.linear_velocity + state.angular_velocity.cross(offset)
+		var f: float = _spring_k * compression - _spring_c * v_point.dot(up)
+		if f > 0.0:
+			state.apply_force(up * f, offset)
+	ground_ratio = float(hits) / float(_ray_origins.size())
+	ground_normal = normal_sum.normalized() if hits > 0 else Vector3.UP
+	if hits == 0:
+		return  # 空中では操縦が効かない
+	_drive(state, xform, dt)
+
+
+## 接地の割合に応じて、走る・横滑りを止める・曲がるを速さに直接効かせる（重さによらず同じ手触りにするため）
+func _drive(state: PhysicsDirectBodyState3D, xform: Transform3D, dt: float) -> void:
+	var g: float = ground_ratio
+	var n: Vector3 = ground_normal
+	var fwd: Vector3 = xform.basis.x
+	fwd = (fwd - n * fwd.dot(n))
+	if fwd.length_squared() < 1e-6:
+		return  # 鼻先が地面に垂直（立っている）
+	fwd = fwd.normalized()
+	var side: Vector3 = n.cross(fwd).normalized()
+	var lin: Vector3 = state.linear_velocity
+
+	var t: float = clampf(throttle, -1.0, 1.0)
+	var max_speed: float = float(_cfg["max_speed"])
+	var target: float = t * max_speed * (float(_cfg["reverse_mult"]) if t < 0.0 else 1.0)
+	var v_f: float = lin.dot(fwd)
+	var step_max: float = float(_cfg["max_accel"]) * dt
+	var dv: float = clampf((target - v_f) * minf(1.0, float(_cfg["drive_response"]) * dt), -step_max, step_max)
+	lin += fwd * dv * g
+
+	var v_s: float = lin.dot(side)
+	lin -= side * v_s * minf(1.0, float(_cfg["grip"]) * dt) * g
+	state.linear_velocity = lin
+
+	var av: Vector3 = state.angular_velocity
+	var yaw: float = av.dot(n)
+	var target_yaw: float = clampf(steer, -1.0, 1.0) * deg_to_rad(float(_cfg["turn_rate_deg"]))
+	av += n * (target_yaw - yaw) * minf(1.0, float(_cfg["turn_response"]) * dt) * g
+	state.angular_velocity = av

@@ -1,0 +1,179 @@
+# 3D物理の実験の数値（rules.json の battle3d）とステージ（stages3d.json）を読み込み、検査して保持する。
+# ノードを使わない。読めなかった理由は errors に日本語で入る。
+extends RefCounted
+
+## 登る向きに使える角度（坂の模様と経路探索をそろえるため、4方向だけにする）
+const RAMP_DIRS: Array[int] = [0, 90, 180, 270]
+
+## battle3d.robot に必要な数値と、その下限
+const ROBOT_NUMBERS: Dictionary = {
+	"mass": 0.01, "com_height_ratio": 0.0, "ride_height": 0.01, "ray_inset": 0.0, "ray_extra": 0.0,
+	"ray_spread": 0.1, "spring_hz": 0.1, "spring_damping": 0.0, "max_speed": 0.1, "reverse_mult": 0.0,
+	"drive_response": 0.0, "max_accel": 0.0, "grip": 0.0, "turn_rate_deg": 0.0, "turn_response": 0.0,
+	"angular_damp": 0.0, "linear_damp": 0.0, "friction": 0.0, "bounce": 0.0,
+}
+
+var errors: PackedStringArray = PackedStringArray()
+## rules.json の battle3d（_notes を除く）
+var cfg: Dictionary = {}
+## ステージ（stages3d.json の順）と、ID からの引き当て
+var stages: Array[Dictionary] = []
+var stages_by_id: Dictionary = {}
+
+
+func load_dir(dir: String = "res://data") -> bool:
+	var rules: Variant = _read_json(dir.path_join("rules.json"))
+	var stages_json: Variant = _read_json(dir.path_join("stages3d.json"))
+	if not errors.is_empty():
+		return false
+	var b3: Variant = (rules as Dictionary).get("battle3d") if rules is Dictionary else null
+	return load_from_values(b3, stages_json)
+
+
+func load_from_values(battle3d: Variant, stages_json: Variant) -> bool:
+	errors.clear()
+	cfg = {}
+	stages.clear()
+	stages_by_id.clear()
+	_load_cfg(battle3d)
+	_load_stages(stages_json)
+	return errors.is_empty()
+
+
+func get_stage(id: String) -> Dictionary:
+	return stages_by_id.get(id, {})
+
+
+func robot_cfg() -> Dictionary:
+	return cfg.get("robot", {})
+
+
+func _read_json(path: String) -> Variant:
+	if not FileAccess.file_exists(path):
+		errors.append("%s がない" % path)
+		return null
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if parsed == null:
+		errors.append("%s が JSON として読めない" % path)
+	return parsed
+
+
+func _load_cfg(battle3d: Variant) -> void:
+	if not (battle3d is Dictionary):
+		errors.append("rules.json：battle3d を { } で書く")
+		return
+	cfg = (battle3d as Dictionary).duplicate(true)
+	cfg.erase("_notes")
+	_check_number(cfg, "gravity", 0.0, "battle3d")
+	_check_number(cfg, "fall_y", -INF, "battle3d")
+	var robot: Variant = cfg.get("robot")
+	if not (robot is Dictionary):
+		errors.append("rules.json：battle3d.robot を { } で書く")
+		return
+	for key: String in ROBOT_NUMBERS:
+		_check_number(robot, key, float(ROBOT_NUMBERS[key]), "battle3d.robot")
+	var size: Variant = robot.get("size")
+	if not _is_vec(size, 3, 0.01):
+		errors.append("rules.json：battle3d.robot.size は 0.01 以上の数3つ [長さ, 高さ, 幅] にする")
+
+
+func _load_stages(stages_json: Variant) -> void:
+	if not (stages_json is Dictionary) or not ((stages_json as Dictionary).get("stages") is Array) \
+			or ((stages_json as Dictionary)["stages"] as Array).is_empty():
+		errors.append("stages3d.json：{ \"stages\": [ ... ] } の形にし、ステージを1つ以上書く")
+		return
+	for raw: Variant in stages_json["stages"]:
+		if not (raw is Dictionary):
+			errors.append("stages3d.json：ステージは { } にする")
+			continue
+		var s: Dictionary = (raw as Dictionary).duplicate(true)
+		var id: String = str(s.get("id", ""))
+		var where: String = "stages3d.json：%s" % (id if not id.is_empty() else "（IDなし）")
+		var before: int = errors.size()
+		if id.is_empty():
+			errors.append("%s：id がない" % where)
+		elif stages_by_id.has(id):
+			errors.append("%s：id が重なっている" % where)
+		_check_number(s, "half_size", 1.0, where)
+		_check_list(s, "boxes", where, true, _check_box)
+		_check_list(s, "ramps", where, false, _check_ramp)
+		_check_list(s, "pits", where, false, _check_pit)
+		_check_list(s, "spawns", where, true, _check_spawn)
+		if s.get("spawns") is Array and (s["spawns"] as Array).size() != 2:
+			errors.append("%s：spawns は2つにする" % where)
+		if errors.size() == before:
+			stages.append(s)
+			stages_by_id[id] = s
+
+
+func _check_box(e: Dictionary, w: String) -> void:
+	if not _is_vec(e.get("pos"), 3, -INF):
+		errors.append("%s：pos は数3つにする" % w)
+	if not _is_vec(e.get("size"), 3, 0.01):
+		errors.append("%s：size は 0.01 以上の数3つにする" % w)
+
+
+func _check_ramp(e: Dictionary, w: String) -> void:
+	if not _is_vec(e.get("pos"), 3, -INF):
+		errors.append("%s：pos は数3つにする" % w)
+	if not _is_vec(e.get("size"), 3, 0.01):
+		errors.append("%s：size は 0.01 以上の数3つ [長さ, 高さ, 幅] にする" % w)
+	var d: Variant = e.get("dir_deg")
+	if not _is_finite_number(d) or float(d) != floorf(float(d)) or not RAMP_DIRS.has(int(d)):
+		errors.append("%s：dir_deg は 0・90・180・270 のどれかにする" % w)
+
+
+func _check_pit(e: Dictionary, w: String) -> void:
+	if not _is_vec(e.get("pos"), 2, -INF):
+		errors.append("%s：pos は数2つ [x, z] にする" % w)
+	if not _is_vec(e.get("size"), 2, 0.01):
+		errors.append("%s：size は 0.01 以上の数2つにする" % w)
+
+
+func _check_spawn(e: Dictionary, w: String) -> void:
+	for k: String in ["x", "z", "facing_deg"]:
+		if not _is_finite_number(e.get(k)):
+			errors.append("%s：%s は数にする" % [w, k])
+	if e.has("y") and not _is_finite_number(e["y"]):
+		errors.append("%s：y は数にする" % w)
+
+
+## 一覧の項目を1つずつ検査する。must なら1つ以上必要
+func _check_list(s: Dictionary, key: String, where: String, must: bool, check_one: Callable) -> void:
+	var list: Variant = s.get(key, [] if not must else null)
+	if not (list is Array) or (must and (list as Array).is_empty()):
+		errors.append("%s：%s は [ ] にする%s" % [where, key, "（1つ以上）" if must else ""])
+		return
+	for i: int in (list as Array).size():
+		var e: Variant = list[i]
+		var w: String = "%s：%s[%d]" % [where, key, i]
+		if not (e is Dictionary):
+			errors.append("%s は { } にする" % w)
+			continue
+		check_one.call(e, w)
+
+
+func _check_number(d: Dictionary, key: String, lower: float, where: String) -> void:
+	var v: Variant = d.get(key)
+	if not _is_finite_number(v):
+		errors.append("%s.%s は数にする（今は %s）" % [where, key, str(v)])
+	elif float(v) < lower:
+		errors.append("%s.%s は %s 以上にする（今は %s）" % [where, key, str(lower), str(v)])
+
+
+static func _is_vec(v: Variant, n: int, lower: float) -> bool:
+	if not (v is Array) or (v as Array).size() != n:
+		return false
+	for x: Variant in v:
+		if not _is_finite_number(x) or float(x) < lower:
+			return false
+	return true
+
+
+static func _is_finite_number(v: Variant) -> bool:
+	return (v is float or v is int) and is_finite(float(v))
+
+
+## [x, y, z] の配列を Vector3 にする
+static func vec3(a: Array) -> Vector3:
+	return Vector3(float(a[0]), float(a[1]), float(a[2]))
