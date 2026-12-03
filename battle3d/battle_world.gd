@@ -6,16 +6,25 @@ const Data3D := preload("res://battle3d/data3d.gd")
 const StageBuilder := preload("res://battle3d/stage_builder.gd")
 const RobotBody := preload("res://battle3d/robot_body.gd")
 const RobotRules := preload("res://battle3d/robot_rules.gd")
+const Driver3D := preload("res://battle3d/driver_3d.gd")
+const Observation3D := preload("res://battle3d/observation_3d.gd")
 
 const REASON_FALL: String = "fall"
 const REASON_DESTROYED: String = "destroyed"
 const REASON_TIME: String = "time"
+## 操縦士の答えが読めなかったときの一言（今のバトルと同じ）
+const CONFUSED_SAY: String = "えっと…"
 
 var data: Data3D
 var stage: Dictionary = {}
 var robots: Array[RobotBody] = []
 var rules: Array[RobotRules] = []
 var stage_bodies: Array[StaticBody3D] = []
+var nav_region: NavigationRegion3D
+## 機体ごとの操縦士（agent/agent_brain.gd の形。null なら手動か何もしない）、そのプロンプト、実行役
+var brains: Array = []
+var prompts: Array[String] = []
+var drivers: Array[Driver3D] = []
 
 ## 試合の経過時間（秒）と制限時間
 var time: float = 0.0
@@ -25,7 +34,7 @@ var over: bool = false
 var result: Dictionary = {}
 ## 起きたことの記録（古い順）。画面は読んだところまでを覚えておき、増えた分だけ使う
 ## {"type": "ram", "t", "pos", "speed", "power", "damage": [0への, 1への]} / {"type": "self_right", "robot"} /
-## {"type": "unstick", "pos"} / {"type": "over", "winner", "reason"}
+## {"type": "unstick", "pos"} / {"type": "rescue", "robot"} / {"type": "intent", "robot", "intent", "say"} / {"type": "over", "winner", "reason"}
 var log: Array[Dictionary] = []
 
 ## 直前の刻みの前の速さ（体当たりの強さを、ぶつかって速さが変わる前の値で測るため）
@@ -39,6 +48,7 @@ func setup(game_data: Data3D, stage_id: String, robot_count: int = 2) -> void:
 	stage = data.get_stage(stage_id)
 	assert(not stage.is_empty(), "stages3d.json にないステージ：%s" % stage_id)
 	stage_bodies = StageBuilder.build(self, stage)
+	nav_region = StageBuilder.build_nav(self, data.cfg["nav"])
 	var spawns: Array = stage["spawns"]
 	for i: int in clampi(robot_count, 0, spawns.size()):
 		var r := RobotBody.new()
@@ -48,8 +58,35 @@ func setup(game_data: Data3D, stage_id: String, robot_count: int = 2) -> void:
 		robots.append(r)
 		rules.append(RobotRules.new())
 		_pre_vel.append(Vector3.ZERO)
+		brains.append(null)
+		prompts.append("")
 		r.body_entered.connect(_on_robot_contact.bind(i))
+	for i: int in robots.size():
+		drivers.append(Driver3D.new(self, i))
 	restart()
+
+
+## 機体 i をCPUの操縦士に任せる（brain は agent/agent_brain.gd の形）。null で外す（手動に戻す）
+func set_brain(i: int, brain: Variant, prompt: String = "") -> void:
+	brains[i] = brain
+	prompts[i] = prompt
+	rules[i].last_think_t = -INF
+	drivers[i].reset()
+	if brain != null:
+		brain.begin(prompt, build_summary(), data.rules_all)
+	else:
+		robots[i].steer = 0.0
+		robots[i].throttle = 0.0
+
+
+## 操縦士に渡す機体の説明（今のバトルの BattleSim.build_summary と同じ形。段階3はパーツなし）
+func build_summary() -> Dictionary:
+	var rc: Dictionary = data.robot_cfg()
+	return {
+		"frame": {"name": "試作機", "hp": float(rc["max_hp"]), "speed_penalty": 0.0, "mass": float(rc["mass"])},
+		"weapons": [],
+		"skills": [],
+	}
 
 
 ## 試合を最初からにする（機体を出る位置へ戻し、HPと時間を戻す）
@@ -64,11 +101,15 @@ func restart() -> void:
 		rules[i].reset(float(data.robot_cfg()["max_hp"]))
 		robots[i].disabled = false
 		reset_robot(i)
+	for i: int in drivers.size():
+		drivers[i].reset()
+		if brains[i] != null:
+			brains[i].begin(prompts[i], build_summary(), data.rules_all)
 
 
-## 操縦の入力を入れる（手動運転もCPUもここを通す）。試合が終わったあとは効かない
+## 操縦の入力を入れる（手動運転もCPUの実行役もここを通す）。試合が終わったあとは効かない
 func set_control(i: int, steer: float, throttle: float) -> void:
-	if over:
+	if over or i >= robots.size():
 		return
 	robots[i].steer = clampf(steer, -1.0, 1.0)
 	robots[i].throttle = clampf(throttle, -1.0, 1.0)
@@ -108,8 +149,66 @@ func _physics_process(delta: float) -> void:
 	for i: int in 2:
 		rules[i].ram_cd = maxf(0.0, rules[i].ram_cd - delta)
 		_self_right(i, delta)
+		_rescue(i, delta)
+	for i: int in 2:
+		if brains[i] != null:
+			_think(i)  # 考える時刻なら戦況を渡す
+			_poll(i)  # 答えが届いていれば方針を入れ替える
+	for i: int in 2:
+		if brains[i] != null:
+			var c: Dictionary = drivers[i].drive(delta)  # 実行役
+			set_control(i, float(c["steer"]), float(c["throttle"]))
 	_unstick(delta)
 	_check_over()
+
+
+# ---- 操縦士 ----
+
+## 前回から決まった間隔がたったか、切っ掛けがあって最低の間隔が空いていれば、戦況を渡す
+func _think(i: int) -> void:
+	var r: RobotRules = rules[i]
+	var agent: Dictionary = data.rules_all["agent"]
+	var replan: Dictionary = data.rules_all["battle"]["replan"]
+	var flipped: bool = Observation3D.is_flipped(robots[i])
+	if flipped and not r.was_flipped:
+		r.trigger = "ひっくり返された"
+		r.notes.append("ひっくり返された")
+	r.was_flipped = flipped
+	var en_near: bool = Observation3D.near_pit(self, robots[1 - i].global_position,
+		float(data.cfg["driver"]["near_pit_dist"]))
+	if en_near and not r.enemy_was_near_pit:
+		r.trigger = "相手が穴の近く"
+	r.enemy_was_near_pit = en_near
+	var low: bool = r.hp_ratio() < float(replan["hp_low_ratio"])
+	if low and not r.hp_was_low:
+		r.trigger = "HPが半分を切った"
+	r.hp_was_low = low
+	if r.damage_since >= float(replan["big_hit_damage"]):
+		r.trigger = "大きく被弾"
+	var since: float = time - r.last_think_t
+	var due: bool = since >= float(agent["think_interval_sec"]) \
+		or (not r.trigger.is_empty() and since >= float(agent["think_min_gap_sec"]))
+	if not due:
+		return
+	brains[i].request(Observation3D.build(self, i))
+	r.last_think_t = time
+	r.trigger = ""
+	r.notes.clear()
+	r.damage_since = 0.0
+
+
+func _poll(i: int) -> void:
+	var answer: Variant = brains[i].poll(time)
+	if not (answer is Dictionary) or (answer as Dictionary).is_empty():
+		return
+	var r: RobotRules = rules[i]
+	var intent: Variant = (answer as Dictionary).get("intent")
+	if not (intent is String) or not Driver3D.INTENTS.has(intent):
+		r.say = CONFUSED_SAY  # 壊れた答え：前の方針を続ける
+		return
+	r.intent = intent
+	r.say = str((answer as Dictionary).get("say", "")).left(int(data.rules_all["agent"]["say_max_chars"]))
+	log.append({"type": "intent", "t": time, "robot": i, "intent": r.intent, "say": r.say})
 
 
 ## ひっくり返ったまま決まった時間がたったら、その場でまっすぐに戻す
@@ -134,6 +233,31 @@ func _self_right(i: int, delta: float) -> void:
 	var pos: Vector3 = r.global_position + Vector3(0, float(cfg["lift"]), 0)
 	_teleport(r, Transform3D(Basis(Vector3.UP, -th), pos))
 	log.append({"type": "self_right", "t": time, "robot": i})
+
+
+## 四隅が接地しないまま止まっている（壁の上などに乗り上げた）状態が続いたら、網の上の一番近い所へ戻す。
+## 相手に触れている間（穴の縁で押し合っているなど）は数えない
+func _rescue(i: int, delta: float) -> void:
+	var r: RobotBody = robots[i]
+	var cfg: Dictionary = _match()["rescue"]
+	var touching: bool = robots.size() > 1 and r.get_colliding_bodies().has(robots[1 - i])
+	var beached: bool = r.ground_ratio < 1.0 and r.linear_velocity.length() < float(cfg["speed"]) \
+		and not Observation3D.is_flipped(r) and not has_fallen(i) and not touching
+	if not beached:
+		rules[i].beached_t = 0.0
+		return
+	rules[i].beached_t += delta
+	if rules[i].beached_t < float(cfg["sec"]):
+		return
+	rules[i].beached_t = 0.0
+	var map: RID = get_world_3d().navigation_map
+	if NavigationServer3D.map_get_iteration_id(map) == 0:
+		return
+	var ground: Vector3 = NavigationServer3D.map_get_closest_point(map, r.global_position)
+	var f: Vector3 = _flat(r.global_transform.basis.x)
+	var th: float = atan2(f.z, f.x) if f.length_squared() > 1e-4 else 0.0
+	_teleport(r, Transform3D(Basis(Vector3.UP, -th), ground + Vector3(0, r.rest_height(), 0)))
+	log.append({"type": "rescue", "t": time, "robot": i})
 
 
 ## 2体が触れ合ったまま、どちらもほとんど動かない状態が続いたら、押し離す
@@ -261,6 +385,8 @@ func _damage(victim: int, attacker: int, amount: float, from: Vector3) -> float:
 	var dmg: float = minf(amount * mult, rules[victim].hp)
 	rules[victim].hp -= dmg
 	rules[attacker].dealt += dmg
+	rules[victim].damage_since += dmg
+	rules[victim].notes.append("被弾:体当たり:%d" % roundi(dmg))
 	return dmg
 
 

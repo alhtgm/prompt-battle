@@ -52,3 +52,53 @@ static func _add_body(parent: Node3D, shape: Shape3D, xform: Transform3D) -> Sta
 	body.add_child(cs)
 	parent.add_child(body)
 	return body
+
+
+## 当たり判定（LAYER_STAGE の StaticBody3D）から経路探索の網を焼き、parent の下に置く。
+## parent はシーンの木に入っていること。網が使えるようになるのは、経路探索の世界が更新されたあと（数刻み後）
+static func build_nav(parent: Node3D, nav_cfg: Dictionary) -> NavigationRegion3D:
+	var nm := NavigationMesh.new()
+	nm.cell_size = float(nav_cfg["cell_size"])
+	nm.cell_height = float(nav_cfg["cell_height"])
+	nm.agent_radius = float(nav_cfg["agent_radius"])
+	nm.agent_height = float(nav_cfg["agent_height"])
+	nm.agent_max_climb = float(nav_cfg["max_climb"])
+	nm.agent_max_slope = float(nav_cfg["max_slope_deg"])
+	nm.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
+	nm.geometry_collision_mask = LAYER_STAGE
+	var src := NavigationMeshSourceGeometryData3D.new()
+	NavigationServer3D.parse_source_geometry_data(nm, src, parent)
+	NavigationServer3D.bake_from_source_geometry_data(nm, src)
+	var region := NavigationRegion3D.new()
+	region.navigation_mesh = nm
+	parent.add_child(region)
+	return region
+
+
+## 高台（上面が min_top 以上で、幅も奥行きも min_size 以上の箱）の一覧。{ "top": 上面の中心, "half": [x, z] の半分の大きさ }
+static func high_spots(stage: Dictionary, min_top: float, min_size: float) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for b: Dictionary in stage.get("boxes", []):
+		var pos: Vector3 = Data3D.vec3(b["pos"])
+		var size: Vector3 = Data3D.vec3(b["size"])
+		var top: float = pos.y + size.y * 0.5
+		if top >= min_top and size.x >= min_size and size.z >= min_size:
+			out.append({"top": Vector3(pos.x, top, pos.z), "half": [size.x * 0.5, size.z * 0.5]})
+	return out
+
+
+## 上から見た点 p に一番近い穴の、縁の上で一番近い点（穴の中なら p そのもの）と距離。穴がなければ空の辞書
+## 返す辞書：{ "point": Vector3（y は 0）, "dist": 縁までの距離（穴の中は 0） }
+static func nearest_pit_edge(stage: Dictionary, p: Vector3) -> Dictionary:
+	var best: Dictionary = {}
+	for pit: Dictionary in stage.get("pits", []):
+		var c: Array = pit["pos"]
+		var s: Array = pit["size"]
+		var hx: float = float(s[0]) * 0.5
+		var hz: float = float(s[1]) * 0.5
+		var q := Vector3(clampf(p.x, float(c[0]) - hx, float(c[0]) + hx), 0.0,
+			clampf(p.z, float(c[1]) - hz, float(c[1]) + hz))
+		var d: float = Vector2(q.x - p.x, q.z - p.z).length()
+		if best.is_empty() or d < float(best["dist"]):
+			best = {"point": q, "dist": d, "center": Vector3(float(c[0]), 0.0, float(c[1]))}
+	return best

@@ -8,12 +8,20 @@ const TEST_DIR: String = "res://tests"
 
 ## テスト中に出たエンジンのエラー（スクリプトの実行時エラーなど）を数える
 class ErrorCounter extends Logger:
+	## 数えないエンジンの警告。Jolt の作業の受け皿が一時的に足りないときの警告は、1つのプロセスで1回だけ出て、
+	## 少し待ってやり直すだけで計算は壊れない（Godot 4.5 の modules/jolt_physics/spaces/jolt_job_system.cpp）。
+	## 3D物理のテストで、たまたま出たテストだけが失敗するのを防ぐ
+	const IGNORED: Array[String] = ["Jolt Physics job system exceeded the maximum number of jobs"]
+
 	var count: int = 0
 	var last: String = ""
 	var _mutex: Mutex = Mutex.new()
 
 	func _log_error(function: String, file: String, line: int, code: String, rationale: String,
 			_editor_notify: bool, _error_type: int, _script_backtraces: Array[ScriptBacktrace]) -> void:
+		for ignored: String in IGNORED:
+			if rationale.contains(ignored) or code.contains(ignored):
+				return
 		_mutex.lock()
 		count += 1
 		last = "%s (%s:%d %s)" % [rationale if not rationale.is_empty() else code, file, line, function]

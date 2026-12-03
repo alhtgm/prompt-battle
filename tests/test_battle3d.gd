@@ -4,6 +4,27 @@ extends "res://tests/support/test_case.gd"
 
 const Data3D := preload("res://battle3d/data3d.gd")
 const BattleWorld := preload("res://battle3d/battle_world.gd")
+const AgentBrain := preload("res://agent/agent_brain.gd")
+const MockBrain := preload("res://agent/mock_brain.gd")
+const Rng := preload("res://core/rng.gd")
+
+
+## いつも同じ方針を返す操縦士（実行役だけを確かめるため）
+class FixedBrain extends AgentBrain:
+	var intent: String = "charge"
+	var _asked: bool = false
+
+	func _init(fixed_intent: String) -> void:
+		intent = fixed_intent
+
+	func request(_observation: Dictionary) -> void:
+		_asked = true
+
+	func poll(_now: float) -> Dictionary:
+		if not _asked:
+			return {}
+		_asked = false
+		return {"intent": intent, "skill": null, "say": ""}
 
 const STAGE: String = "terrace"
 
@@ -319,3 +340,137 @@ func test_ram_knocks_and_tilts_the_victim_more_than_the_rammer() -> void:
 	check(dist_b > 2.0, "相手は飛ばされる（%.2f m）" % dist_b)
 	check(tilt_a < tilt_b, "ぶつけた側は相手より傾かない（%.3f / %.3f）" % [tilt_a, tilt_b])
 	w.queue_free()
+
+
+
+# ---- 段階3：CPU操縦 ----
+
+## 経路探索の網が使えるようになるまで待つ（網を置いてから数刻みかかる）
+func _wait_nav(w: BattleWorld) -> void:
+	var map: RID = w.get_world_3d().navigation_map
+	for k: int in 60:
+		var p: PackedVector3Array = NavigationServer3D.map_get_path(map, Vector3(-11, 0, 6), Vector3(0, 2, 0), true)
+		if not p.is_empty():
+			return
+		await _wait_physics(1)
+
+
+func test_nav_path_goes_over_ramp() -> void:
+	var w := _world(1)
+	await _wait_nav(w)
+	var map: RID = w.get_world_3d().navigation_map
+	var path: PackedVector3Array = NavigationServer3D.map_get_path(map, Vector3(-11, 0, 6), Vector3(0, 2, 0), true)
+	check(path.size() >= 2, "出る位置から高台の真ん中まで道が引ける（%d 点）" % path.size())
+	if path.size() >= 2:
+		check(path[path.size() - 1].y > 1.5, "道の終わりは高台の上（高さ %.2f）" % path[path.size() - 1].y)
+		var on_ramp: bool = false
+		for v: Vector3 in path:
+			on_ramp = on_ramp or (v.y > 0.6 and v.y < 1.9)
+		check(on_ramp, "道は坂の途中を通る")
+	var into_pit: Vector3 = NavigationServer3D.map_get_closest_point(map, Vector3(12, 0, 12))
+	check(not (into_pit.x > 9.0 and into_pit.z > 9.0), "穴の中には網がない（一番近い点 %s）" % str(into_pit))
+	w.queue_free()
+
+
+func test_cpu_charge_climbs_to_enemy_on_plateau() -> void:
+	var w := _world(2)
+	w.place_robot(1, Vector3(0, 2, 0), 90)  # 相手は高台の真ん中で止まっている
+	await _wait_nav(w)
+	w.set_brain(0, FixedBrain.new("charge"))
+	var hit: bool = await _drive_until_cpu(w, 600, func() -> bool:
+		return w.log.any(func(e: Dictionary) -> bool: return e["type"] == "ram") 			or w.robots[0].global_position.distance_to(w.robots[1].global_position) < 2.5)
+	check(hit, "坂を登って高台の相手まで届く（距離 %.2f）" % w.robots[0].global_position.distance_to(w.robots[1].global_position))
+	check(not w.has_fallen(0), "自分は落ちない")
+	w.queue_free()
+
+
+func test_cpu_take_high_climbs_plateau() -> void:
+	var w := _world(2)
+	w.place_robot(1, Vector3(11, 0, -6), 180)
+	await _wait_nav(w)
+	w.set_brain(0, FixedBrain.new("take_high"))
+	var up: bool = await _drive_until_cpu(w, 600, func() -> bool: return w.robots[0].global_position.y > 2.3)
+	check(up, "高台に登る（高さ %.2f）" % w.robots[0].global_position.y)
+	w.queue_free()
+
+
+func test_cpu_push_to_pit_wins_without_falling_itself() -> void:
+	var w := _world(2)
+	w.place_robot(0, Vector3(-8, 0, 7), 0)
+	w.place_robot(1, Vector3(6.5, 0, 12), 90)  # 北東の角の穴（x 9 から先）の手前で止まっている相手
+	await _wait_nav(w)
+	w.set_brain(0, FixedBrain.new("push_to_pit"))
+	await _drive_until_cpu(w, 1200, func() -> bool: return w.over)
+	check(w.over, "決着する")
+	check_eq(w.result.get("reason"), BattleWorld.REASON_FALL, "落下で決着")
+	check_eq(w.result.get("winner"), 0, "押し込んだ側の勝ち（自分は落ちない）")
+	w.queue_free()
+
+
+func test_beached_robot_is_rescued() -> void:
+	# 外周の壁の上に、壁をまたぐ向きで載せる（四隅とも床に届かず、動けない）
+	var w := _world(2)
+	await _wait_nav(w)
+	w.place_robot(0, Vector3(15.5, 2.5, 0), 0)
+	var sec: float = float(w.data.cfg["match"]["rescue"]["sec"])
+	await _wait_physics(int(sec * 60.0) + 60)
+	var p: Vector3 = w.robots[0].global_position
+	check(w.log.any(func(e: Dictionary) -> bool: return e["type"] == "rescue" and e["robot"] == 0), "救出が記録に残る")
+	check(absf(p.x) < 14.5 and p.y < 1.0, "壁の内側の床に戻る（%s）" % str(p))
+	check(w.robots[0].ground_ratio == 1.0, "戻ったあと接地している")
+	w.queue_free()
+
+
+func test_cpu_matches_finish() -> void:
+	# CPUどうし（今の仮の頭脳）の試合を、別々の世界で同時に回す。必ず決着し、数値が壊れず、段差で詰まり続けない
+	var tree := Engine.get_main_loop() as SceneTree
+	var prompts: Array[String] = ["相手が穴の近くに来たら穴に押し込め。それ以外は突撃しろ", "とにかく突撃して殴れ",
+		"相手の後ろに回り込んで攻めろ", "慎重に戦え。HPが減ったら修理に行け"]
+	var data := _data()
+	var worlds: Array[BattleWorld] = []
+	var holders: Array[SubViewport] = []
+	for k: int in 4:
+		var vp := SubViewport.new()
+		vp.own_world_3d = true
+		tree.root.add_child(vp)
+		var w := BattleWorld.new()
+		vp.add_child(w)
+		w.setup(data, STAGE, 2)
+		w.time_limit = 30.0
+		for i: int in 2:
+			w.set_brain(i, MockBrain.new(Rng.new(500 + k * 10 + i)), prompts[(k + i) % prompts.size()])
+		worlds.append(w)
+		holders.append(vp)
+	var longest_stuck: float = 0.0
+	for f: int in 60 * 32:
+		await _wait_physics(1)
+		var all_over: bool = true
+		for w: BattleWorld in worlds:
+			all_over = all_over and w.over
+			for i: int in 2:
+				longest_stuck = maxf(longest_stuck, w.drivers[i].stuck_t)
+				var r = w.robots[i]
+				if not (_finite(r.global_position) and _finite(r.linear_velocity)):
+					check(false, "数値が壊れない")
+		if all_over:
+			break
+	for k: int in worlds.size():
+		var w: BattleWorld = worlds[k]
+		check(w.over, "試合 %d が決着する" % k)
+		check(w.log.any(func(e: Dictionary) -> bool: return e["type"] == "intent"), "試合 %d で操縦士が方針を出す" % k)
+		for i: int in 2:
+			check(w.drivers[i].stuck_count < 10, "試合 %d 機体 %d が段差で詰まり続けない（抜け出し %d 回）" % [k, i,
+				w.drivers[i].stuck_count])
+	var stuck_limit: float = float(_data().cfg["driver"]["stuck_sec"])
+	check(longest_stuck <= stuck_limit + 0.05, "詰まったら決まった時間で抜け出しにかかる（最長 %.2f 秒）" % longest_stuck)
+	for vp: SubViewport in holders:
+		vp.queue_free()
+
+
+## CPUに任せたまま、条件を満たすか frames 刻みたつまで待つ
+func _drive_until_cpu(w: BattleWorld, frames: int, done: Callable) -> bool:
+	for k: int in frames:
+		await _wait_physics(1)
+		if done.call():
+			return true
+	return false

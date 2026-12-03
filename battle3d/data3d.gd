@@ -24,10 +24,29 @@ const RAM_NUMBERS: Dictionary = {
 const MATCH_NUMBERS: Dictionary = {
 	"time_limit_sec": 1.0, "draw_hp_ratio_diff": 0.0,
 	"self_right.angle_deg": 1.0, "self_right.sec": 0.0, "self_right.lift": 0.0,
-	"stuck.speed": 0.0, "stuck.sec": 0.1, "stuck.push_speed": 0.0,
+	"stuck.speed": 0.0, "stuck.sec": 0.1, "stuck.push_speed": 0.0, "rescue.speed": 0.0, "rescue.sec": 0.1,
+}
+
+## battle3d.nav に必要な数値と、その下限
+const NAV_NUMBERS: Dictionary = {
+	"cell_size": 0.01, "cell_height": 0.01, "agent_radius": 0.0, "agent_height": 0.01, "max_climb": 0.0,
+	"max_slope_deg": 0.0,
+}
+## battle3d.driver に必要な数値と、その下限
+const DRIVER_NUMBERS: Dictionary = {
+	"waypoint_reach": 0.01, "repath_sec": 0.0, "repath_move": 0.0, "steer_gain": 0.0, "sharp_turn_deg": 0.0,
+	"sharp_turn_throttle": 0.0, "arrive_dist": 0.0, "corner_min_speed": 0.0, "corner_brake_sec": 0.0, "lookahead": 0.0, "lookahead_per_speed": 0.0,
+	"lethal_drop": 0.1, "stuck_speed": 0.0, "stuck_sec": 0.1, "stuck_turn_deg": 0.0, "unstuck_sec": 0.0, "near_pit_dist": 0.0,
+	"high_min_top": 0.0, "high_min_size": 0.0,
+	"intent.keep_distance": 0.0, "intent.keep_distance_band": 0.0, "intent.circle_radius": 0.0,
+	"intent.circle_side": 0.0, "intent.retreat_dist": 0.0, "intent.wall_margin": 0.0,
+	"intent.flank_behind_deg": 0.0, "intent.flank_side": 0.0, "intent.flank_back": 0.0,
+	"intent.push_behind": 0.0, "intent.push_lined_dot": -1.0,
 }
 
 var errors: PackedStringArray = PackedStringArray()
+## rules.json の中身まるごと（操縦士の begin に渡す。考える間隔などは agent から読む）
+var rules_all: Dictionary = {}
 ## rules.json の battle3d（_notes を除く）
 var cfg: Dictionary = {}
 ## ステージ（stages3d.json の順）と、ID からの引き当て
@@ -41,7 +60,9 @@ func load_dir(dir: String = "res://data") -> bool:
 	if not errors.is_empty():
 		return false
 	var b3: Variant = (rules as Dictionary).get("battle3d") if rules is Dictionary else null
-	return load_from_values(b3, stages_json)
+	var ok: bool = load_from_values(b3, stages_json)
+	rules_all = (rules as Dictionary).duplicate(true) if rules is Dictionary else {}
+	return ok
 
 
 func load_from_values(battle3d: Variant, stages_json: Variant) -> bool:
@@ -88,6 +109,8 @@ func _load_cfg(battle3d: Variant) -> void:
 		_check_number(robot, key, float(ROBOT_NUMBERS[key]), "battle3d.robot")
 	_check_group("ram", RAM_NUMBERS)
 	_check_group("match", MATCH_NUMBERS)
+	_check_group("nav", NAV_NUMBERS)
+	_check_group("driver", DRIVER_NUMBERS)
 	var size: Variant = robot.get("size")
 	if not _is_vec(size, 3, 0.01):
 		errors.append("rules.json：battle3d.robot.size は 0.01 以上の数3つ [長さ, 高さ, 幅] にする")

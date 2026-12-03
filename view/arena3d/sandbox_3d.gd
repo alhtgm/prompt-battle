@@ -1,5 +1,5 @@
-# 3D物理の実験の試走場（開発用。製品には出さない）。段丘ステージで2体を手で運転して、走りの手触り・段差・坂・ぶつかり合いを確かめる。
-# W/S：前後、A/D：曲がる、Tab：運転する機体を替える、R：運転中の機体を出る位置に戻す、Enter：試合をやり直す、C：カメラ。
+# 3D物理の実験の試走場（開発用。製品には出さない）。段丘ステージで、1体を手で運転し、もう1体はCPU（今の仮の頭脳）が動かす。
+# W/S：前後、A/D：曲がる、Tab：運転する機体を替える、P：2体ともCPUにして見る、R：運転中の機体を出る位置に戻す、Enter：やり直す、C：カメラ。
 extends Node3D
 
 const Data3D := preload("res://battle3d/data3d.gd")
@@ -7,11 +7,20 @@ const BattleWorld := preload("res://battle3d/battle_world.gd")
 const ManualInput := preload("res://battle3d/manual_input.gd")
 const StageView := preload("res://view/arena3d/stage_view.gd")
 const Robot3DView := preload("res://view/arena3d/robot3d_view.gd")
+const RobotRules := preload("res://battle3d/robot_rules.gd")
+const MockBrain := preload("res://agent/mock_brain.gd")
+const Rng := preload("res://core/rng.gd")
 
 const STAGE_ID: String = "terrace"
 const ROBOT_COLORS: Array[Color] = [Color(0.85, 0.35, 0.15), Color(0.2, 0.45, 0.85)]
 const ROBOT_NAMES: Array[String] = ["赤", "青"]
 const REASON_TEXT: Dictionary = {"fall": "落下", "destroyed": "破壊", "time": "時間切れ"}
+## CPUのプロンプト（今の仮の頭脳はキーワードで作風を決める）
+const CPU_PROMPTS: Array[String] = ["相手が穴の近くに来たら穴に押し込め。それ以外は突撃しろ", "ガンガン攻めろ。相手が穴の近くなら押し込め"]
+const INTENT_TEXT: Dictionary = {
+	"charge": "突撃", "flank": "回り込み", "keep_distance": "距離をとる", "retreat": "下がる", "push_to_pit": "穴へ押し込む",
+	"go_repair": "回復へ", "circle": "周回", "hold": "待つ", "take_high": "高台を取る",
+}
 ## 体当たりの画面の揺れ（強さ 1 のときの幅 m）と、収まる速さ（1秒あたり）
 const SHAKE_MAX: float = 0.35
 const SHAKE_DECAY: float = 4.0
@@ -36,6 +45,10 @@ var _keys_down: Dictionary = {}
 var _shake: float = 0.0
 var _log_read: int = 0
 var _lines: Array[String] = []
+## 2体ともCPUにして見ているか。カメラが追う機体の番号
+var _watch: bool = false
+var _followed: int = 0
+var _seed: int = 0
 
 
 func _ready() -> void:
@@ -60,6 +73,8 @@ func _ready() -> void:
 	input = ManualInput.new()
 	add_child(input)
 	input.setup(world, 0)
+	_seed = Time.get_ticks_usec()
+	_apply_pilots()
 
 	_add_lights()
 	camera = Camera3D.new()
@@ -84,9 +99,11 @@ func _process(delta: float) -> void:
 	if _pressed(KEY_C):
 		_chase = not _chase
 	if _pressed(KEY_TAB):
-		world.set_control(input.robot_index, 0.0, 0.0)
-		input.robot_index = 1 - input.robot_index
-		robot_view = robot_views[input.robot_index]
+		_followed = 1 - _followed
+		_apply_pilots()
+	if _pressed(KEY_P):
+		_watch = not _watch
+		_apply_pilots()
 	if _pressed(KEY_ENTER):
 		world.restart()
 		_log_read = 0
@@ -95,6 +112,19 @@ func _process(delta: float) -> void:
 	_shake = maxf(0.0, _shake - SHAKE_DECAY * delta)
 	_update_camera(delta)
 	_update_hud()
+
+
+## 手で運転する機体（2体ともCPUなら、なし）を決め、それ以外をCPUに任せる。カメラは _followed を追う
+func _apply_pilots() -> void:
+	input.robot_index = -1 if _watch else _followed
+	for i: int in world.robots.size():
+		var manual: bool = i == input.robot_index
+		if manual and world.brains[i] != null:
+			world.set_brain(i, null)
+		elif not manual and world.brains[i] == null:
+			_seed += 1
+			world.set_brain(i, MockBrain.new(Rng.new(_seed)), CPU_PROMPTS[i])
+	robot_view = robot_views[_followed]
 
 
 ## キーが押された瞬間だけ true
@@ -119,6 +149,8 @@ func _read_log() -> void:
 				_lines.append("%5.1fs %s が起き上がった" % [e["t"], ROBOT_NAMES[e["robot"]]])
 			"unstick":
 				_lines.append("%5.1fs 詰まったので押し離した" % e["t"])
+			"rescue":
+				_lines.append("%5.1fs %s が乗り上げたので戻した" % [e["t"], ROBOT_NAMES[e["robot"]]])
 			"over":
 				var w: int = e["winner"]
 				_lines.append("%5.1fs 決着：%s（%s）" % [e["t"], "引き分け" if w < 0 else ROBOT_NAMES[w] + "の勝ち",
@@ -128,30 +160,26 @@ func _read_log() -> void:
 
 
 func _update_hud() -> void:
-	var r = world.robots[input.robot_index]
-	var v: Vector3 = r.linear_velocity
-	var text: String = "3D試走場（%s）　残り %.0f 秒
-" % [world.stage.get("name", STAGE_ID), world.time_left()]
-	text += "W/S 前後　A/D 曲がる　Tab 機体を替える　R 戻す　Enter やり直す　C カメラ（%s）
-
-" % [
-		"追いかける" if _chase else "見下ろす"]
+	var lines: Array[String] = []
+	lines.append("3D試走場（%s）　残り %.0f 秒" % [world.stage.get("name", STAGE_ID), world.time_left()])
+	lines.append("W/S 前後　A/D 曲がる　Tab 運転する機体を替える　P 2体ともCPU（%s）　R 戻す　Enter やり直す　C カメラ（%s）" % [
+		"オン" if _watch else "オフ", "追いかける" if _chase else "見下ろす"])
+	lines.append("")
 	for i: int in world.robots.size():
-		text += "%s%s HP %.0f / %.0f
-" % ["▶" if i == input.robot_index else "　", ROBOT_NAMES[i],
-			world.rules[i].hp, world.rules[i].max_hp]
-	text += "
-速さ %.1f m/s　高さ %.2f m　接地 %d/4　傾き %.0f°
-
-" % [Vector2(v.x, v.z).length(),
-		r.global_position.y, roundi(r.ground_ratio * 4.0), rad_to_deg(acos(clampf(1.0 - r.tilt(), -1.0, 1.0)))]
-	text += "
-".join(_lines)
+		var rr: RobotRules = world.rules[i]
+		var who: String = "手動" if world.brains[i] == null else "CPU %s「%s」" % [INTENT_TEXT.get(rr.intent, rr.intent), rr.say]
+		lines.append("%s%s HP %.0f / %.0f　%s" % ["▶" if i == _followed else "　", ROBOT_NAMES[i], rr.hp, rr.max_hp, who])
+	var r = world.robots[_followed]
+	var v: Vector3 = r.linear_velocity
+	lines.append("")
+	lines.append("速さ %.1f m/s　高さ %.2f m　接地 %d/4　傾き %.0f°" % [Vector2(v.x, v.z).length(), r.global_position.y,
+		roundi(r.ground_ratio * 4.0), rad_to_deg(acos(clampf(1.0 - r.tilt(), -1.0, 1.0)))])
+	lines.append("")
+	lines.append_array(_lines)
 	if world.over:
-		text += "
-
-Enter で次の試合"
-	hud.text = text
+		lines.append("")
+		lines.append("Enter で次の試合")
+	hud.text = "\n".join(lines)
 
 
 func _update_camera(delta: float) -> void:

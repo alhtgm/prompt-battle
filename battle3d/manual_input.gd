@@ -5,7 +5,7 @@ extends Node
 const BattleWorld := preload("res://battle3d/battle_world.gd")
 
 var world: BattleWorld
-## 運転する機体の番号
+## 運転する機体の番号（-1 なら運転しない）
 var robot_index: int = 0
 var _reset_was_down: bool = false
 
@@ -16,7 +16,7 @@ func setup(target: BattleWorld, index: int = 0) -> void:
 
 
 func _physics_process(_delta: float) -> void:
-	if world == null or robot_index >= world.robots.size():
+	if world == null or robot_index < 0 or robot_index >= world.robots.size():
 		return
 	var throttle: float = _axis(KEY_W, KEY_S)
 	var steer: float = _axis(KEY_A, KEY_D)
