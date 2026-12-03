@@ -7,7 +7,7 @@ const RAMP_DIRS: Array[int] = [0, 90, 180, 270]
 
 ## battle3d.robot に必要な数値と、その下限
 const ROBOT_NUMBERS: Dictionary = {
-	"mass": 0.01, "com_height_ratio": 0.0, "ride_height": 0.01, "ray_inset": 0.0, "ray_extra": 0.0,
+	"mass": 0.01, "com_height_ratio": 0.0, "ride_height": 0.01, "chamfer": 0.0, "ray_inset": 0.0, "ray_extra": 0.0,
 	"ray_spread": 0.1, "spring_hz": 0.1, "spring_damping": 0.0, "max_speed": 0.1, "reverse_mult": 0.0,
 	"drive_response": 0.0, "max_accel": 0.0, "grip": 0.0, "turn_rate_deg": 0.0, "turn_response": 0.0,
 	"angular_damp": 0.0, "linear_damp": 0.0, "friction": 0.0, "bounce": 0.0, "overspeed_drag": 0.0,

@@ -1,5 +1,6 @@
 # 3D物理の実験の試走場（開発用。製品には出さない）。段丘ステージで、1体を手で運転し、もう1体はCPU（今の仮の頭脳）が動かす。
-# W/S：前後、A/D：曲がる、Tab：運転する機体を替える、P：2体ともCPUにして見る、R：運転中の機体を出る位置に戻す、Enter：やり直す、C：カメラ。
+# WASD：画面の向きへ進む（W 奥・A 左・W+A 左奥）、Q/E：カメラを回す、Tab：運転する機体を替える、P：2体ともCPUにして見る、
+# R：運転中の機体を出る位置に戻す、Enter：やり直す、C：カメラ。
 extends Node3D
 
 const Data3D := preload("res://battle3d/data3d.gd")
@@ -26,13 +27,18 @@ const SHAKE_MAX: float = 0.35
 const SHAKE_DECAY: float = 4.0
 ## 画面に出す出来事の行数
 const LOG_LINES: int = 5
-## 追いかけるカメラ：機体の後ろ・上への距離と、追いつく速さ（1秒あたり）
-const CHASE_BACK: float = 7.5
-const CHASE_UP: float = 4.0
+## 追いかけるカメラ：機体の後ろ・上への距離と、追いつく速さ（1秒あたり）。カメラの向きは機体に合わせて回さず、Q/E で回す
+## （WASD を画面の向きにしたため。機体の向きに合わせて回すと、A を押し続けたとき画面ごと回り続ける）
+const CHASE_BACK: float = 10.5
+const CHASE_UP: float = 7.0
 const CHASE_FOLLOW: float = 5.0
-const OVERVIEW_POS := Vector3(0, 26, 24)
-## 追いかけるカメラを、外周の壁からこれだけ内側に収める
-const CAMERA_WALL_MARGIN: float = 0.6
+## 見下ろすカメラ：ステージの中心から後ろ・上への距離
+const OVERVIEW_BACK: float = 27.0
+const OVERVIEW_UP: float = 31.0
+## Q/E でカメラを回す速さ（度/秒）
+const CAMERA_TURN_DEG: float = 100.0
+## 追いかけるカメラを、外周の壁からこれだけ外まで出してよい（高い所から見下ろすので、少しなら壁越しでも機体が見える）
+const CAMERA_WALL_MARGIN: float = -3.0
 var world: BattleWorld
 var robot_views: Array[Robot3DView] = []
 ## 運転している機体の見た目（カメラが追う）
@@ -49,6 +55,8 @@ var _lines: Array[String] = []
 var _watch: bool = false
 var _followed: int = 0
 var _seed: int = 0
+## カメラが向いている水平の向き（+x から +z へ回る角度、ラジアン）
+var _cam_yaw: float = 0.0
 
 
 func _ready() -> void:
@@ -80,7 +88,8 @@ func _ready() -> void:
 	camera = Camera3D.new()
 	camera.fov = 60.0
 	add_child(camera)
-	camera.global_position = OVERVIEW_POS
+	_face_camera_to(_followed)
+	camera.global_position = _overview_pos()
 	camera.look_at(Vector3.ZERO)
 
 	var layer := CanvasLayer.new()
@@ -108,6 +117,10 @@ func _process(delta: float) -> void:
 		world.restart()
 		_log_read = 0
 		_lines.clear()
+		_face_camera_to(_followed)
+	var turn: float = (1.0 if Input.is_physical_key_pressed(KEY_E) else 0.0) - (1.0 if Input.is_physical_key_pressed(KEY_Q) else 0.0)
+	_cam_yaw = wrapf(_cam_yaw + turn * deg_to_rad(CAMERA_TURN_DEG) * delta, -PI, PI)
+	input.view_forward = _cam_forward()
 	_read_log()
 	_shake = maxf(0.0, _shake - SHAKE_DECAY * delta)
 	_update_camera(delta)
@@ -162,7 +175,7 @@ func _read_log() -> void:
 func _update_hud() -> void:
 	var lines: Array[String] = []
 	lines.append("3D試走場（%s）　残り %.0f 秒" % [world.stage.get("name", STAGE_ID), world.time_left()])
-	lines.append("W/S 前後　A/D 曲がる　Tab 運転する機体を替える　P 2体ともCPU（%s）　R 戻す　Enter やり直す　C カメラ（%s）" % [
+	lines.append("WASD 画面の向きへ進む　Q/E カメラを回す　Tab 運転する機体を替える　P 2体ともCPU（%s）　R 戻す　Enter やり直す　C カメラ（%s）" % [
 		"オン" if _watch else "オフ", "追いかける" if _chase else "見下ろす"])
 	lines.append("")
 	for i: int in world.robots.size():
@@ -185,14 +198,12 @@ func _update_hud() -> void:
 func _update_camera(delta: float) -> void:
 	var target: Vector3 = robot_view.global_position
 	if not _chase:
-		camera.global_position = camera.global_position.lerp(OVERVIEW_POS, minf(1.0, CHASE_FOLLOW * delta))
+		camera.global_position = camera.global_position.lerp(_overview_pos(), minf(1.0, CHASE_FOLLOW * delta))
 		camera.look_at(target.lerp(Vector3.ZERO, 0.5))
 		return
-	var fwd: Vector3 = robot_view.global_transform.basis.x
-	fwd = Vector3(fwd.x, 0, fwd.z)
-	fwd = fwd.normalized() if fwd.length_squared() > 1e-4 else Vector3.RIGHT
+	var fwd: Vector3 = _cam_forward()
 	var want: Vector3 = target - fwd * CHASE_BACK + Vector3.UP * CHASE_UP
-	# 外周の壁の内側に収める（壁の外から映すと、手前に壁が映り込む）
+	# 外周の壁から出すぎないように収める（遠くの壁の外から映すと、手前に壁が映り込む）
 	var lim: float = float(world.stage["half_size"]) - CAMERA_WALL_MARGIN
 	want.x = clampf(want.x, -lim, lim)
 	want.z = clampf(want.z, -lim, lim)
@@ -201,6 +212,22 @@ func _update_camera(delta: float) -> void:
 	if _shake > 0.0:
 		var t: float = float(Time.get_ticks_msec()) * 0.001
 		camera.global_position += Vector3(sin(t * 61.0), sin(t * 47.0 + 1.0), sin(t * 53.0 + 2.0)) * _shake * SHAKE_MAX
+
+
+## カメラの水平の向き（画面の奥）
+func _cam_forward() -> Vector3:
+	return Vector3(cos(_cam_yaw), 0, sin(_cam_yaw))
+
+
+func _overview_pos() -> Vector3:
+	return -_cam_forward() * OVERVIEW_BACK + Vector3.UP * OVERVIEW_UP
+
+
+## カメラを、その機体の向いている向きの後ろへ回す（試合の始めに、W が機体の前になるように）
+func _face_camera_to(i: int) -> void:
+	var f: Vector3 = world.robots[i].global_transform.basis.x
+	if Vector2(f.x, f.z).length_squared() > 1e-4:
+		_cam_yaw = atan2(f.z, f.x)
 
 
 func _add_lights() -> void:

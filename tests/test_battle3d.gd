@@ -7,6 +7,7 @@ const BattleWorld := preload("res://battle3d/battle_world.gd")
 const AgentBrain := preload("res://agent/agent_brain.gd")
 const MockBrain := preload("res://agent/mock_brain.gd")
 const Rng := preload("res://core/rng.gd")
+const ManualInput := preload("res://battle3d/manual_input.gd")
 
 
 ## いつも同じ方針を返す操縦士（実行役だけを確かめるため）
@@ -159,6 +160,52 @@ func test_sandbox_scene_runs() -> void:
 		"見た目が物理の体の近くにある（%.3f）" % view.global_position.distance_to(body.global_position))
 	check(sandbox.hud.text.contains("速さ"), "計器の文字が出ている")
 	sandbox.queue_free()
+
+
+func test_ant_legs_walk_with_tripod_gait() -> void:
+	# 蟻型の脚：歩くと脚が踏み出し、浮いている脚はいつも3本まで（三脚歩行）。脚先は地面の近くにある
+	var tree := Engine.get_main_loop() as SceneTree
+	var sandbox: Node3D = (load("res://view/arena3d/sandbox_3d.tscn") as PackedScene).instantiate()
+	tree.root.add_child(sandbox)
+	sandbox._watch = true
+	sandbox._apply_pilots()
+	var legs = sandbox.robot_views[0].legs
+	check(legs.uses_models, "脚は腿・すね・付け根のモデルで描く")
+	var steps: int = 0
+	var max_up: int = 0
+	var was: Array[bool] = [false, false, false, false, false, false]
+	for k: int in 240:
+		await tree.physics_frame  # 物理の刻みで4秒分（脚は描画のたびに動くが、数えるのは刻みごとでよい）
+		var up: int = 0
+		for i: int in 6:
+			if legs._stepping[i]:
+				up += 1
+				if not was[i]:
+					steps += 1
+			was[i] = legs._stepping[i]
+		max_up = maxi(max_up, up)
+	check(steps >= 6, "歩くと脚が踏み出す（%d 歩）" % steps)
+	check(max_up <= 3, "浮いている脚は3本まで（最大 %d 本）" % max_up)
+	var body: Node3D = sandbox.world.robots[0]
+	for i: int in 6:
+		var f: Vector3 = legs._foot[i]
+		check(f.distance_to(body.global_position) < 3.5 and is_finite(f.y), "脚先が体の近くにある（脚 %d）" % i)
+	sandbox.queue_free()
+
+
+func test_wasd_follows_the_screen() -> void:
+	# WASD は画面の向き：前を向いた機体で、W は真っすぐ進み、A は左へ曲がる。真後ろ（S）はその場で回る
+	var fwd := Vector3(1, 0, 0)
+	var view := Vector3(1, 0, 0)  # 画面の奥が機体の前
+	var w: Vector2 = ManualInput.control_for(fwd, view, 1.0, 0.0)
+	check(absf(w.x) < 0.01 and w.y > 0.99, "W は真っすぐ（%s）" % w)
+	var a: Vector2 = ManualInput.control_for(fwd, view, 0.0, -1.0)
+	check(a.x > 0.9 and a.y < 0.01, "A は左へ回る（%s）" % a)
+	var d: Vector2 = ManualInput.control_for(fwd, view, 0.0, 1.0)
+	check(d.x < -0.9, "D は右へ回る（%s）" % d)
+	var wa: Vector2 = ManualInput.control_for(fwd, view, 1.0, -1.0)
+	check(wa.x > 0.5 and wa.y > 0.3, "W+A は左へ曲がりながら進む（%s）" % wa)
+	check(ManualInput.control_for(fwd, view, 0.0, 0.0) == Vector2.ZERO, "押さなければ止まる")
 
 
 func test_steer_left_turns_counterclockwise_from_above() -> void:

@@ -52,9 +52,7 @@ func setup(cfg: Dictionary, gravity: float) -> void:
 	physics_material_override = mat
 
 	var cs := CollisionShape3D.new()
-	var box := BoxShape3D.new()
-	box.size = size
-	cs.shape = box
+	cs.shape = _sled_shape(size, float(cfg["chamfer"]))
 	add_child(cs)
 
 	var spread: float = float(cfg["ray_spread"])
@@ -69,6 +67,23 @@ func setup(cfg: Dictionary, gravity: float) -> void:
 	var omega: float = TAU * float(cfg["spring_hz"])
 	_spring_k = mass * omega * omega / 4.0
 	_spring_c = 2.0 * float(cfg["spring_damping"]) * mass * omega / 4.0
+
+
+## 底の4辺を斜めに削った箱（そり形）。低い段差の角に当たっても、斜めの面で押し上げられて乗り上げる
+static func _sled_shape(s: Vector3, chamfer: float) -> ConvexPolygonShape3D:
+	var hx: float = s.x * 0.5
+	var hy: float = s.y * 0.5
+	var hz: float = s.z * 0.5
+	var c: float = clampf(chamfer, 0.0, minf(minf(hx, hz), s.y) * 0.9)
+	var pts := PackedVector3Array()
+	for sx: float in [-1.0, 1.0]:
+		for sz: float in [-1.0, 1.0]:
+			pts.append(Vector3(sx * hx, hy, sz * hz))
+			pts.append(Vector3(sx * hx, -hy + c, sz * hz))
+			pts.append(Vector3(sx * (hx - c), -hy, sz * (hz - c)))
+	var shape := ConvexPolygonShape3D.new()
+	shape.points = pts
+	return shape
 
 
 ## 地面に置いたときの、機体の中心の高さ（地面からの）
