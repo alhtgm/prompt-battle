@@ -22,6 +22,8 @@ var fixed_label: Label
 var note_label: Label
 ## ステータスの文字の大きさ
 var _stat_font: int = 15
+## 行を詰めた欄か（説明文の行数を抑え、全文はマウスを乗せると出す）
+var _compact: bool = false
 
 
 ## kind の種類の札を付けた欄を作る。stat_font はステータスの表の文字の大きさ。
@@ -30,6 +32,7 @@ func setup(game_data: GameData, part_kind: String, stat_font: int = 15, compact:
 	data = game_data
 	kind = part_kind
 	_stat_font = stat_font
+	_compact = compact
 	add_theme_constant_override("separation", 1 if compact else 3)
 	add_child(HSeparator.new())
 	var kind_col: Color = Look.KIND_COLORS.get(kind, Look.UI_TEXT)
@@ -64,6 +67,9 @@ func setup(game_data: GameData, part_kind: String, stat_font: int = 15, compact:
 		# DotGothic16 は行が高いので、折り返した行の間を詰める
 		desc_label.add_theme_constant_override("line_spacing", Look.GARAGE_DETAIL_LINE_SPACING)
 		fixed_label.add_theme_constant_override("line_spacing", Look.GARAGE_DETAIL_LINE_SPACING)
+		desc_label.max_lines_visible = Look.GARAGE_DETAIL_DESC_MAX_LINES
+		desc_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		desc_label.mouse_filter = Control.MOUSE_FILTER_PASS  # 全文を吹き出しで見られるように
 
 
 ## パーツ p の性能を書く。fits が false なら「このフレームには付けられない」と出す
@@ -75,6 +81,8 @@ func show_part(p: PartInstance, fits: bool = true) -> void:
 	# フレームの説明はどのフレームでも同じ文なので出さない（違いはステータスで見る）
 	desc_label.text = UiText.part_description(data, p)
 	desc_label.visible = kind != GameData.KIND_FRAME
+	if _compact:
+		desc_label.tooltip_text = desc_label.text
 	for c: Node in stats_box.get_children():
 		stats_box.remove_child(c)
 		c.queue_free()

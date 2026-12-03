@@ -17,6 +17,8 @@ const Look := preload("res://view/look.gd")
 const PostOverlay := preload("res://view/post_overlay.gd")
 const GameClient := preload("res://net/game_client.gd")
 const OnlineScreen := preload("res://view/online/online_screen.gd")
+const DevSession := preload("res://core/dev_session.gd")
+const DevSetupScreen := preload("res://view/dev/dev_setup_screen.gd")
 const Shutter := preload("res://view/shutter.gd")
 
 ## 通信対戦でほかのプレイヤーを待つ間に、閉じたシャッターに出す文字
@@ -37,6 +39,10 @@ var _server_pid: int = -1
 var screen: Control = null
 ## バトルを進める速さ（画面の「4倍」ボタン）
 var battle_speed: float = 1.0
+## 演出の時間の倍率（試合の始まりで止める、強い一撃で一瞬止める、決着でゆっくりにする）。battle_director.gd が決める。
+## 通信対戦では進めるのがサーバーなので使わない。cinematics を false にすると演出で時間を変えない（テスト用）
+var cinematic_scale: float = 1.0
+var cinematics: bool = true
 ## 本番の頭脳（LLM）を使うか。テストでは画面に追加する前に false にする
 var use_llm: bool = true
 ## 頭脳とCPUの判断。本番の頭脳のサーバーは起動時に1回だけ立ち上げ、試合をまたいで使い回す
@@ -53,6 +59,8 @@ var _shown_round: int = -1
 var shutter: Shutter
 ## 出撃の一連（閉じる → 待つ → 画面を切り替える → 開く）の途中か。1人用では、この間バトルを進めない
 var sortie_active: bool = false
+## 開発モードの設定（core/dev_session.gd の default_setup の形）。設定画面・やり直し・編集で使い回す（空なら初めて開く）
+var dev_setup: Dictionary = {}
 
 
 func _ready() -> void:
@@ -217,6 +225,45 @@ func show_title() -> void:
 	_show(TitleScreen.new())
 
 
+## 開発モードの設定画面を出す（開発用の書き出しだけ）。前の設定が残っていればそれを続けて編集する
+func open_dev_mode() -> void:
+	set_dev_paused(false)
+	leave_online()
+	session = null
+	_shown_phase = ""
+	if dev_setup.is_empty():
+		dev_setup = DevSession.default_setup(data)
+	_show(DevSetupScreen.new())
+
+
+## 開発モードの設定で試合を始める。問題があれば理由を返す
+func start_dev_battle() -> String:
+	var problem: String = DevSession.check_setup(data, dev_setup)
+	if not problem.is_empty():
+		return problem
+	session = DevSession.new(data, agents, dev_setup)
+	battle_speed = 1.0
+	set_dev_paused(false)
+	_shown_phase = ""
+	_sync_screen()
+	return ""
+
+
+## 開発モードの試合を、同じ設定・同じ種で最初からやり直す
+func restart_dev_battle() -> void:
+	if not is_dev_mode():
+		return
+	session.restart()
+	set_dev_paused(false)
+	_shown_phase = ""
+	_sync_screen()
+
+
+## 開発モードの試合中か
+func is_dev_mode() -> bool:
+	return session is DevSession
+
+
 ## 通信対戦の画面（つなぐ・待合室）を出す
 func open_online() -> void:
 	_show(OnlineScreen.new())
@@ -270,6 +317,7 @@ func start_game(seed_value: int = 0) -> void:
 	session = MatchSession.new(data, seed_value, setup, agents)
 	battle_speed = 1.0
 	end_sortie()
+	cinematic_scale = 1.0
 	set_dev_paused(false)
 	_shown_phase = ""
 	_sync_screen()
@@ -313,6 +361,8 @@ func _process(delta: float) -> void:
 	var speed: float = battle_speed if session.phase == MatchSession.PHASE_BATTLE else 1.0
 	if _holding_battle():
 		speed = 0.0  # シャッターが開ききるまでバトルを始めない
+	elif session.phase == MatchSession.PHASE_BATTLE and cinematics and not session.is_online():
+		speed *= cinematic_scale
 	session.update(delta * speed)
 	_update_sortie(me)
 	_sync_screen()
@@ -424,6 +474,7 @@ func _sync_screen(force_battle: bool = false) -> void:
 
 
 func _show(next: Control) -> void:
+	cinematic_scale = 1.0  # 画面が変わったら、演出の時間の倍率はもとに戻す
 	if screen != null:
 		screen.queue_free()
 	screen = next

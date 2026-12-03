@@ -8,6 +8,7 @@ const ArenaView := preload("res://view/arena/arena_view.gd")
 const Look := preload("res://view/look.gd")
 const PostOverlay := preload("res://view/post_overlay.gd")
 const BattleHpBar := preload("res://view/arena/battle_hp_bar.gd")
+const BattleDirector := preload("res://view/arena/battle_director.gd")
 
 const LOG_LINES: int = 6
 ## 頭上の文字どうしの最小のすき間（ピクセル）
@@ -35,6 +36,8 @@ var log_label: Label
 var others_label: Label
 ## 機体の頭上に重ねる名前と一言
 var bubbles: Array[Label] = []
+## 試合の演出（VS・FIGHT!・ヒットストップ・ダメージの数字・K.O.!）
+var director: Control
 ## 開発用：本番の頭脳の問い合わせの記録（F2 で開け閉め。F3 で渡している指示文に切り替え。F4 で見る機体を切り替え）
 ## 開発用のカメラの早見（開発用の実行のときだけ出す）と、ドラッグ中のマウスのボタン（なければ 0）
 var dev_camera_hint: Label = null
@@ -64,7 +67,7 @@ func build_ui() -> void:
 	container.add_child(vp)
 	arena = ArenaView.new()
 	vp.add_child(arena)
-	arena.setup(main.data)
+	arena.setup(main.data, watched_battle.sim.stage if watched_battle != null else {})
 	if watched_battle != null:
 		arena.bind(watched_battle.sim)
 	# アリーナだけに強い画面効果（ざらつき・色の段数・周辺の暗さ）をかける。文字の板はこの上に出す
@@ -76,6 +79,9 @@ func build_ui() -> void:
 		b.add_theme_constant_override("outline_size", 6)
 		b.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		bubbles.append(b)
+	director = BattleDirector.new()
+	add_child(director)
+	director.setup(main, arena, watched_battle.sim if watched_battle != null else null, SIDE_COLORS)
 
 	# 上：見出しと操作
 	var top: VBoxContainer = _panel(Control.PRESET_CENTER_TOP, Vector2(0, 12), false)
@@ -107,6 +113,18 @@ func build_ui() -> void:
 		b.custom_minimum_size = Vector2(110, 36)
 		b.pressed.connect(spec[1])
 		row.add_child(b)
+	if main.is_dev_mode():
+		# 開発モード：設定画面に戻って編集する／同じ設定で最初からやり直す（両脇の板に隠れないよう、2段目に並べる）
+		var dev_row := HBoxContainer.new()
+		dev_row.alignment = BoxContainer.ALIGNMENT_CENTER
+		dev_row.add_theme_constant_override("separation", 8)
+		top.add_child(dev_row)
+		for spec: Array in [["編集", main.open_dev_mode], ["やり直し", main.restart_dev_battle]]:
+			var b := Button.new()
+			b.text = spec[0]
+			b.custom_minimum_size = Vector2(110, 36)
+			b.pressed.connect(spec[1])
+			dev_row.add_child(b)
 	if OS.is_debug_build():
 		dev_camera_hint = _label(top, "", 13, COL_DIM)
 		dev_camera_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -293,7 +311,7 @@ func _fill_prompts() -> void:
 	var ids: Array = [watched_battle.a, watched_battle.b]
 	for i: int in 2:
 		var text: String = str(watched_battle.prompts[i])
-		if me_alive and ids[i] != main.human_id:
+		if me_alive and ids[i] != main.human_id and not main.is_dev_mode():
 			side_prompts[i].text = "プロンプト：（相手のものは見えない）"
 		else:
 			side_prompts[i].text = "プロンプト：%s" % (text if not text.is_empty() else "（なし）")
@@ -302,6 +320,7 @@ func _fill_prompts() -> void:
 func _process(delta: float) -> void:
 	if main != null and main.session != null and main.session.phase == "battle":
 		arena.paused = main.dev_paused
+		director.update(delta)
 		_dev_camera_keys(delta)
 		refresh()
 		_place_bubbles()
@@ -433,8 +452,8 @@ func refresh() -> void:
 	var names: Array = [sim.robots[0].name, sim.robots[1].name]
 	var spectating: String = "（観戦中）" if not s.get_player(main.human_id).alive else ""
 	var speed_text: String = "一時停止中" if main.dev_paused else "%s倍" % main.battle_speed
-	header.text = "ラウンド %d%s　%.1f 秒 / 残り %.1f 秒（%s）" % [
-		s.round_no, spectating, sim.now(), sim.time_left(), speed_text]
+	header.text = "ラウンド %d・%s%s　%.1f 秒 / 残り %.1f 秒（%s）" % [
+		s.round_no, sim.stage.get("name", ""), spectating, sim.now(), sim.time_left(), speed_text]
 	brain_label.text = main.agents.brain_status_text()
 	if sim.over and not _finish_shown and s.battle_of(main.human_id) == watched_battle:
 		_show_finish()
@@ -443,13 +462,16 @@ func refresh() -> void:
 		var all_over: bool = float(s.get("battle_end_left")) >= 0.0 if "battle_end_left" in s else false
 		header.text += "\n決着：%s（%s）・%s" % [
 			"引き分け" if w < 0 else "%s の勝ち" % names[w], UiText.REASON_LABELS.get(sim.result["reason"], ""),
-			"まもなく結果へ" if all_over else "ほかの試合を待っています"]
+			"「編集」か「やり直し」" if main.is_dev_mode() else ("まもなく結果へ" if all_over else "ほかの試合を待っています")]
 	for i: int in 2:
 		var r: Variant = sim.robots[i]
 		var state: String = "穴に落ちた" if r.fell else ("動けない！" if r.stun > 0.0 else UiText.INTENT_LABELS.get(r.intent, r.intent))
 		if float(r.get("fuse")) >= 0.0:
 			state += "　自爆まで %.1f 秒！" % float(r.get("fuse"))
-		side_names[i].text = "%s　HP %d / %d" % [r.name, roundi(r.hp), roundi(r.max_hp)]
+		if float(r.get("burn_t")) > 0.0:
+			state += "　火傷 %.1f 秒" % float(r.get("burn_t"))
+		side_names[i].text = "%s　HP %d / %d%s" % [r.name, roundi(r.hp), roundi(r.max_hp),
+			"（無限）" if "invincible" in sim and sim.invincible[i] else ""]
 		side_bars[i].set_hp(r.hp, r.max_hp)
 		side_intents[i].text = "方針：%s" % state
 		side_says[i].text = "「%s」" % r.say if not r.say.is_empty() else ""

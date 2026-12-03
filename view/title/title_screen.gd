@@ -77,6 +77,8 @@ func build_ui() -> void:
 	_menu_button(menu, "Online", open_online)
 	_menu_button(menu, "How to Play", toggle_how_to)
 	_menu_button(menu, "Spectate (Dev)", open_debug_viewer)
+	if OS.is_debug_build():
+		_menu_button(menu, "Dev Mode", open_dev_mode)
 	_menu_button(menu, "Quit", quit_game)
 	# 下は空けておき、3Dの機体が見えるようにする
 	_add_how_to()
@@ -214,6 +216,10 @@ func start() -> void:
 
 func open_online() -> void:
 	main.open_online()
+
+
+func open_dev_mode() -> void:
+	main.open_dev_mode()
 
 
 func open_debug_viewer() -> void:

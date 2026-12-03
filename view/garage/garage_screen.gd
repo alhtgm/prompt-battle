@@ -12,6 +12,10 @@ const Loot := preload("res://core/loot.gd")
 const PartCarousel := preload("res://view/draft/part_carousel.gd")
 const PartDetail := preload("res://view/draft/part_detail.gd")
 const SortieButton := preload("res://view/garage/sortie_button.gd")
+const StageMap := preload("res://view/stage_map.gd")
+
+## ステージの見取り図の大きさ（px）。1画面に収めるため、上の帯に小さく出す
+const STAGE_MAP_PX: float = 40.0
 
 ## 押すとプロンプト欄に入る例（[ボタンの名前, プロンプト]）
 const PROMPT_EXAMPLES: Array = [
@@ -72,6 +76,9 @@ var _stats: GridContainer
 var _stats_key: String = ""
 ## 取ったパークの札（同じものは1枚にまとめる）
 var perk_tags: Array[Label] = []
+## このラウンドのステージの見取り図と名前
+var stage_map: Control = null
+var stage_label: Label = null
 
 
 func build_ui() -> void:
@@ -83,6 +90,7 @@ func build_ui() -> void:
 	box.remove_child(title)
 	box.add_child(top)
 	top.add_child(title)
+	_add_stage_info(top)
 	_brain = add_label("", 15, COL_DIM, top)
 	_brain.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_brain.clip_text = true
@@ -141,7 +149,7 @@ func build_ui() -> void:
 	_slots.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_slots.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
-	# 右：プロンプト、出撃、体力の一覧
+	# 右：プロンプト、出撃、体力の一覧（このラウンドのステージは上の帯）
 	# 1画面に収めるため、説明は見出しの横に短く、エラーは出撃ボタンの横、体力は2列に並べる
 	var prompt_head := HBoxContainer.new()
 	prompt_head.add_theme_constant_override("separation", 16)
@@ -191,6 +199,29 @@ func build_ui() -> void:
 	_refresh_maintenance()
 	# キーはプロンプト欄の外にいるときだけ効く
 	add_key_guide([[["←", "→"], "付ける"], [["↑", "↓"], "段"]])
+
+
+## このラウンドのステージの見取り図と説明（プロンプトをステージに合わせて書けるように）。上の帯に1行で並べる
+func _add_stage_info(parent: HBoxContainer) -> void:
+	var st: Dictionary = session().stage
+	if st.is_empty():
+		return
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.size_flags_vertical = Control.SIZE_SHRINK_END
+	parent.add_child(row)
+	stage_map = StageMap.new()
+	stage_map.custom_minimum_size = Vector2(STAGE_MAP_PX, STAGE_MAP_PX)
+	row.add_child(stage_map)
+	stage_map.set_stage(st)
+	stage_label = add_label("ステージ：%s　%s" % [st["name"], str(st["description"])], 15, COL_DIM, row)
+	stage_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	stage_label.clip_text = true
+	stage_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stage_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	stage_label.tooltip_text = str(st["description"])
+	stage_label.mouse_filter = Control.MOUSE_FILTER_PASS
 
 
 func _process(delta: float) -> void:
