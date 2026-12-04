@@ -301,8 +301,8 @@ func _build_parts_tab(loadout_text: Array[String], robot_names: Array[String], r
 		_hook_checks.append(hk)
 		box.add_child(row)
 	box.add_child(_label("フレームは多脚のみです。3Dで使える武器はリフター、ロケット、ハンマーです。", 14, NOTE_COLOR, true))
-	box.add_child(_label("チェーンフックは武器とは別に付けられます。手動運転のときだけ使えます。", 14, NOTE_COLOR, true))
 	box.add_child(_label("武器は相手が前方に入ると自動で使います。変更はすぐ反映されます。", 14, NOTE_COLOR, true))
+	box.add_child(_label("チェーンフックは武器とは別に付けられます。手動運転のときだけ使えます。", 14, NOTE_COLOR, true))
 	return box
 
 
