@@ -4,6 +4,8 @@
 # Shift：ブースト（ブースターを付けているとき）、
 # Tab：運転する機体を替える、P：2体ともCPUにして見る、L：見ている機体の武器を替える（赤のはじめはハンマー）、K：ブースターを付け外し、G：ステージを替える、
 # R：運転中の機体を出る位置に戻す、Enter：やり直す、C：カメラ。武器は前の扇に相手が入ると自動で使う。
+# 右上の歯車ボタンか Esc で設定画面（キーの割り当て・感度・カメラ・機体のパーツ）を開く。上のキーは初めの割り当てで、
+# 設定は user:// に保存して次に開いたときも使う（画面なしで動かすテストでは読み書きしない）。
 extends Node3D
 
 const Data3D := preload("res://battle3d/data3d.gd")
@@ -15,6 +17,8 @@ const RobotRules := preload("res://battle3d/robot_rules.gd")
 const Weapon3DFxView := preload("res://view/arena3d/weapon3d_fx_view.gd")
 const MockBrain := preload("res://agent/mock_brain.gd")
 const Rng := preload("res://core/rng.gd")
+const Settings := preload("res://view/arena3d/sandbox_settings.gd")
+const SettingsPanel := preload("res://view/arena3d/sandbox_settings_panel.gd")
 
 ## G で順に替えるステージ（stages3d.json のID）。替えるときはシーンを読み直すので、番号は static で残す
 const STAGE_IDS: Array[String] = ["terrace", "bowl"]
@@ -25,9 +29,11 @@ const REASON_TEXT: Dictionary = {"fall": "落下", "destroyed": "破壊", "time"
 ## CPUのプロンプト（今の仮の頭脳はキーワードで作風を決める）
 const CPU_PROMPTS: Array[String] = ["相手が穴の近くに来たら穴に押し込め。それ以外は突撃しろ", "ガンガン攻めろ。相手が穴の近くなら押し込め"]
 ## L で順に替える武器の組み合わせ（parts.json の武器のID）と、その呼び名
+## （多脚フレームの武器の枠は2つなので、2つまでの組み合わせ。「武器なし」は最後に置く）
 const LOADOUTS: Array = [["weapon_lifter"], ["weapon_rocket"], ["weapon_lifter", "weapon_rocket"], ["weapon_hammer"],
-	["weapon_hammer", "weapon_rocket"], []]
-const LOADOUT_TEXT: Array[String] = ["リフター", "ロケット", "リフター＋ロケット", "ハンマー", "ハンマー＋ロケット", "武器なし"]
+	["weapon_hammer", "weapon_rocket"], ["weapon_lifter", "weapon_hammer"], []]
+const LOADOUT_TEXT: Array[String] = ["リフター", "ロケット", "リフター＋ロケット", "ハンマー", "ハンマー＋ロケット",
+	"リフター＋ハンマー", "武器なし"]
 ## はじめにブースターを付けておくか（赤、青）
 const FIRST_BOOSTER: Array[bool] = [true, true]
 ## はじめの武器（赤、青）。LOADOUTS の番号
@@ -49,8 +55,6 @@ const CHASE_FOLLOW: float = 5.0
 ## 見下ろすカメラ：ステージの中心から後ろ・上への距離
 const OVERVIEW_BACK: float = 27.0
 const OVERVIEW_UP: float = 31.0
-## Q/E でカメラを回す速さ（度/秒）
-const CAMERA_TURN_DEG: float = 100.0
 ## 追いかけるカメラを、外周の壁からこれだけ外まで出してよい（高い所から見下ろすので、少しなら壁越しでも機体が見える）
 const CAMERA_WALL_MARGIN: float = -3.0
 
@@ -63,8 +67,7 @@ const CAM_MOUSE: int = 1
 const CAM_CLASSIC: int = 2
 const CAM_MODE_TEXT: Array[String] = ["今の設定（Q/E で回す）", "マウス", "前の設定（機体の後ろを追う）"]
 static var _cam_mode: int = CAM_KEYS
-## マウス：1ピクセル動かしたときに回る角度、見下ろす角度の範囲（度）、寄る・引く距離の範囲と、ホイール1段の倍率
-const MOUSE_DEG_PER_PIXEL: float = 0.15
+## マウス：見下ろす角度の範囲（度）、寄る・引く距離の範囲と、ホイール1段の倍率（回る速さは設定の mouse_deg_per_pixel）
 const PITCH_MIN_DEG: float = 8.0
 const PITCH_MAX_DEG: float = 80.0
 const ZOOM_MIN: float = 5.0
@@ -100,6 +103,10 @@ var _cam_yaw: float = 0.0
 ## マウスのモードの、見下ろす角度（度）と、機体からの距離
 var _cam_pitch_deg: float = rad_to_deg(atan2(CHASE_UP, CHASE_BACK))
 var _cam_dist: float = Vector2(CHASE_BACK, CHASE_UP).length()
+## 設定（キー・感度・カメラ・パーツ）と、その画面、右上の歯車ボタン
+var settings: Settings
+var settings_panel: SettingsPanel
+var gear_button: Button
 
 
 func _ready() -> void:
@@ -110,6 +117,12 @@ func _ready() -> void:
 	world = BattleWorld.new()
 	add_child(world)
 	world.setup(data, STAGE_IDS[_stage_index % STAGE_IDS.size()], 2)
+	settings = Settings.new(FIRST_LOADOUTS, FIRST_BOOSTER)
+	settings.cam_mode = _cam_mode  # 保存した設定がなければ、今のモードのまま（ステージを替えても残す）
+	if _persist():
+		settings.load_file(Settings.PATH, LOADOUTS.size(), CAM_MODE_TEXT.size())
+	_cam_mode = settings.cam_mode
+	_chase = settings.chase
 
 	var stage_view := StageView.new()
 	add_child(stage_view)
@@ -119,8 +132,8 @@ func _ready() -> void:
 		add_child(v)
 		v.setup(world.robots[i], ROBOT_COLORS[i])
 		robot_views.append(v)
-		_loadout.append(FIRST_LOADOUTS[i])
-		_booster.append(FIRST_BOOSTER[i])
+		_loadout.append(settings.loadout[i])
+		_booster.append(settings.booster[i])
 		_apply_loadout(i)
 	robot_view = robot_views[0]
 	var fx := Weapon3DFxView.new()
@@ -150,41 +163,153 @@ func _ready() -> void:
 	hud.add_theme_color_override("font_outline_color", Color.BLACK)
 	hud.add_theme_constant_override("outline_size", 4)
 	layer.add_child(hud)
+	_add_settings_ui(layer)
+	_apply_settings()
+
+
+# ---- 設定 ----
+
+## 設定をファイルに読み書きするか（画面なしで動かすテストでは、手元の保存に左右されないよう読み書きしない）
+static func _persist() -> bool:
+	return DisplayServer.get_name() != "headless"
+
+
+## 右上の歯車ボタンと設定画面。試合を止めている間も動くようにする
+func _add_settings_ui(layer: CanvasLayer) -> void:
+	gear_button = Button.new()
+	gear_button.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	gear_button.offset_left = -60
+	gear_button.offset_top = 10
+	gear_button.offset_right = -12
+	gear_button.offset_bottom = 58
+	gear_button.tooltip_text = "設定（Esc）"
+	gear_button.focus_mode = Control.FOCUS_NONE  # Space や Enter でボタンが押されないように
+	gear_button.process_mode = Node.PROCESS_MODE_ALWAYS
+	var icon := SettingsPanel.GearIcon.new()
+	icon.set_anchors_preset(Control.PRESET_FULL_RECT)
+	icon.offset_left = 8
+	icon.offset_top = 8
+	icon.offset_right = -8
+	icon.offset_bottom = -8
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	gear_button.add_child(icon)
+	gear_button.pressed.connect(func() -> void:
+		if settings_panel.is_open():
+			settings_panel.close()
+		else:
+			open_settings())
+	settings_panel = SettingsPanel.new()
+	settings_panel.process_mode = Node.PROCESS_MODE_ALWAYS
+	layer.add_child(settings_panel)
+	settings_panel.setup(settings, CAM_MODE_TEXT, LOADOUT_TEXT, ROBOT_NAMES, ROBOT_COLORS)
+	settings_panel.changed.connect(_on_settings_changed)
+	settings_panel.closed.connect(_on_settings_closed)
+	layer.add_child(gear_button)  # 設定画面より手前に置く（開いている間も押して閉じられる）
+
+
+func open_settings() -> void:
+	if settings_panel.is_open():
+		return
+	_store_settings()
+	settings_panel.open()
+	get_tree().paused = true  # 試合（物理と手動運転）を止める
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+func _on_settings_closed() -> void:
+	get_tree().paused = false
+	if _cam_mode == CAM_MOUSE:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	# 設定画面で押したままのキーを、戻った瞬間に「押した」と数えない
+	input.release_held()
+	for action: String in settings.keys:
+		var k: Key = settings.keys[action] as Key
+		_keys_down[k] = Input.is_physical_key_pressed(k)
+	_save_settings()
+
+
+## 設定画面で値が変わった：カメラ・パーツ・キー・感度に反映して保存する
+func _on_settings_changed() -> void:
+	if settings.cam_mode != _cam_mode:
+		_cam_mode = settings.cam_mode
+		_apply_cam_mode()
+	_chase = settings.chase
+	for i: int in world.robots.size():
+		if _loadout[i] != settings.loadout[i] or _booster[i] != settings.booster[i]:
+			_loadout[i] = settings.loadout[i]
+			_booster[i] = settings.booster[i]
+			_apply_loadout(i)
+	_apply_settings()
+	_save_settings()
+
+
+## キーとハンドルの効きを手動運転へ、視野角をカメラへ渡す
+func _apply_settings() -> void:
+	input.keys = settings.manual_keys()
+	input.steer_gain = float(settings.values["steer_gain"])
+	camera.fov = float(settings.values["fov"])
+
+
+## 今の装備・カメラを設定へ写す（キーで替えた分も設定画面に出るように）
+func _store_settings() -> void:
+	settings.loadout = _loadout.duplicate()
+	settings.booster = _booster.duplicate()
+	settings.cam_mode = _cam_mode
+	settings.chase = _chase
+
+
+func _save_settings() -> void:
+	_store_settings()
+	if _persist():
+		settings.save_file(Settings.PATH)
+
+
+## 操作の名前（Settings.ACTION_ORDER）に今割り当てているキー
+func _k(action: String) -> Key:
+	return settings.keys[action] as Key
+
+
+func _kt(action: String) -> String:
+	return Settings.key_text(_k(action))
 
 
 func _process(delta: float) -> void:
 	if world == null:
 		return
-	if _pressed(KEY_C):
+	if _pressed(_k("camera")):
 		_chase = not _chase
-	if _pressed(KEY_TAB):
+		_save_settings()
+	if _pressed(_k("switch")):
 		_followed = 1 - _followed
 		_apply_pilots()
-	if _pressed(KEY_P):
+	if _pressed(_k("watch")):
 		_watch = not _watch
 		_apply_pilots()
-	if _pressed(KEY_G):
+	if _pressed(_k("stage")):
 		_stage_index = (_stage_index + 1) % STAGE_IDS.size()
 		get_tree().reload_current_scene()
 		return
-	if _pressed(KEY_K):
+	if _pressed(_k("booster")):
 		_booster[_followed] = not _booster[_followed]
 		_apply_loadout(_followed)
-	if _pressed(KEY_L):
+		_save_settings()
+	if _pressed(_k("weapon")):
 		_loadout[_followed] = (_loadout[_followed] + 1) % LOADOUTS.size()
 		_apply_loadout(_followed)
-	if _pressed(KEY_ENTER):
+		_save_settings()
+	if _pressed(_k("restart")):
 		world.restart()
 		_log_read = 0
 		_lines.clear()
 		_face_camera_to(_followed)
-	if _pressed(KEY_V):
+	if _pressed(_k("cam_mode")):
 		_cam_mode = (_cam_mode + 1) % CAM_MODE_TEXT.size()
 		_apply_cam_mode()
+		_save_settings()
 	if _cam_mode == CAM_KEYS:
-		var turn: float = (1.0 if Input.is_physical_key_pressed(KEY_E) else 0.0) \
-			- (1.0 if Input.is_physical_key_pressed(KEY_Q) else 0.0)
-		_cam_yaw = wrapf(_cam_yaw + turn * deg_to_rad(CAMERA_TURN_DEG) * delta, -PI, PI)
+		var turn: float = (1.0 if Input.is_physical_key_pressed(_k("cam_right")) else 0.0) \
+			- (1.0 if Input.is_physical_key_pressed(_k("cam_left")) else 0.0)
+		_cam_yaw = wrapf(_cam_yaw + turn * deg_to_rad(float(settings.values["cam_turn_deg"])) * delta, -PI, PI)
 	input.view_forward = _cam_forward()
 	_read_log()
 	for i: int in robot_views.size():
@@ -195,13 +320,15 @@ func _process(delta: float) -> void:
 	_update_hud()
 
 
-## マウスのモード：マウスでカメラを回し、ホイールで寄る・引く。Esc でカーソルを出し、クリックでまた閉じ込める
+## Esc で設定画面を開く（カーソルも出る）。マウスのモード：マウスでカメラを回し、ホイールで寄る・引く。クリックでカーソルを閉じ込める
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and (event as InputEventKey).pressed and not (event as InputEventKey).echo \
+			and (event as InputEventKey).physical_keycode == KEY_ESCAPE:
+		open_settings()
+		return
 	if _cam_mode != CAM_MOUSE:
 		return
-	if event is InputEventKey and (event as InputEventKey).pressed and (event as InputEventKey).physical_keycode == KEY_ESCAPE:
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	elif event is InputEventMouseButton and (event as InputEventMouseButton).pressed:
+	if event is InputEventMouseButton and (event as InputEventMouseButton).pressed:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP:
 			_cam_dist = maxf(ZOOM_MIN, _cam_dist / ZOOM_STEP)
@@ -211,13 +338,16 @@ func _unhandled_input(event: InputEvent) -> void:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	elif event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		var rel: Vector2 = (event as InputEventMouseMotion).relative
-		_cam_yaw = wrapf(_cam_yaw + deg_to_rad(rel.x * MOUSE_DEG_PER_PIXEL), -PI, PI)  # 右へ動かすと右を向く
-		_cam_pitch_deg = clampf(_cam_pitch_deg + rel.y * MOUSE_DEG_PER_PIXEL, PITCH_MIN_DEG, PITCH_MAX_DEG)
+		var sens: float = float(settings.values["mouse_deg_per_pixel"])
+		_cam_yaw = wrapf(_cam_yaw + deg_to_rad(rel.x * sens), -PI, PI)  # 右へ動かすと右を向く
+		var dy: float = -rel.y if settings.invert_y else rel.y
+		_cam_pitch_deg = clampf(_cam_pitch_deg + dy * sens, PITCH_MIN_DEG, PITCH_MAX_DEG)
 
 
 ## カメラの操作のモードに合わせて、カーソルと手動運転の操作を切り替える
 func _apply_cam_mode() -> void:
-	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if _cam_mode == CAM_MOUSE else Input.MOUSE_MODE_VISIBLE
+	var panel_open: bool = settings_panel != null and settings_panel.is_open()
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if _cam_mode == CAM_MOUSE and not panel_open else Input.MOUSE_MODE_VISIBLE
 	input.tank_controls = _cam_mode == CAM_CLASSIC
 	if _cam_mode != CAM_CLASSIC:
 		_face_camera_to(_followed)  # 画面の向きで進むモードに入ったら、W が機体の前になるように
@@ -225,6 +355,8 @@ func _apply_cam_mode() -> void:
 
 func _exit_tree() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE  # シーンを替えるときに、カーソルを閉じ込めたままにしない
+	if is_inside_tree() and get_tree().paused:
+		get_tree().paused = false  # 設定画面を開いたまま消えても、止めたままにしない
 
 
 ## 手で運転する機体（2体ともCPUなら、なし）を決め、それ以外をCPUに任せる。カメラは _followed を追う
@@ -302,16 +434,20 @@ func _read_log() -> void:
 func _update_hud() -> void:
 	var lines: Array[String] = []
 	lines.append("3D試走場（%s）　残り %.0f 秒" % [world.stage.get("name", ""), world.time_left()])
+	var move: String = "%s%s%s%s" % [_kt("forward"), _kt("left"), _kt("back"), _kt("right")]
 	match _cam_mode:
 		CAM_MOUSE:
-			lines.append("WASD 画面の向きへ進む　マウス カメラを回す（ホイールで寄る・引く、Esc でカーソルを出す、クリックで戻す）")
+			lines.append("%s 画面の向きへ進む　マウス カメラを回す（ホイールで寄る・引く、クリックでカーソルを閉じ込める）" % move)
 		CAM_CLASSIC:
-			lines.append("W/S 前後　A/D 曲がる（カメラは機体の後ろを追う）")
+			lines.append("%s/%s 前後　%s/%s 曲がる（カメラは機体の後ろを追う）" % [_kt("forward"), _kt("back"), _kt("left"),
+				_kt("right")])
 		_:
-			lines.append("WASD 画面の向きへ進む　Q/E カメラを回す")
-	lines.append("V カメラの操作：%s　Space 長押し ジェット　Shift ブースト　Tab 機体を替える　P 2体ともCPU（%s）　L 武器　K ブースター" % [
-		CAM_MODE_TEXT[_cam_mode], "オン" if _watch else "オフ"])
-	lines.append("G ステージ　R 戻す　Enter やり直す　C カメラ（%s）" % ["追いかける" if _chase else "見下ろす"])
+			lines.append("%s 画面の向きへ進む　%s/%s カメラを回す" % [move, _kt("cam_left"), _kt("cam_right")])
+	lines.append("%s カメラの操作：%s　%s 長押し ジェット　%s ブースト　%s 機体を替える　%s 2体ともCPU（%s）　%s 武器　%s ブースター" % [
+		_kt("cam_mode"), CAM_MODE_TEXT[_cam_mode], _kt("jet"), _kt("skill"), _kt("switch"), _kt("watch"),
+		"オン" if _watch else "オフ", _kt("weapon"), _kt("booster")])
+	lines.append("%s ステージ　%s 戻す　%s やり直す　%s カメラ（%s）　Esc・右上の歯車 設定" % [_kt("stage"), _kt("reset"),
+		_kt("restart"), _kt("camera"), "追いかける" if _chase else "見下ろす"])
 	lines.append("")
 	for i: int in world.robots.size():
 		var rr: RobotRules = world.rules[i]
@@ -345,8 +481,9 @@ func _update_camera(delta: float) -> void:
 		camera.look_at(target.lerp(Vector3.ZERO, 0.5))
 		return
 	var fwd: Vector3 = _cam_forward()
-	var back: float = CHASE_BACK
-	var up: float = CHASE_UP
+	var dist: float = float(settings.values["cam_distance"])  # 設定の「カメラの距離」（マウスのときはホイールで決める）
+	var back: float = CHASE_BACK * dist
+	var up: float = CHASE_UP * dist
 	var margin: float = CAMERA_WALL_MARGIN
 	match _cam_mode:
 		CAM_MOUSE:
@@ -358,8 +495,8 @@ func _update_camera(delta: float) -> void:
 			rf = Vector3(rf.x, 0, rf.z)
 			fwd = rf.normalized() if rf.length_squared() > 1e-4 else fwd
 			_cam_yaw = atan2(fwd.z, fwd.x)
-			back = CLASSIC_BACK
-			up = CLASSIC_UP
+			back = CLASSIC_BACK * dist
+			up = CLASSIC_UP * dist
 			margin = CLASSIC_WALL_MARGIN
 	var want: Vector3 = target - fwd * back + Vector3.UP * up
 	# 外周の壁から出すぎないように収める（遠くの壁の外から映すと、手前に壁が映り込む）

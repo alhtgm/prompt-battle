@@ -990,3 +990,92 @@ func test_sandbox_camera_modes_switch() -> void:
 	sandbox._apply_cam_mode()
 	check(not sandbox.input.tank_controls, "今の設定では画面の向きの操作")
 	sandbox.queue_free()
+
+
+# ---- 試走場の設定画面 ----
+
+const SandboxSettings := preload("res://view/arena3d/sandbox_settings.gd")
+
+
+func _new_settings() -> SandboxSettings:
+	var first_loadout: Array[int] = [3, 1]
+	var first_booster: Array[bool] = [true, true]
+	return SandboxSettings.new(first_loadout, first_booster)
+
+
+func test_sandbox_settings_bind_swaps_and_saves() -> void:
+	var s := _new_settings()
+	# 同じキーを別の操作に割り当てると、前のキーと入れ替える
+	var swapped: String = s.bind("jet", KEY_W)
+	check(swapped == "forward" and s.keys["jet"] == KEY_W and s.keys["forward"] == KEY_SPACE,
+		"同じキーは入れ替える（%s：jet=%s forward=%s）" % [swapped, s.keys["jet"], s.keys["forward"]])
+	check(s.bind("jet", KEY_ESCAPE) == "-" and s.keys["jet"] == KEY_W, "Esc は割り当てられない")
+	check(s.manual_keys().size() == ManualInput.DEFAULT_KEYS.size() and not s.manual_keys().has("cam_left"),
+		"手動運転に渡すのは手動運転のキーだけ")
+	s.set_value("fov", 500.0)
+	check(is_equal_approx(float(s.values["fov"]), float(SandboxSettings.RANGES["fov"][1])), "範囲の外は端に収める")
+	s.invert_y = true
+	s.cam_mode = 2
+	s.chase = false
+	s.loadout[0] = 5
+	s.booster[1] = false
+	var path: String = "user://test_sandbox_settings.cfg"
+	check(s.save_file(path) == OK, "保存できる")
+	var t := _new_settings()
+	check(t.load_file(path, 7, 3), "読める")
+	check(t.keys["jet"] == KEY_W and t.keys["forward"] == KEY_SPACE and t.invert_y and t.cam_mode == 2 and not t.chase \
+		and t.loadout[0] == 5 and not t.booster[1], "保存したとおりに戻る")
+	check(not t.load_file("user://no_such_settings.cfg", 7, 3) and t.keys["jet"] == KEY_W, "ないファイルなら今の値のまま")
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string("[parts]\nloadout=[99, -4]\n[camera]\nmode=42\n")
+	f.close()
+	var u := _new_settings()
+	u.load_file(path, 7, 3)
+	check(u.loadout[0] == 6 and u.loadout[1] == 0 and u.cam_mode == 2, "範囲の外の番号は収める（%s, %d）" % [u.loadout, u.cam_mode])
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	u.reset_defaults()
+	check(u.keys["jet"] == KEY_SPACE and u.loadout == [3, 1] and float(u.values["fov"]) == 60.0, "初期設定に戻せる")
+
+
+func test_sandbox_settings_panel_pauses_and_applies() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var sandbox: Node3D = (load("res://view/arena3d/sandbox_3d.tscn") as PackedScene).instantiate()
+	tree.root.add_child(sandbox)
+	await _wait_physics(10)
+	check(sandbox.gear_button != null and sandbox.gear_button.get_parent() is CanvasLayer, "右上に歯車のボタンがある")
+	check(sandbox.gear_button.focus_mode == Control.FOCUS_NONE, "歯車のボタンは Space や Enter で押されない")
+	sandbox.open_settings()
+	check(sandbox.settings_panel.is_open() and tree.paused, "開くと試合が止まる")
+	check(sandbox.settings_panel.tabs.get_tab_count() == 4, "操作キー・感度・カメラ・機体のパーツのタブ")
+	# キーの割り当て：画面から割り当てると手動運転に届く
+	sandbox.settings_panel.bind_key("forward", KEY_I)
+	check(sandbox.input.keys["forward"] == KEY_I, "割り当てたキーが手動運転に届く")
+	# パーツ：赤の武器を「武器なし」にすると、すぐ付け替わる
+	sandbox.settings.loadout[0] = sandbox.LOADOUTS.size() - 1
+	sandbox.settings.booster[0] = false
+	sandbox.settings_panel.changed.emit()
+	check(sandbox._loadout[0] == sandbox.LOADOUTS.size() - 1 and sandbox.world.weapons.slots[0].is_empty(), "武器を外せる")
+	check(sandbox.world.skills.slots[0].is_empty(), "ブースターを外せる")
+	# 感度・カメラ
+	sandbox.settings.set_value("fov", 75.0)
+	sandbox.settings.set_value("steer_gain", 4.0)
+	sandbox.settings_panel.changed.emit()
+	check(is_equal_approx(sandbox.camera.fov, 75.0) and is_equal_approx(sandbox.input.steer_gain, 4.0), "視野角とハンドルの効きが届く")
+	sandbox.settings_panel.close()
+	check(not tree.paused and not sandbox.settings_panel.is_open(), "閉じると試合が動く")
+	# 割り当てたキーで実際に走る（W ではなく I）
+	var ev := InputEventKey.new()
+	ev.physical_keycode = KEY_I
+	ev.keycode = KEY_I
+	ev.pressed = true
+	Input.parse_input_event(ev)
+	await _wait_physics(5)
+	check(sandbox.world.robots[0].throttle > 0.0 or absf(sandbox.world.robots[0].steer) > 0.0,
+		"割り当てたキーで動く（アクセル %.2f）" % sandbox.world.robots[0].throttle)
+	ev = ev.duplicate()
+	ev.pressed = false
+	Input.parse_input_event(ev)
+	await _wait_physics(2)
+	sandbox.queue_free()
+	await _wait_physics(1)
+	check(not tree.paused, "試走場を消しても止まったままにならない")
