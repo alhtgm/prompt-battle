@@ -1,6 +1,6 @@
 # 手動運転（開発用。docs/design-3d.md「手動運転」）。キーボードを読んで、BattleWorld の操縦の入力に渡す。
 # battle3d/ で Input を読むのはこのファイルだけにする。WASD は画面の向き（W 奥・S 手前・A 左・D 右、W+A で左奥）へ進む。
-# Space：スキル（ブースター）、R：出る位置に戻す。
+# tank_controls のときは機体から見た操作（W/S 前後、A/D 曲がる）。Space：スキル（ブースター）、R：出る位置に戻す。
 extends Node
 
 const BattleWorld := preload("res://battle3d/battle_world.gd")
@@ -15,6 +15,8 @@ var world: BattleWorld
 var robot_index: int = 0
 ## 画面の奥の向き（水平）。画面を持つ側（試走場）がカメラに合わせて入れる
 var view_forward: Vector3 = Vector3.FORWARD
+## 機体から見た操作にするか（W/S で前後、A/D で曲がる。カメラが機体の真後ろを追う「前の設定」で使う）
+var tank_controls: bool = false
 var _reset_was_down: bool = false
 var _skill_was_down: bool = false
 
@@ -29,7 +31,8 @@ func _physics_process(_delta: float) -> void:
 		return
 	var ahead: float = _axis(KEY_W, KEY_S)
 	var right: float = _axis(KEY_D, KEY_A)
-	var c: Vector2 = control_for(world.robots[robot_index].global_transform.basis.x, view_forward, ahead, right)
+	var robot_fwd: Vector3 = world.robots[robot_index].global_transform.basis.x
+	var c: Vector2 = tank_control(ahead, right) if tank_controls else control_for(robot_fwd, view_forward, ahead, right)
 	world.set_control(robot_index, c.x, c.y)
 	var skill_down: bool = Input.is_physical_key_pressed(KEY_SPACE)
 	if skill_down and not _skill_was_down:
@@ -39,6 +42,11 @@ func _physics_process(_delta: float) -> void:
 	if reset_down and not _reset_was_down:
 		world.reset_robot(robot_index)
 	_reset_was_down = reset_down
+
+
+## 機体から見た操作（ahead：前へ +1、right：右へ +1）を、ハンドルとアクセルに直す。返す値：(steer, throttle)。steer の +1 は左
+static func tank_control(ahead: float, right: float) -> Vector2:
+	return Vector2(-right, ahead)
 
 
 ## 画面の向きの入力（ahead：奥へ +1、right：右へ +1）を、機体のハンドルとアクセルに直す。返す値：(steer, throttle)

@@ -1,5 +1,6 @@
 # 3D物理の実験の試走場（開発用。製品には出さない）。段丘ステージで、1体を手で運転し、もう1体はCPU（今の仮の頭脳）が動かす。
-# WASD：画面の向きへ進む（W 奥・A 左・W+A 左奥）、Q/E：カメラを回す、Space：ブースト（ブースターを付けているとき）、
+# WASD：画面の向きへ進む（W 奥・A 左・W+A 左奥）、Q/E：カメラを回す、V：カメラの操作を替える（Q/E・マウス・前の設定）、
+# Space：ブースト（ブースターを付けているとき）、
 # Tab：運転する機体を替える、P：2体ともCPUにして見る、L：見ている機体の武器を替える、K：ブースターを付け外し、G：ステージを替える、
 # R：運転中の機体を出る位置に戻す、Enter：やり直す、C：カメラ。武器は前の扇に相手が入ると自動で使う。
 extends Node3D
@@ -50,6 +51,28 @@ const OVERVIEW_UP: float = 31.0
 const CAMERA_TURN_DEG: float = 100.0
 ## 追いかけるカメラを、外周の壁からこれだけ外まで出してよい（高い所から見下ろすので、少しなら壁越しでも機体が見える）
 const CAMERA_WALL_MARGIN: float = -3.0
+
+# ---- カメラの操作のモード（V で順に替える。ステージを替えても残す） ----
+## 今の設定：WASD は画面の向き、Q/E でカメラを回す
+const CAM_KEYS: int = 0
+## マウス：WASD は画面の向き、マウスでカメラを回す（左右で向き、上下で見下ろす角度、ホイールで寄る・引く）
+const CAM_MOUSE: int = 1
+## 前の設定：W/S で前後、A/D で曲がる。カメラは機体の真後ろを追う
+const CAM_CLASSIC: int = 2
+const CAM_MODE_TEXT: Array[String] = ["今の設定（Q/E で回す）", "マウス", "前の設定（機体の後ろを追う）"]
+static var _cam_mode: int = CAM_KEYS
+## マウス：1ピクセル動かしたときに回る角度、見下ろす角度の範囲（度）、寄る・引く距離の範囲と、ホイール1段の倍率
+const MOUSE_DEG_PER_PIXEL: float = 0.15
+const PITCH_MIN_DEG: float = 8.0
+const PITCH_MAX_DEG: float = 80.0
+const ZOOM_MIN: float = 5.0
+const ZOOM_MAX: float = 30.0
+const ZOOM_STEP: float = 1.1
+## 前の設定：追いかけるカメラの後ろ・上への距離、壁から内側へ収める余白、見下ろすカメラの位置（Nagi114514 さんの変更の前の値）
+const CLASSIC_BACK: float = 7.5
+const CLASSIC_UP: float = 4.0
+const CLASSIC_WALL_MARGIN: float = 0.6
+const CLASSIC_OVERVIEW_POS := Vector3(0, 26, 24)
 var world: BattleWorld
 var robot_views: Array[Robot3DView] = []
 ## 運転している機体の見た目（カメラが追う）
@@ -72,6 +95,9 @@ var _loadout: Array[int] = []
 var _booster: Array[bool] = []
 ## カメラが向いている水平の向き（+x から +z へ回る角度、ラジアン）
 var _cam_yaw: float = 0.0
+## マウスのモードの、見下ろす角度（度）と、機体からの距離
+var _cam_pitch_deg: float = rad_to_deg(atan2(CHASE_UP, CHASE_BACK))
+var _cam_dist: float = Vector2(CHASE_BACK, CHASE_UP).length()
 
 
 func _ready() -> void:
@@ -112,6 +138,7 @@ func _ready() -> void:
 	_face_camera_to(_followed)
 	camera.global_position = _overview_pos()
 	camera.look_at(Vector3.ZERO)
+	_apply_cam_mode()
 
 	var layer := CanvasLayer.new()
 	add_child(layer)
@@ -149,8 +176,13 @@ func _process(delta: float) -> void:
 		_log_read = 0
 		_lines.clear()
 		_face_camera_to(_followed)
-	var turn: float = (1.0 if Input.is_physical_key_pressed(KEY_E) else 0.0) - (1.0 if Input.is_physical_key_pressed(KEY_Q) else 0.0)
-	_cam_yaw = wrapf(_cam_yaw + turn * deg_to_rad(CAMERA_TURN_DEG) * delta, -PI, PI)
+	if _pressed(KEY_V):
+		_cam_mode = (_cam_mode + 1) % CAM_MODE_TEXT.size()
+		_apply_cam_mode()
+	if _cam_mode == CAM_KEYS:
+		var turn: float = (1.0 if Input.is_physical_key_pressed(KEY_E) else 0.0) \
+			- (1.0 if Input.is_physical_key_pressed(KEY_Q) else 0.0)
+		_cam_yaw = wrapf(_cam_yaw + turn * deg_to_rad(CAMERA_TURN_DEG) * delta, -PI, PI)
 	input.view_forward = _cam_forward()
 	_read_log()
 	for i: int in robot_views.size():
@@ -158,6 +190,38 @@ func _process(delta: float) -> void:
 	_shake = maxf(0.0, _shake - SHAKE_DECAY * delta)
 	_update_camera(delta)
 	_update_hud()
+
+
+## マウスのモード：マウスでカメラを回し、ホイールで寄る・引く。Esc でカーソルを出し、クリックでまた閉じ込める
+func _unhandled_input(event: InputEvent) -> void:
+	if _cam_mode != CAM_MOUSE:
+		return
+	if event is InputEventKey and (event as InputEventKey).pressed and (event as InputEventKey).physical_keycode == KEY_ESCAPE:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	elif event is InputEventMouseButton and (event as InputEventMouseButton).pressed:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+			_cam_dist = maxf(ZOOM_MIN, _cam_dist / ZOOM_STEP)
+		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			_cam_dist = minf(ZOOM_MAX, _cam_dist * ZOOM_STEP)
+		elif mb.button_index == MOUSE_BUTTON_LEFT:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	elif event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		var rel: Vector2 = (event as InputEventMouseMotion).relative
+		_cam_yaw = wrapf(_cam_yaw + deg_to_rad(rel.x * MOUSE_DEG_PER_PIXEL), -PI, PI)  # 右へ動かすと右を向く
+		_cam_pitch_deg = clampf(_cam_pitch_deg + rel.y * MOUSE_DEG_PER_PIXEL, PITCH_MIN_DEG, PITCH_MAX_DEG)
+
+
+## カメラの操作のモードに合わせて、カーソルと手動運転の操作を切り替える
+func _apply_cam_mode() -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if _cam_mode == CAM_MOUSE else Input.MOUSE_MODE_VISIBLE
+	input.tank_controls = _cam_mode == CAM_CLASSIC
+	if _cam_mode != CAM_CLASSIC:
+		_face_camera_to(_followed)  # 画面の向きで進むモードに入ったら、W が機体の前になるように
+
+
+func _exit_tree() -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE  # シーンを替えるときに、カーソルを閉じ込めたままにしない
 
 
 ## 手で運転する機体（2体ともCPUなら、なし）を決め、それ以外をCPUに任せる。カメラは _followed を追う
@@ -226,8 +290,15 @@ func _read_log() -> void:
 func _update_hud() -> void:
 	var lines: Array[String] = []
 	lines.append("3D試走場（%s）　残り %.0f 秒" % [world.stage.get("name", ""), world.time_left()])
-	lines.append("WASD 画面の向きへ進む　Q/E カメラを回す　Space ブースト　Tab 機体を替える　P 2体ともCPU（%s）　L 武器　K ブースター" % [
-		"オン" if _watch else "オフ"])
+	match _cam_mode:
+		CAM_MOUSE:
+			lines.append("WASD 画面の向きへ進む　マウス カメラを回す（ホイールで寄る・引く、Esc でカーソルを出す、クリックで戻す）")
+		CAM_CLASSIC:
+			lines.append("W/S 前後　A/D 曲がる（カメラは機体の後ろを追う）")
+		_:
+			lines.append("WASD 画面の向きへ進む　Q/E カメラを回す")
+	lines.append("V カメラの操作：%s　Space ブースト　Tab 機体を替える　P 2体ともCPU（%s）　L 武器　K ブースター" % [
+		CAM_MODE_TEXT[_cam_mode], "オン" if _watch else "オフ"])
 	lines.append("G ステージ　R 戻す　Enter やり直す　C カメラ（%s）" % ["追いかける" if _chase else "見下ろす"])
 	lines.append("")
 	for i: int in world.robots.size():
@@ -256,13 +327,30 @@ func _update_hud() -> void:
 func _update_camera(delta: float) -> void:
 	var target: Vector3 = robot_view.global_position
 	if not _chase:
-		camera.global_position = camera.global_position.lerp(_overview_pos(), minf(1.0, CHASE_FOLLOW * delta))
+		var over: Vector3 = CLASSIC_OVERVIEW_POS if _cam_mode == CAM_CLASSIC else _overview_pos()
+		camera.global_position = camera.global_position.lerp(over, minf(1.0, CHASE_FOLLOW * delta))
 		camera.look_at(target.lerp(Vector3.ZERO, 0.5))
 		return
 	var fwd: Vector3 = _cam_forward()
-	var want: Vector3 = target - fwd * CHASE_BACK + Vector3.UP * CHASE_UP
+	var back: float = CHASE_BACK
+	var up: float = CHASE_UP
+	var margin: float = CAMERA_WALL_MARGIN
+	match _cam_mode:
+		CAM_MOUSE:
+			back = _cam_dist * cos(deg_to_rad(_cam_pitch_deg))
+			up = _cam_dist * sin(deg_to_rad(_cam_pitch_deg))
+		CAM_CLASSIC:
+			# 機体の真後ろを追う（機体が曲がるとカメラも回る）
+			var rf: Vector3 = robot_view.global_transform.basis.x
+			rf = Vector3(rf.x, 0, rf.z)
+			fwd = rf.normalized() if rf.length_squared() > 1e-4 else fwd
+			_cam_yaw = atan2(fwd.z, fwd.x)
+			back = CLASSIC_BACK
+			up = CLASSIC_UP
+			margin = CLASSIC_WALL_MARGIN
+	var want: Vector3 = target - fwd * back + Vector3.UP * up
 	# 外周の壁から出すぎないように収める（遠くの壁の外から映すと、手前に壁が映り込む）
-	var lim: float = float(world.stage["half_size"]) - CAMERA_WALL_MARGIN
+	var lim: float = float(world.stage["half_size"]) - margin
 	want.x = clampf(want.x, -lim, lim)
 	want.z = clampf(want.z, -lim, lim)
 	camera.global_position = camera.global_position.lerp(want, minf(1.0, CHASE_FOLLOW * delta))

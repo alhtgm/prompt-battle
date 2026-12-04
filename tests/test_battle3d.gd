@@ -771,3 +771,47 @@ func test_bowl_cpu_matches_finish_sanely() -> void:
 	check_eq(s["broken"], 0, "数値が壊れない")
 	for line: String in Battle3DRunner.report_lines(s, float(Time.get_ticks_msec() - t0) / 1000.0):
 		print("    " + line)
+
+
+# ---- 試走場のカメラの操作 ----
+
+func test_tank_controls_map_keys_to_robot_frame() -> void:
+	check_eq(ManualInput.tank_control(1.0, 0.0), Vector2(0.0, 1.0), "W は前へ")
+	check_eq(ManualInput.tank_control(-1.0, 0.0), Vector2(0.0, -1.0), "S は後ろへ")
+	check_eq(ManualInput.tank_control(0.0, -1.0), Vector2(1.0, 0.0), "A は左へ曲がる（steer +1 が左）")
+	check_eq(ManualInput.tank_control(0.0, 1.0), Vector2(-1.0, 0.0), "D は右へ曲がる")
+
+
+func test_sandbox_camera_modes_switch() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var sandbox: Node3D = (load("res://view/arena3d/sandbox_3d.tscn") as PackedScene).instantiate()
+	tree.root.add_child(sandbox)
+	await _wait_physics(10)
+	# 前の設定：機体から見た操作になり、カメラは機体の後ろに来る
+	sandbox._cam_mode = sandbox.CAM_CLASSIC
+	sandbox._apply_cam_mode()
+	check(sandbox.input.tank_controls, "前の設定では機体から見た操作になる")
+	for k: int in 90:
+		await tree.process_frame
+	var body: Node3D = sandbox.world.robots[0]
+	var f: Vector3 = body.global_transform.basis.x
+	var to_cam: Vector3 = sandbox.camera.global_position - body.global_position
+	check(Vector2(f.x, f.z).dot(Vector2(to_cam.x, to_cam.z)) < 0.0, "前の設定ではカメラが機体の後ろにある")
+	# マウス：画面の向きの操作に戻り、ホイールで寄る・引く
+	sandbox._cam_mode = sandbox.CAM_MOUSE
+	sandbox._apply_cam_mode()
+	check(not sandbox.input.tank_controls, "マウスのモードでは画面の向きの操作")
+	var d0: float = sandbox._cam_dist
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+	wheel.pressed = true
+	sandbox._unhandled_input(wheel)
+	check(sandbox._cam_dist < d0, "ホイールを上へ回すと寄る（%.2f → %.2f）" % [d0, sandbox._cam_dist])
+	for k: int in 30:
+		await tree.process_frame
+	check(_finite(sandbox.camera.global_position), "カメラの位置が壊れない")
+	# 今の設定に戻す（ほかのテストのために、モードは static なので戻しておく）
+	sandbox._cam_mode = sandbox.CAM_KEYS
+	sandbox._apply_cam_mode()
+	check(not sandbox.input.tank_controls, "今の設定では画面の向きの操作")
+	sandbox.queue_free()
