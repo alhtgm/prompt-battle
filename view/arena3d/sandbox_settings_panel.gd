@@ -1,4 +1,4 @@
-# 3D試走場の設定画面（開発用）。右上の歯車ボタン、Enter、Esc で開き、操作キー・感度・カメラ・機体のパーツを選ぶ。
+# 3D試走場の設定画面（開発用）。右上の歯車ボタンか Esc で開き、操作キー・感度・カメラ・機体のパーツを選ぶ。
 # 値は sandbox_settings.gd に入れ、変わるたびに changed を出す（試走場が反映して保存する）。開いている間、試走場は試合を止める。
 extends Control
 
@@ -142,7 +142,7 @@ func refresh() -> void:
 		_jetpack_checks[i].set_pressed_no_signal(settings.jetpack[i])
 
 
-## キーを待っている間はそのキーを割り当てる。待っていないときは Esc か、設定を開くキーで閉じる
+## キーを待っている間はそのキーを割り当てる。待っていないときは Esc で閉じる
 func _input(event: InputEvent) -> void:
 	if not visible or not (event is InputEventKey):
 		return
@@ -158,7 +158,7 @@ func _input(event: InputEvent) -> void:
 		_waiting = ""
 		refresh()
 		get_viewport().set_input_as_handled()
-	elif key == Settings.RESERVED_KEY or key == settings.keys["settings"]:
+	elif key == Settings.RESERVED_KEY:
 		close()
 		get_viewport().set_input_as_handled()
 
@@ -195,7 +195,7 @@ func _build_keys_tab() -> Control:
 	var box := VBoxContainer.new()
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(box)
-	box.add_child(_label("ボタンを押して新しいキーを入力します。重なったキーは入れ替わります。Esc でも設定を開閉できます。",
+	box.add_child(_label("ボタンを押して新しいキーを入力します。重なったキーは入れ替わります。設定は Esc で開閉します。",
 		14, NOTE_COLOR, true))
 	var grid := GridContainer.new()
 	grid.columns = 2
@@ -203,7 +203,7 @@ func _build_keys_tab() -> Control:
 	grid.add_theme_constant_override("v_separation", 4)
 	box.add_child(grid)
 	for action: String in Settings.ACTION_ORDER:
-		if action == "settings":
+		if action == "cam_left":
 			grid.add_child(_label("試走場", 14, NOTE_COLOR))
 			grid.add_child(Control.new())
 		var l := _label(Settings.ACTION_TEXT[action])

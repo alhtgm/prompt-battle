@@ -1033,16 +1033,19 @@ func test_sandbox_settings_bind_swaps_and_saves() -> void:
 	var u := _new_settings()
 	u.load_file(path, 7, 3)
 	check(u.loadout[0] == 6 and u.loadout[1] == 0 and u.cam_mode == 2, "範囲の外の番号は収める（%s, %d）" % [u.loadout, u.cam_mode])
-	# 古い版の保存はキーの割り当てを読まない。Enter が設定を開くキーのまま残る
+	# 古い版の保存はキーの割り当てを読まない。やり直しは Enter のまま、設定を開くキーはもうない
 	f = FileAccess.open(path, FileAccess.WRITE)
-	f.store_string("[keys]
+	f.store_string("[meta]
+version=2
+[keys]
 restart=%d
+settings=%d
 forward=%d
-" % [KEY_ENTER, KEY_I])
+" % [KEY_BACKSPACE, KEY_ENTER, KEY_I])
 	f.close()
 	var old := _new_settings()
 	old.load_file(path, 7, 3)
-	check(old.keys["settings"] == KEY_ENTER and old.keys["restart"] == KEY_BACKSPACE and old.keys["forward"] == KEY_W,
+	check(old.keys["restart"] == KEY_ENTER and old.keys["forward"] == KEY_W and not old.keys.has("settings"),
 		"古い版のキーは読まない")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	u.reset_defaults()
@@ -1096,19 +1099,21 @@ func test_sandbox_settings_panel_pauses_and_applies() -> void:
 	ev.pressed = false
 	Input.parse_input_event(ev)
 	await _wait_physics(2)
-	# Enter で設定画面を開き、もう一度 Enter で閉じる
+	# Esc で設定画面を開き、もう一度 Esc で閉じる。Enter では開かない
 	var opened: Array[bool] = []
-	for down: bool in [true, false, true, false]:
-		var enter := InputEventKey.new()
-		enter.physical_keycode = KEY_ENTER
-		enter.keycode = KEY_ENTER
-		enter.pressed = down
-		Input.parse_input_event(enter)
+	for step: Array in [[KEY_ESCAPE, true], [KEY_ESCAPE, false], [KEY_ESCAPE, true], [KEY_ESCAPE, false],
+			[KEY_ENTER, true], [KEY_ENTER, false]]:
+		var key_ev := InputEventKey.new()
+		key_ev.physical_keycode = step[0]
+		key_ev.keycode = step[0]
+		key_ev.pressed = step[1]
+		Input.parse_input_event(key_ev)
 		await tree.process_frame
 		await tree.process_frame
-		if down:
+		if step[1]:
 			opened.append(sandbox.settings_panel.is_open())
-	check(opened == [true, false], "Enter で開き、もう一度 Enter で閉じる（%s）" % str(opened))
+	check(opened == [true, false, false], "Esc で開き、もう一度 Esc で閉じる。Enter では開かない（%s）" % str(opened))
+	check(sandbox.settings.keys["restart"] == KEY_ENTER, "やり直しは Enter")
 	check(not tree.paused, "閉じたら試合が動く")
 	sandbox.queue_free()
 	await _wait_physics(1)

@@ -3,8 +3,8 @@
 # 行きたい向きが機体の後ろ寄りなら振り向かずにバックする。Space 長押し：ジェットパック（上限の高さまで上る）、
 # Shift：ブースト（ブースターを付けているとき）、
 # Tab：運転する機体を替える、P：2体ともCPUにして見る、L：見ている機体の武器を替える（赤のはじめはハンマー）、K：ブースターを付け外し、G：ステージを替える、
-# R：運転中の機体を出る位置に戻す、Backspace：やり直す、C：カメラ。武器は前の扇に相手が入ると自動で使う。
-# 右上の歯車ボタン、Enter、Esc で設定画面（キーの割り当て・感度・カメラ・機体のパーツとジェットパックの有無）を開く。上のキーは初めの割り当てで、
+# R：運転中の機体を出る位置に戻す、Enter：やり直す、C：カメラ。武器は前の扇に相手が入ると自動で使う。
+# 右上の歯車ボタンか Esc で設定画面（キーの割り当て・感度・カメラ・機体のパーツとジェットパックの有無）を開く。上のキーは初めの割り当てで、
 # 設定は user:// に保存して次に開いたときも使う（画面なしで動かすテストでは読み書きしない）。
 extends Node3D
 
@@ -183,7 +183,7 @@ func _add_settings_ui(layer: CanvasLayer) -> void:
 	gear_button.offset_top = 10
 	gear_button.offset_right = -12
 	gear_button.offset_bottom = 58
-	gear_button.tooltip_text = "設定　Enter / Esc"
+	gear_button.tooltip_text = "設定　Esc"
 	gear_button.focus_mode = Control.FOCUS_NONE  # Space や Enter でボタンが押されないように
 	gear_button.process_mode = Node.PROCESS_MODE_ALWAYS
 	var icon := SettingsPanel.GearIcon.new()
@@ -322,10 +322,10 @@ func _process(delta: float) -> void:
 	_update_hud()
 
 
-## Esc か設定を開くキー（初めは Enter）で設定画面を開く（カーソルも出る）。マウスのモード：マウスでカメラを回し、ホイールで寄る・引く。クリックでカーソルを閉じ込める
+## Esc で設定画面を開く（カーソルも出る）。マウスのモード：マウスでカメラを回し、ホイールで寄る・引く。クリックでカーソルを閉じ込める
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and (event as InputEventKey).pressed and not (event as InputEventKey).echo \
-			and (event as InputEventKey).physical_keycode in [Settings.RESERVED_KEY, _k("settings")]:
+			and (event as InputEventKey).physical_keycode == Settings.RESERVED_KEY:
 		open_settings()
 		return
 	if _cam_mode != CAM_MOUSE:
@@ -449,7 +449,7 @@ func _update_hud() -> void:
 		_kt("cam_mode"), CAM_MODE_TEXT[_cam_mode], _kt("jet"), _kt("skill"), _kt("switch"), _kt("watch"),
 		"オン" if _watch else "オフ", _kt("weapon"), _kt("booster")])
 	lines.append("%s ステージ　%s 戻る　%s やり直し　%s 視点 %s　%s 設定" % [_kt("stage"), _kt("reset"),
-		_kt("restart"), _kt("camera"), "追いかける" if _chase else "見下ろす", _kt("settings")])
+		_kt("restart"), _kt("camera"), "追いかける" if _chase else "見下ろす", Settings.key_text(Settings.RESERVED_KEY)])
 	lines.append("")
 	for i: int in world.robots.size():
 		var rr: RobotRules = world.rules[i]

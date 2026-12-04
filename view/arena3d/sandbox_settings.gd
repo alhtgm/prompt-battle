@@ -5,27 +5,27 @@ extends RefCounted
 const ManualInput := preload("res://battle3d/manual_input.gd")
 
 const PATH: String = "user://sandbox3d_settings.cfg"
-## 保存の形の版。2 で Enter を設定を開くキーにした。古い版のキーの割り当ては読まない
-const SAVE_VERSION: int = 2
+## 保存の形の版。3 で設定を開くのを Esc だけにし、やり直しを Enter に戻した。古い版のキーの割り当ては読まない
+const SAVE_VERSION: int = 3
 ## 試走場だけで使うキー（操作の名前 → 物理キー）。手動運転のキーは ManualInput.DEFAULT_KEYS
 const SANDBOX_KEYS: Dictionary = {
 	"cam_left": KEY_Q, "cam_right": KEY_E, "cam_mode": KEY_V, "camera": KEY_C, "switch": KEY_TAB, "watch": KEY_P,
-	"weapon": KEY_L, "booster": KEY_K, "stage": KEY_G, "restart": KEY_BACKSPACE, "settings": KEY_ENTER,
+	"weapon": KEY_L, "booster": KEY_K, "stage": KEY_G, "restart": KEY_ENTER,
 }
-## 設定画面に並べる順番と、その呼び名
+## 設定画面に並べる順番と、その呼び名。cam_left から下が試走場のキー
 const ACTION_ORDER: Array[String] = [
 	"forward", "back", "left", "right", "jet", "skill", "reset",
-	"settings", "cam_left", "cam_right", "cam_mode", "camera", "switch", "watch", "weapon", "booster", "stage", "restart",
+	"cam_left", "cam_right", "cam_mode", "camera", "switch", "watch", "weapon", "booster", "stage", "restart",
 ]
 ## 画面に出す呼び名。括弧を使わず短くする
 const ACTION_TEXT: Dictionary = {
 	"forward": "前進", "back": "後退", "left": "左", "right": "右",
-	"jet": "ジェットパック 長押し", "skill": "ブースト", "reset": "スタート位置に戻る", "settings": "設定を開く",
+	"jet": "ジェットパック 長押し", "skill": "ブースト", "reset": "スタート位置に戻る",
 	"cam_left": "カメラ左回転", "cam_right": "カメラ右回転", "cam_mode": "カメラ操作の切り替え",
 	"camera": "視点の切り替え", "switch": "操作する機体の切り替え", "watch": "CPU同士で観戦",
 	"weapon": "武器の切り替え", "booster": "ブースターの付け外し", "stage": "ステージの切り替え", "restart": "やり直し",
 }
-## 割り当てられないキー。いつでも設定を開く・閉じるに使う
+## 割り当てられないキー。設定を開く・閉じるに使う
 const RESERVED_KEY: Key = KEY_ESCAPE
 
 ## 感度・カメラの数値：既定値と、スライダの [最小, 最大, 刻み]
