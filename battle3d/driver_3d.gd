@@ -230,9 +230,32 @@ func _corner_throttle(me: Node3D, p: Vector3) -> float:
 ## fwd の向きの先に床がないか（落ちたら負けの深さまで何もなければ true）
 ## 確かめる距離は lookahead ＋ 速さ × lookahead_per_speed ＋ 止まるまでに要る距離（速さ² ÷ 2 ÷ 加速の上限）。
 ## 加速板やブーストで速いときも、縁の手前で止まれるように
+## 跳ね板：進む先に跳ね板があれば、そこから跳んだ先（今の速さで入ったときの着地点）にも床があるかを確かめる
 func _lethal_ahead(me: Node3D, p: Vector3, fwd: Vector3, speed: float) -> bool:
 	var brake: float = speed * speed / (2.0 * maxf(0.1, float(world.data.robot_cfg()["max_accel"])))
-	var q: Vector3 = p + fwd * (float(_cfg["lookahead"]) + speed * float(_cfg["lookahead_per_speed"]) + brake)
+	var reach: float = float(_cfg["lookahead"]) + speed * float(_cfg["lookahead_per_speed"]) + brake
+	var q: Vector3 = p + fwd * reach
+	if _no_floor(me, q):
+		return true
+	# 進む先（自分の位置から q まで）に跳ね板があれば、跳んだ先も確かめる
+	var ground: Vector3 = p - Vector3(0, me.rest_height(), 0)
+	var tol: float = float(world.data.cfg["gimmicks"]["boost"]["height_tolerance"])
+	var steps: int = maxi(1, int(ceil(reach / 1.0)))
+	for k: int in range(1, steps + 1):
+		var at: Vector3 = ground + fwd * (reach * float(k) / float(steps))
+		if world.pad_under(at, tol) >= 0:
+			var vel: Vector3 = fwd * maxf(speed, 0.1)
+			return _no_floor(me, world.jump_landing(at, vel, fwd) + Vector3(0, me.rest_height(), 0))
+	return false
+
+
+## 点 q（機体の中心の高さ）の下に、落ちたら負けの深さまで床がないか。
+## サドンデスの予告の間は、自分が安全な側にいれば、これから崩れる帯も床なしと見る（帯の中にいるときは逃げるのを止めない）
+func _no_floor(me: Node3D, q: Vector3) -> bool:
+	var warn: float = world.sudden_death.warn_half
+	var p: Vector3 = me.global_position
+	if warn != INF and maxf(absf(p.x), absf(p.z)) <= warn and maxf(absf(q.x), absf(q.z)) > warn:
+		return true
 	var from: Vector3 = q + Vector3.UP
 	var to: Vector3 = q - Vector3.UP * (me.rest_height() + float(_cfg["lethal_drop"]))
 	var space: PhysicsDirectSpaceState3D = world.get_world_3d().direct_space_state

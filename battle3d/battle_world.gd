@@ -321,8 +321,9 @@ func _restore_stage() -> void:
 	if nav_region != null:
 		nav_region.navigation_mesh = StageBuilder.bake_navmesh(self, data.cfg["nav"])
 
-## 加速板：機体の中心が板の上に入ったら、板の向きの速さを launch_speed まで一気に上げる。
-## 打ち出したあとは、板から出るまでと cooldown_sec 秒は打ち出さない（止まったまま何度も打ち出されないように）
+## 加速板（跳ね板）：機体の中心が板の上に入ったら、入ったときに進んでいた向きへ放物線を描いて跳ねさせる。
+## 最高 jump_height 上がり、最高速度で入ると jump_distance 先に着地する（速く入るほど遠く、最低 min_distance）。
+## 打ち出したあとは、板の外の地面に着くまでと cooldown_sec 秒は跳ねない（止まったまま・着地した板の上で何度も跳ねないように）
 func _boost_pads(i: int, delta: float) -> void:
 	var pads: Array = stage.get("boost_pads", [])
 	if pads.is_empty():
@@ -333,19 +334,51 @@ func _boost_pads(i: int, delta: float) -> void:
 	rr.boost_cd = maxf(0.0, rr.boost_cd - delta)
 	var on: int = pad_under(r.global_position - Vector3(0, r.rest_height(), 0), float(cfg["height_tolerance"]))
 	if on < 0:
-		rr.boost_lock = false
+		if r.ground_ratio > 0.0:
+			rr.boost_lock = false  # 板の外の地面に着いたら、また跳べる（空中で板の上を離れただけでは戻さない）
 		return
 	if rr.boost_lock or rr.boost_cd > 0.0 or r.disabled:
 		return
-	var pad: Dictionary = pads[on]
-	var dir := Vector3.RIGHT.rotated(Vector3.UP, -deg_to_rad(float(pad["dir_deg"])))
-	var along: float = r.linear_velocity.dot(dir)
-	var launch: float = float(cfg["launch_speed"])
-	if along < launch:
-		r.linear_velocity += dir * (launch - along)
+	r.linear_velocity = jump_velocity(r)
+	r.angular_velocity = Vector3.ZERO
+	r.slide_t = float(cfg["takeoff_sec"])  # 跳び立つ間は操縦と横滑り止めを切る（向きがずれないように）
+	r.slide_control = 0.0
 	rr.boost_lock = true
 	rr.boost_cd = float(cfg["cooldown_sec"])
 	log.append({"type": "boost_pad", "t": time, "robot": i, "pad": on})
+
+
+## 地面の点 ground から、速さ vel（上から見た）で跳ね板に入ったときに着地する地面の点（CPUが跳んだ先に床があるかを見るため）
+func jump_landing(ground: Vector3, vel: Vector3, forward: Vector3) -> Vector3:
+	var cfg: Dictionary = data.cfg["gimmicks"]["boost"]
+	var g: float = float(data.cfg["gravity"])
+	var flat := Vector3(vel.x, 0, vel.z)
+	var speed: float = flat.length()
+	var dir: Vector3 = flat / speed if speed >= float(cfg["min_entry_speed"]) else Vector3(forward.x, 0, forward.z).normalized()
+	var flight: float = 2.0 * sqrt(2.0 * g * float(cfg["jump_height"])) / maxf(g, 0.01)
+	var ref_speed: float = float(data.robot_cfg()["max_speed"])
+	var dist: float = maxf(float(cfg["min_distance"]), speed * float(cfg["jump_distance"]) / ref_speed)
+	return ground + dir * dist
+
+
+## 跳ね板で跳ねるときの速さ。向きは今進んでいる向き（遅ければ機体の前）、上へは最高 jump_height に届く速さ。
+## 前へは、最高速度で入ったとき jump_distance 先に着く速さを、入った速さに比例させる（最低 min_distance 先）
+func jump_velocity(r: RobotBody) -> Vector3:
+	var cfg: Dictionary = data.cfg["gimmicks"]["boost"]
+	var g: float = float(data.cfg["gravity"])
+	var flat := Vector3(r.linear_velocity.x, 0, r.linear_velocity.z)
+	var speed: float = flat.length()
+	var dir: Vector3
+	if speed >= float(cfg["min_entry_speed"]):
+		dir = flat / speed
+	else:
+		var f: Vector3 = r.global_transform.basis.x
+		dir = Vector3(f.x, 0, f.z).normalized() if Vector2(f.x, f.z).length_squared() > 1e-6 else Vector3.RIGHT
+	var up: float = sqrt(2.0 * g * float(cfg["jump_height"]))
+	var flight: float = 2.0 * up / maxf(g, 0.01)  # 同じ高さに着くまでの時間
+	var ref_speed: float = float(data.robot_cfg()["max_speed"])
+	var ahead: float = maxf(float(cfg["min_distance"]) / flight, speed * float(cfg["jump_distance"]) / (ref_speed * flight))
+	return dir * ahead + Vector3.UP * up
 
 
 ## 地面の点 ground が乗っている加速板の番号（なければ -1）。板の高さとの差が tolerance 以内のときだけ。崩れた所の板は効かない

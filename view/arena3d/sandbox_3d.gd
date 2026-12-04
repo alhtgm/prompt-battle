@@ -284,7 +284,7 @@ func _read_log() -> void:
 				_lines.append("%5.1fs 外周の床が崩れた" % e["t"])
 				_shake = maxf(_shake, 0.6)
 			"boost_pad":
-				_lines.append("%5.1fs %s が加速板で打ち出された" % [e["t"], ROBOT_NAMES[e["robot"]]])
+				_lines.append("%5.1fs %s が跳ね板で跳んだ" % [e["t"], ROBOT_NAMES[e["robot"]]])
 			"rescue":
 				_lines.append("%5.1fs %s が乗り上げたので戻した" % [e["t"], ROBOT_NAMES[e["robot"]]])
 			"over":

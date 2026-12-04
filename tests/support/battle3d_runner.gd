@@ -154,8 +154,13 @@ func _fall_info(w: BattleWorld) -> Dictionary:
 	for e: Dictionary in w.log:
 		if e["type"] == "over":
 			p = e["pos"][loser]  # 決着したとき（落下線を越えたとき）の位置
+	var collapse_t: float = -1.0
+	for e: Dictionary in w.log:
+		if e["type"] == "collapse":
+			collapse_t = float(e["t"])
 	return {"t": snappedf(float(w.result["t"]), 0.1), "pos": [snappedf(p.x, 0.1), snappedf(p.z, 0.1)],
-		"intent": w.rules[loser].intent, "last_pad": pad.get("pad", -1), "pad_t": snappedf(float(pad.get("t", -1.0)), 0.1)}
+		"intent": w.rules[loser].intent, "last_pad": pad.get("pad", -1), "pad_t": snappedf(float(pad.get("t", -1.0)), 0.1),
+		"last_collapse_t": snappedf(collapse_t, 0.1), "flipped_wait": snappedf(w.rules[loser].flip_t, 0.1)}
 
 
 ## 結果の配列をまとめる。返す辞書：試合数、決着の内訳、引き分け、先に置かれた側（0番）の勝率、平均の試合時間、

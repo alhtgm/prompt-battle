@@ -32,7 +32,8 @@ const WEAPON_NUMBERS: Dictionary = {
 const SKILL_NUMBERS: Dictionary = {"booster.kick_speed": 0.0, "booster.accel_mult": 0.0}
 ## battle3d.gimmicks に必要な数値と、その下限
 const GIMMICK_NUMBERS: Dictionary = {
-	"boost.launch_speed": 0.0, "boost.cooldown_sec": 0.0, "boost.height_tolerance": 0.0,
+	"boost.jump_height": 0.0, "boost.jump_distance": 0.0, "boost.min_distance": 0.0, "boost.min_entry_speed": 0.0,
+	"boost.takeoff_sec": 0.0, "boost.cooldown_sec": 0.0, "boost.height_tolerance": 0.0,
 	"sudden_death.start_left_sec": 0.0, "sudden_death.warn_sec": 0.0, "sudden_death.interval_sec": 0.1,
 	"sudden_death.step": 0.01, "sudden_death.min_half": 0.0, "sudden_death.keep_in": 0.0,
 }
@@ -220,9 +221,6 @@ func _check_boost_pad(e: Dictionary, w: String) -> void:
 		errors.append("%s：pos は数3つ [x, 板の高さ, z] にする" % w)
 	if not _is_vec(e.get("size"), 2, 0.01):
 		errors.append("%s：size は 0.01 以上の数2つ [x, z] にする" % w)
-	var d: Variant = e.get("dir_deg")
-	if not _is_finite_number(d) or float(d) != floorf(float(d)) or not RAMP_DIRS.has(int(d)):
-		errors.append("%s：dir_deg は 0・90・180・270 のどれかにする" % w)
 
 
 func _check_pit(e: Dictionary, w: String) -> void:

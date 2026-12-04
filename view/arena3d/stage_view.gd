@@ -10,7 +10,7 @@ const FLOOR_COLOR := Color(0.36, 0.36, 0.38)
 const RAISED_COLOR := Color(0.55, 0.47, 0.36)
 const RAMP_COLOR := Color(0.62, 0.52, 0.3)
 const ABYSS_COLOR := Color(0.06, 0.02, 0.02)
-## 加速板の板と矢印の色（光って見えるよう、陰をつけない）
+## 加速板（跳ね板）の板と枠の色（光って見えるよう、陰をつけない）
 const PAD_COLOR := Color(0.1, 0.45, 0.55)
 const PAD_ARROW_COLOR := Color(0.55, 1.0, 1.0)
 ## サドンデス：予告の帯の色と点滅の速さ（1秒あたり）、破片が落ちて消えるまでの秒数
@@ -162,27 +162,26 @@ func _apply_collapse(removed: Array) -> void:
 					"spin": 0.6 + 1.2 * jitter})
 
 
-## 加速板：薄い板と、打ち出す向きを指す山形の矢印3つ
+## 加速板（跳ね板）：光る板と、内側の明るい枠（跳ねる向きは入った向きで決まるので、矢印は描かない）
 func _add_boost_pad(pad: Dictionary) -> void:
 	var pos: Array = pad["pos"]
 	var size: Array = pad["size"]
 	var center := Vector3(float(pos[0]), float(pos[1]), float(pos[2]))
+	var sx: float = float(size[0])
+	var sz: float = float(size[1])
 	var plate := BoxMesh.new()
-	plate.size = Vector3(float(size[0]), 0.04, float(size[1]))
+	plate.size = Vector3(sx, 0.04, sz)
 	_add(plate, Transform3D(Basis.IDENTITY, center + Vector3(0, 0.02, 0)), _glow(PAD_COLOR))
-	# 板の向きの座標（+x が打ち出す向き）で矢印を並べる
-	var dir_basis := Basis(Vector3.UP, -deg_to_rad(float(pad["dir_deg"])))
-	var along: float = float(size[0]) if int(pad["dir_deg"]) % 180 == 0 else float(size[1])
-	var across: float = float(size[1]) if int(pad["dir_deg"]) % 180 == 0 else float(size[0])
-	var arm := BoxMesh.new()
-	arm.size = Vector3(across * 0.45, 0.03, 0.18)
-	for k: int in 3:
-		var x: float = (float(k) - 1.0) * along * 0.28
-		for side: float in [-1.0, 1.0]:
-			# 「>」の上と下の線。先が +x を指す
-			var b := dir_basis * Basis(Vector3.UP, side * deg_to_rad(35.0))
-			var local := Vector3(x - across * 0.09, 0.05, side * across * 0.13)
-			_add(arm, Transform3D(b, center + dir_basis * local), _glow(PAD_ARROW_COLOR))
+	# 内側の枠（4本の細い帯）
+	var inset: float = 0.25
+	var t: float = 0.15
+	for side: float in [-1.0, 1.0]:
+		var bar_x := BoxMesh.new()
+		bar_x.size = Vector3(sx - inset * 2.0, 0.03, t)
+		_add(bar_x, Transform3D(Basis.IDENTITY, center + Vector3(0, 0.05, side * (sz * 0.5 - inset))), _glow(PAD_ARROW_COLOR))
+		var bar_z := BoxMesh.new()
+		bar_z.size = Vector3(t, 0.03, sz - inset * 2.0)
+		_add(bar_z, Transform3D(Basis.IDENTITY, center + Vector3(side * (sx * 0.5 - inset), 0.05, 0)), _glow(PAD_ARROW_COLOR))
 
 
 func _glow(color: Color) -> StandardMaterial3D:

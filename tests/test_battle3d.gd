@@ -832,38 +832,76 @@ func _stage_world(stage_id: String, holders: Array) -> BattleWorld:
 	return w
 
 
-func test_boost_pad_launches_once_per_visit() -> void:
+## 跳ね板 (9, 9)（x 7.75〜10.25）へ、x=1 から +x に throttle で走らせ、跳んだ所・最高の高さ・着地した所を返す
+func _jump_run(throttle: float, opponent: Vector3) -> Dictionary:
 	var holders: Array = []
 	var w := _stage_world("boost", holders)
-	w.place_robot(0, Vector3(-13, 0, 2.5), 0)
-	w.place_robot(1, Vector3(11, 0, -12), 180)
-	var top: float = 0.0
-	for k: int in 75:
-		w.set_control(0, 0.0, 1.0)
+	w.place_robot(0, Vector3(1, 0, 9), 0)
+	w.place_robot(1, opponent, 90)
+	var out: Dictionary = {"from": Vector3.INF, "peak": 0.0, "land": Vector3.INF, "jumps": 0, "tilt": 0.0, "opponent": Vector3.ZERO}
+	var airborne: bool = false
+	for k: int in 300:
+		var jumped: bool = w.log.any(func(e: Dictionary) -> bool: return e["type"] == "boost_pad" and e["robot"] == 0)
+		w.set_control(0, 0.0, 0.0 if jumped else throttle)
 		await _wait_physics(1)
-		top = maxf(top, w.robots[0].linear_velocity.x)
-	var launches: Array = w.log.filter(func(e: Dictionary) -> bool: return e["type"] == "boost_pad")
-	check_eq(launches.size(), 1, "板の上を通ると1回だけ打ち出される")
-	var launch: float = float(w.data.cfg["gimmicks"]["boost"]["launch_speed"])
-	check(top > launch * 0.9, "板の向き（+x）へ打ち出しの速さ近くまで上がる（%.1f）" % top)
+		var r = w.robots[0]
+		if jumped and out["from"] == Vector3.INF:
+			out["from"] = r.global_position
+		if out["from"] != Vector3.INF:
+			out["peak"] = maxf(out["peak"], r.global_position.y - r.rest_height())
+			out["tilt"] = maxf(out["tilt"], r.tilt())
+			airborne = airborne or r.ground_ratio == 0.0
+			if airborne and out["land"] == Vector3.INF and r.ground_ratio > 0.0:
+				out["land"] = r.global_position
+	out["jumps"] = w.log.filter(func(e: Dictionary) -> bool: return e["type"] == "boost_pad" and e["robot"] == 0).size()
+	out["opponent"] = w.robots[1].global_position
+	out["fallen"] = w.has_fallen(0)
 	for vp: Node in holders:
 		vp.queue_free()
+	return out
 
 
-func test_kicker_jump_crosses_the_gap() -> void:
+func test_jump_pad_jumps_in_entry_direction() -> void:
+	var run: Dictionary = await _jump_run(1.0, Vector3(11, 0, -12))
+	var cfg: Dictionary = _data().cfg["gimmicks"]["boost"]
+	check_eq(run["jumps"], 1, "1回だけ跳ねる（着地した所で跳ね直さない）")
+	check(absf(float(run["peak"]) - float(cfg["jump_height"])) < 0.3, "最高の高さは jump_height ほど（%.2f）" % run["peak"])
+	check(run["land"] != Vector3.INF, "着地する")
+	if run["land"] != Vector3.INF:
+		var d: Vector3 = run["land"] - run["from"]
+		check(d.x > 3.5 and d.x < 8.0, "入った向き（+x）へ機体2台分ほど先に着く（%.1f m）" % d.x)
+		check(absf(d.z) < 0.5, "横へはそれない（%.2f m）" % d.z)
+
+
+func test_jump_pad_goes_farther_when_faster() -> void:
+	var slow: Dictionary = await _jump_run(0.5, Vector3(11, 0, -12))
+	var fast: Dictionary = await _jump_run(1.0, Vector3(11, 0, -12))
+	var ds: float = (slow["land"] as Vector3).x - (slow["from"] as Vector3).x
+	var df: float = (fast["land"] as Vector3).x - (fast["from"] as Vector3).x
+	check(df > ds + 1.0, "速く入るほど遠くへ跳ぶ（ゆっくり %.1f m / 速く %.1f m）" % [ds, df])
+	check(ds >= float(_data().cfg["gimmicks"]["boost"]["min_distance"]) - 0.3, "ゆっくりでも機体1台分は跳ぶ（%.1f m）" % ds)
+	check(absf(float(slow["peak"]) - float(fast["peak"])) < 0.2, "高さは入る速さによらない（%.2f / %.2f）" % [slow["peak"], fast["peak"]])
+
+
+func test_jump_pad_hops_over_an_opponent() -> void:
+	# 跳ね板のすぐ先に、横を向けて止まっている相手（x 10.25〜12.15 にまたがる）
+	var run: Dictionary = await _jump_run(1.0, Vector3(11.2, 0, 9))
+	check(run["land"] != Vector3.INF, "着地する")
+	if run["land"] != Vector3.INF:
+		check((run["land"] as Vector3).x > (run["opponent"] as Vector3).x + 1.0,
+			"相手の向こうに着く（着地 x %.1f / 相手 x %.1f）" % [(run["land"] as Vector3).x, (run["opponent"] as Vector3).x])
+	check(not run["fallen"], "落ちない")
+
+
+func test_jump_velocity_follows_diagonal_entry() -> void:
 	var holders: Array = []
 	var w := _stage_world("boost", holders)
-	w.place_robot(0, Vector3(-13, 0, 2.5), 0)
-	w.place_robot(1, Vector3(11, 0, -12), 180)
-	var max_y: float = 0.0
-	for k: int in 180:
-		w.set_control(0, 0.0, 1.0 if k < 120 else 0.0)
-		await _wait_physics(1)
-		max_y = maxf(max_y, w.robots[0].global_position.y)
-	var p: Vector3 = w.robots[0].global_position
-	check(not w.has_fallen(0), "溝に落ちない")
-	check(p.x > 4.0, "溝の向こう側に着く（x %.1f）" % p.x)
-	check(max_y > 1.8, "跳び台で宙に浮く（最高 %.2f）" % max_y)
+	var r = w.robots[0]
+	r.linear_velocity = Vector3(4, 0, -4)
+	var v: Vector3 = w.jump_velocity(r)
+	var flat := Vector2(v.x, v.z).normalized()
+	check(flat.distance_to(Vector2(1, -1).normalized()) < 0.01, "斜めに入れば斜めに跳ぶ（%s）" % str(flat))
+	check(v.y > 0.0, "上へ跳ぶ")
 	for vp: Node in holders:
 		vp.queue_free()
 
@@ -871,9 +909,9 @@ func test_kicker_jump_crosses_the_gap() -> void:
 func test_broken_boost_pads_are_rejected() -> void:
 	var d := _data()
 	var stage: Dictionary = d.get_stage("boost").duplicate(true)
-	stage["boost_pads"][0]["dir_deg"] = 45
+	stage["boost_pads"][0]["size"] = [3, -1]
 	var t := Data3D.new()
-	check(not t.load_from_values(d.cfg, {"stages": [stage]}), "加速板の向きが4方向のどれでもないと読み込みで止まる")
+	check(not t.load_from_values(d.cfg, {"stages": [stage]}), "大きさの壊れた跳ね板は読み込みで止まる")
 
 
 func test_boost_stage_cpu_matches_finish_sanely() -> void:
