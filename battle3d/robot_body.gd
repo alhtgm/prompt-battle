@@ -20,6 +20,8 @@ var accel_mult: float = 1.0
 ## その数値（rules.json の battle3d.jetpack。空なら噴かせない）
 var jet: bool = false
 var jet_cfg: Dictionary = {}
+## ジェットパックを付けているか。外していると噴かせない（BattleWorld.set_jetpack が入れる）
+var has_jetpack: bool = true
 
 ## 直近の刻みで地面に届いた光線の割合（0〜1）と、地面の向きの平均
 var ground_ratio: float = 0.0
@@ -143,9 +145,9 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	_drive(state, xform, dt, maxf(ground_ratio, air))
 
 
-## ジェットパックを噴かしているか（数値がないとき・壊れたときは噴かない）
+## ジェットパックを噴かしているか。外しているとき、数値がないとき、壊れたときは噴かない
 func is_jetting() -> bool:
-	return jet and not disabled and not jet_cfg.is_empty()
+	return jet and has_jetpack and not disabled and not jet_cfg.is_empty()
 
 
 ## ジェットパック：上へ押し上げる。床（y = 0）から機体の中心までの高さが max_height に近づくほど上る速さを絞り、

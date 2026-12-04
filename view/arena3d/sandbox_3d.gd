@@ -3,8 +3,8 @@
 # 行きたい向きが機体の後ろ寄りなら振り向かずにバックする。Space 長押し：ジェットパック（上限の高さまで上る）、
 # Shift：ブースト（ブースターを付けているとき）、
 # Tab：運転する機体を替える、P：2体ともCPUにして見る、L：見ている機体の武器を替える（赤のはじめはハンマー）、K：ブースターを付け外し、G：ステージを替える、
-# R：運転中の機体を出る位置に戻す、Enter：やり直す、C：カメラ。武器は前の扇に相手が入ると自動で使う。
-# 右上の歯車ボタンか Esc で設定画面（キーの割り当て・感度・カメラ・機体のパーツ）を開く。上のキーは初めの割り当てで、
+# R：運転中の機体を出る位置に戻す、Backspace：やり直す、C：カメラ。武器は前の扇に相手が入ると自動で使う。
+# 右上の歯車ボタン、Enter、Esc で設定画面（キーの割り当て・感度・カメラ・機体のパーツとジェットパックの有無）を開く。上のキーは初めの割り当てで、
 # 設定は user:// に保存して次に開いたときも使う（画面なしで動かすテストでは読み書きしない）。
 extends Node3D
 
@@ -65,7 +65,7 @@ const CAM_KEYS: int = 0
 const CAM_MOUSE: int = 1
 ## 前の設定：W/S で前後、A/D で曲がる。カメラは機体の真後ろを追う
 const CAM_CLASSIC: int = 2
-const CAM_MODE_TEXT: Array[String] = ["今の設定（Q/E で回す）", "マウス", "前の設定（機体の後ろを追う）"]
+const CAM_MODE_TEXT: Array[String] = ["キーで回す", "マウスで回す", "機体の後ろを追う"]
 static var _cam_mode: int = CAM_KEYS
 ## マウス：見下ろす角度の範囲（度）、寄る・引く距離の範囲と、ホイール1段の倍率（回る速さは設定の mouse_deg_per_pixel）
 const PITCH_MIN_DEG: float = 8.0
@@ -134,6 +134,7 @@ func _ready() -> void:
 		robot_views.append(v)
 		_loadout.append(settings.loadout[i])
 		_booster.append(settings.booster[i])
+		world.set_jetpack(i, settings.jetpack[i])
 		_apply_loadout(i)
 	robot_view = robot_views[0]
 	var fx := Weapon3DFxView.new()
@@ -182,7 +183,7 @@ func _add_settings_ui(layer: CanvasLayer) -> void:
 	gear_button.offset_top = 10
 	gear_button.offset_right = -12
 	gear_button.offset_bottom = 58
-	gear_button.tooltip_text = "設定（Esc）"
+	gear_button.tooltip_text = "設定　Enter / Esc"
 	gear_button.focus_mode = Control.FOCUS_NONE  # Space や Enter でボタンが押されないように
 	gear_button.process_mode = Node.PROCESS_MODE_ALWAYS
 	var icon := SettingsPanel.GearIcon.new()
@@ -235,6 +236,7 @@ func _on_settings_changed() -> void:
 		_apply_cam_mode()
 	_chase = settings.chase
 	for i: int in world.robots.size():
+		world.set_jetpack(i, settings.jetpack[i])
 		if _loadout[i] != settings.loadout[i] or _booster[i] != settings.booster[i]:
 			_loadout[i] = settings.loadout[i]
 			_booster[i] = settings.booster[i]
@@ -320,10 +322,10 @@ func _process(delta: float) -> void:
 	_update_hud()
 
 
-## Esc で設定画面を開く（カーソルも出る）。マウスのモード：マウスでカメラを回し、ホイールで寄る・引く。クリックでカーソルを閉じ込める
+## Esc か設定を開くキー（初めは Enter）で設定画面を開く（カーソルも出る）。マウスのモード：マウスでカメラを回し、ホイールで寄る・引く。クリックでカーソルを閉じ込める
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and (event as InputEventKey).pressed and not (event as InputEventKey).echo \
-			and (event as InputEventKey).physical_keycode == KEY_ESCAPE:
+			and (event as InputEventKey).physical_keycode in [Settings.RESERVED_KEY, _k("settings")]:
 		open_settings()
 		return
 	if _cam_mode != CAM_MOUSE:
@@ -403,20 +405,20 @@ func _read_log() -> void:
 			"unstick":
 				_lines.append("%5.1fs 詰まったので押し離した" % e["t"])
 			"lift":
-				_lines.append("%5.1fs %s がリフターで持ち上げた（%.1f）" % [e["t"], ROBOT_NAMES[e["robot"]], e["damage"]])
+				_lines.append("%5.1fs %s がリフターで持ち上げた %.1f" % [e["t"], ROBOT_NAMES[e["robot"]], e["damage"]])
 				_shake = maxf(_shake, 0.5)
 			"swing":
 				robot_views[e["robot"]].swing_hammer(float(e["windup"]))
 			"strike":
 				if e["hit"]:
-					_lines.append("%5.1fs %s がハンマーで叩きつけた（%.1f）" % [e["t"], ROBOT_NAMES[e["robot"]], e["damage"]])
+					_lines.append("%5.1fs %s がハンマーで叩きつけた %.1f" % [e["t"], ROBOT_NAMES[e["robot"]], e["damage"]])
 					_shake = maxf(_shake, 0.7)
 				else:
 					_lines.append("%5.1fs %s のハンマーが空振り" % [e["t"], ROBOT_NAMES[e["robot"]]])
 					_shake = maxf(_shake, 0.15)
 			"explode":
 				if float(e["damage"]) > 0.0:
-					_lines.append("%5.1fs %s のロケット%s（%.1f）" % [e["t"], ROBOT_NAMES[e["robot"]],
+					_lines.append("%5.1fs %s のロケット%s %.1f" % [e["t"], ROBOT_NAMES[e["robot"]],
 						"が直撃" if e["direct"] else "の爆風", e["damage"]])
 				_shake = maxf(_shake, 0.4 if float(e["damage"]) > 0.0 else 0.15)
 			"skill":
@@ -425,7 +427,7 @@ func _read_log() -> void:
 				_lines.append("%5.1fs %s が乗り上げたので戻した" % [e["t"], ROBOT_NAMES[e["robot"]]])
 			"over":
 				var w: int = e["winner"]
-				_lines.append("%5.1fs 決着：%s（%s）" % [e["t"], "引き分け" if w < 0 else ROBOT_NAMES[w] + "の勝ち",
+				_lines.append("%5.1fs 決着 %s %s" % [e["t"], "引き分け" if w < 0 else ROBOT_NAMES[w] + "の勝ち",
 					REASON_TEXT.get(e["reason"], e["reason"])])
 	while _lines.size() > LOG_LINES:
 		_lines.pop_front()
@@ -433,43 +435,45 @@ func _read_log() -> void:
 
 func _update_hud() -> void:
 	var lines: Array[String] = []
-	lines.append("3D試走場（%s）　残り %.0f 秒" % [world.stage.get("name", ""), world.time_left()])
+	lines.append("3D試走場 %s　残り %.0f 秒" % [world.stage.get("name", ""), world.time_left()])
 	var move: String = "%s%s%s%s" % [_kt("forward"), _kt("left"), _kt("back"), _kt("right")]
 	match _cam_mode:
 		CAM_MOUSE:
-			lines.append("%s 画面の向きへ進む　マウス カメラを回す（ホイールで寄る・引く、クリックでカーソルを閉じ込める）" % move)
+			lines.append("%s 移動　マウス カメラ回転　ホイール 距離　クリック カーソル固定" % move)
 		CAM_CLASSIC:
-			lines.append("%s/%s 前後　%s/%s 曲がる（カメラは機体の後ろを追う）" % [_kt("forward"), _kt("back"), _kt("left"),
+			lines.append("%s/%s 前後　%s/%s 旋回" % [_kt("forward"), _kt("back"), _kt("left"),
 				_kt("right")])
 		_:
-			lines.append("%s 画面の向きへ進む　%s/%s カメラを回す" % [move, _kt("cam_left"), _kt("cam_right")])
-	lines.append("%s カメラの操作：%s　%s 長押し ジェット　%s ブースト　%s 機体を替える　%s 2体ともCPU（%s）　%s 武器　%s ブースター" % [
+			lines.append("%s 移動　%s/%s カメラ回転" % [move, _kt("cam_left"), _kt("cam_right")])
+	lines.append("%s カメラ操作 %s　%s長押し ジェット　%s ブースト　%s 機体切替　%s 観戦 %s　%s 武器　%s ブースター" % [
 		_kt("cam_mode"), CAM_MODE_TEXT[_cam_mode], _kt("jet"), _kt("skill"), _kt("switch"), _kt("watch"),
 		"オン" if _watch else "オフ", _kt("weapon"), _kt("booster")])
-	lines.append("%s ステージ　%s 戻す　%s やり直す　%s カメラ（%s）　Esc・右上の歯車 設定" % [_kt("stage"), _kt("reset"),
-		_kt("restart"), _kt("camera"), "追いかける" if _chase else "見下ろす"])
+	lines.append("%s ステージ　%s 戻る　%s やり直し　%s 視点 %s　%s 設定" % [_kt("stage"), _kt("reset"),
+		_kt("restart"), _kt("camera"), "追いかける" if _chase else "見下ろす", _kt("settings")])
 	lines.append("")
 	for i: int in world.robots.size():
 		var rr: RobotRules = world.rules[i]
-		var who: String = "手動" if world.brains[i] == null else "CPU %s「%s」" % [INTENT_TEXT.get(rr.intent, rr.intent), rr.say]
+		var who: String = "手動" if world.brains[i] == null else "CPU %s　%s" % [INTENT_TEXT.get(rr.intent, rr.intent), rr.say]
 		var ammo: Variant = world.weapons.ammo_total(i)
 		var boost: String = ""
 		var sk: Array = world.skills.observation(i)
 		if not sk.is_empty():
-			boost = "　ブースター%s" % ("（使える）" if sk[0]["ready"] else ("（噴射中）" if world.skills.boosting(i) else "（待ち）"))
+			boost = "　ブースター %s" % ("使用可" if sk[0]["ready"] else ("噴射中" if world.skills.boosting(i) else "待機"))
+		if not world.robots[i].has_jetpack:
+			boost += "　ジェット OFF"
 		lines.append("%s%s HP %.0f / %.0f　%s%s%s　%s" % ["▶" if i == _followed else "　", ROBOT_NAMES[i], rr.hp, rr.max_hp,
-			LOADOUT_TEXT[_loadout[i]], "" if ammo == null else "（弾 %d）" % int(ammo), boost, who])
+			LOADOUT_TEXT[_loadout[i]], "" if ammo == null else " 弾 %d" % int(ammo), boost, who])
 	var r = world.robots[_followed]
 	var v: Vector3 = r.linear_velocity
 	lines.append("")
-	lines.append("速さ %.1f m/s　高さ %.2f m（ジェットの上限 %.1f m%s）　接地 %d/4　傾き %.0f°" % [
+	lines.append("速さ %.1f m/s　高さ %.2f m　上限 %.1f m%s　接地 %d/4　傾き %.0f°" % [
 		Vector2(v.x, v.z).length(), r.global_position.y, float(world.data.cfg["jetpack"]["max_height"]),
-		"、噴射中" if r.is_jetting() else "", roundi(r.ground_ratio * 4.0), rad_to_deg(acos(clampf(1.0 - r.tilt(), -1.0, 1.0)))])
+		"　噴射中" if r.is_jetting() else "", roundi(r.ground_ratio * 4.0), rad_to_deg(acos(clampf(1.0 - r.tilt(), -1.0, 1.0)))])
 	lines.append("")
 	lines.append_array(_lines)
 	if world.over:
 		lines.append("")
-		lines.append("Enter で次の試合")
+		lines.append("%s で次の試合" % _kt("restart"))
 	hud.text = "\n".join(lines)
 
 

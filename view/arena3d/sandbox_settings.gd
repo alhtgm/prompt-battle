@@ -1,28 +1,31 @@
-# 3D試走場の設定（開発用）。キーの割り当て・感度・カメラ・機体のパーツを持ち、user:// のファイルに保存して次に開いたときも使う。
+# 3D試走場の設定（開発用）。キーの割り当て・感度・カメラ・機体のパーツ（武器・ブースター・ジェットパック）を持ち、user:// のファイルに保存して次に開いたときも使う。
 # 画面は sandbox_settings_panel.gd、使うのは sandbox_3d.gd。手動運転のキーは battle3d/manual_input.gd の名前と同じにする。
 extends RefCounted
 
 const ManualInput := preload("res://battle3d/manual_input.gd")
 
 const PATH: String = "user://sandbox3d_settings.cfg"
+## 保存の形の版。2 で Enter を設定を開くキーにした。古い版のキーの割り当ては読まない
+const SAVE_VERSION: int = 2
 ## 試走場だけで使うキー（操作の名前 → 物理キー）。手動運転のキーは ManualInput.DEFAULT_KEYS
 const SANDBOX_KEYS: Dictionary = {
 	"cam_left": KEY_Q, "cam_right": KEY_E, "cam_mode": KEY_V, "camera": KEY_C, "switch": KEY_TAB, "watch": KEY_P,
-	"weapon": KEY_L, "booster": KEY_K, "stage": KEY_G, "restart": KEY_ENTER,
+	"weapon": KEY_L, "booster": KEY_K, "stage": KEY_G, "restart": KEY_BACKSPACE, "settings": KEY_ENTER,
 }
 ## 設定画面に並べる順番と、その呼び名
 const ACTION_ORDER: Array[String] = [
 	"forward", "back", "left", "right", "jet", "skill", "reset",
-	"cam_left", "cam_right", "cam_mode", "camera", "switch", "watch", "weapon", "booster", "stage", "restart",
+	"settings", "cam_left", "cam_right", "cam_mode", "camera", "switch", "watch", "weapon", "booster", "stage", "restart",
 ]
+## 画面に出す呼び名。括弧を使わず短くする
 const ACTION_TEXT: Dictionary = {
-	"forward": "奥へ進む（前の設定では前へ）", "back": "手前へ（バック）", "left": "左へ", "right": "右へ",
-	"jet": "ジェットパック（長押し）", "skill": "ブースト", "reset": "出る位置に戻す",
-	"cam_left": "カメラを左へ回す", "cam_right": "カメラを右へ回す", "cam_mode": "カメラの操作を替える",
-	"camera": "追いかける／見下ろす", "switch": "運転する機体を替える", "watch": "2体ともCPUにする",
-	"weapon": "武器を替える", "booster": "ブースターを付け外し", "stage": "ステージを替える", "restart": "やり直す",
+	"forward": "前進", "back": "後退", "left": "左", "right": "右",
+	"jet": "ジェットパック 長押し", "skill": "ブースト", "reset": "スタート位置に戻る", "settings": "設定を開く",
+	"cam_left": "カメラ左回転", "cam_right": "カメラ右回転", "cam_mode": "カメラ操作の切り替え",
+	"camera": "視点の切り替え", "switch": "操作する機体の切り替え", "watch": "CPU同士で観戦",
+	"weapon": "武器の切り替え", "booster": "ブースターの付け外し", "stage": "ステージの切り替え", "restart": "やり直し",
 }
-## 割り当てられないキー（設定画面を開く・閉じるに使う）
+## 割り当てられないキー。いつでも設定を開く・閉じるに使う
 const RESERVED_KEY: Key = KEY_ESCAPE
 
 ## 感度・カメラの数値：既定値と、スライダの [最小, 最大, 刻み]
@@ -46,6 +49,8 @@ var chase: bool = true
 ## 機体ごとの武器（sandbox_3d.gd の LOADOUTS の番号）と、ブースターの有無
 var loadout: Array[int] = []
 var booster: Array[bool] = []
+## 機体ごとのジェットパックの有無
+var jetpack: Array[bool] = []
 ## 試走場のはじめの装備（初期設定に戻すときに使う）
 var _first_loadout: Array[int] = []
 var _first_booster: Array[bool] = []
@@ -66,6 +71,9 @@ func reset_defaults() -> void:
 	chase = true
 	loadout = _first_loadout.duplicate()
 	booster = _first_booster.duplicate()
+	jetpack = []
+	for i: int in _first_loadout.size():
+		jetpack.append(true)
 
 
 ## 手動運転に渡すキー（ManualInput.DEFAULT_KEYS の名前だけ）
@@ -95,12 +103,22 @@ func set_value(name: String, v: float) -> void:
 	values[name] = clampf(v, float(r[0]), float(r[1]))
 
 
+func _has_duplicate_keys() -> bool:
+	var seen: Dictionary = {}
+	for action: String in keys:
+		if seen.has(keys[action]):
+			return true
+		seen[keys[action]] = true
+	return false
+
+
 static func key_text(key: Key) -> String:
 	return OS.get_keycode_string(key) if key != KEY_NONE else "（なし）"
 
 
 func save_file(path: String = PATH) -> Error:
 	var cf := ConfigFile.new()
+	cf.set_value("meta", "version", SAVE_VERSION)
 	for action: String in keys:
 		cf.set_value("keys", action, int(keys[action]))
 	for name: String in values:
@@ -110,6 +128,7 @@ func save_file(path: String = PATH) -> Error:
 	cf.set_value("camera", "chase", chase)
 	cf.set_value("parts", "loadout", Array(loadout))
 	cf.set_value("parts", "booster", Array(booster))
+	cf.set_value("parts", "jetpack", Array(jetpack))
 	return cf.save(path)
 
 
@@ -119,10 +138,14 @@ func load_file(path: String, loadout_count: int, cam_mode_count: int) -> bool:
 	var cf := ConfigFile.new()
 	if cf.load(path) != OK:
 		return false
-	for action: String in keys:
-		var k: int = int(cf.get_value("keys", action, int(keys[action])))
-		if k != KEY_NONE and k != RESERVED_KEY:
-			keys[action] = k
+	if int(cf.get_value("meta", "version", 1)) >= SAVE_VERSION:
+		for action: String in keys:
+			var k: int = int(cf.get_value("keys", action, int(keys[action])))
+			if k != KEY_NONE and k != RESERVED_KEY:
+				keys[action] = k
+		if _has_duplicate_keys():
+			keys = ManualInput.DEFAULT_KEYS.duplicate()  # 壊れた割り当ては初めに戻す
+			keys.merge(SANDBOX_KEYS)
 	for name: String in values:
 		set_value(name, float(cf.get_value("values", name, values[name])))
 	invert_y = bool(cf.get_value("camera", "invert_y", invert_y))
@@ -130,9 +153,12 @@ func load_file(path: String, loadout_count: int, cam_mode_count: int) -> bool:
 	chase = bool(cf.get_value("camera", "chase", chase))
 	var lo: Variant = cf.get_value("parts", "loadout", [])
 	var bo: Variant = cf.get_value("parts", "booster", [])
+	var je: Variant = cf.get_value("parts", "jetpack", [])
 	for i: int in loadout.size():
 		if lo is Array and i < (lo as Array).size():
 			loadout[i] = clampi(int(lo[i]), 0, loadout_count - 1)
 		if bo is Array and i < (bo as Array).size():
 			booster[i] = bool(bo[i])
+		if je is Array and i < (je as Array).size():
+			jetpack[i] = bool(je[i])
 	return true

@@ -157,6 +157,14 @@ func set_jet(i: int, on: bool) -> void:
 		robots[i].jet = on and not over
 
 
+## ジェットパックを付けるか外すか。外すと Space を押しても噴かない
+func set_jetpack(i: int, on: bool) -> void:
+	if i < robots.size():
+		robots[i].has_jetpack = on
+		if not on:
+			robots[i].jet = false
+
+
 ## 機体を出る位置へ戻す（止めて、まっすぐにする）
 func reset_robot(i: int) -> void:
 	var s: Dictionary = stage["spawns"][i]

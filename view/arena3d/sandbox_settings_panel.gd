@@ -1,4 +1,4 @@
-# 3D試走場の設定画面（開発用）。右上の歯車ボタンか Esc で開き、操作キー・感度・カメラ・機体のパーツを選ぶ。
+# 3D試走場の設定画面（開発用）。右上の歯車ボタン、Enter、Esc で開き、操作キー・感度・カメラ・機体のパーツを選ぶ。
 # 値は sandbox_settings.gd に入れ、変わるたびに changed を出す（試走場が反映して保存する）。開いている間、試走場は試合を止める。
 extends Control
 
@@ -15,7 +15,7 @@ const EDGE_COLOR := Color(0.85, 0.5, 0.2)
 const DIM_COLOR := Color(0, 0, 0, 0.45)
 const FONT_SIZE: int = 16
 const NOTE_COLOR := Color(0.7, 0.7, 0.72)
-const WAIT_TEXT: String = "キーを押す…（Esc でやめる）"
+const WAIT_TEXT: String = "キー入力待ち　Escで取消"
 
 
 ## 歯車の絵（右上のボタンに重ねる。フォントに⚙がなくても出るように線で描く）
@@ -47,6 +47,7 @@ var _cam_mode_opt: OptionButton
 var _chase_opt: OptionButton
 var _loadout_opts: Array[OptionButton] = []
 var _booster_checks: Array[CheckBox] = []
+var _jetpack_checks: Array[CheckBox] = []
 var _message: Label
 var tabs: TabContainer
 
@@ -98,7 +99,7 @@ func setup(target: Settings, cam_mode_text: Array[String], loadout_text: Array[S
 	var reset := _button("初期設定に戻す")
 	reset.pressed.connect(_on_reset)
 	buttons.add_child(reset)
-	var close_b := _button("閉じる（Esc）")
+	var close_b := _button("閉じる")
 	close_b.pressed.connect(close)
 	buttons.add_child(close_b)
 	visible = false
@@ -138,9 +139,10 @@ func refresh() -> void:
 	for i: int in _loadout_opts.size():
 		_loadout_opts[i].select(settings.loadout[i])
 		_booster_checks[i].set_pressed_no_signal(settings.booster[i])
+		_jetpack_checks[i].set_pressed_no_signal(settings.jetpack[i])
 
 
-## キーを待っている間はそのキーを割り当てる。待っていないときの Esc は閉じる
+## キーを待っている間はそのキーを割り当てる。待っていないときは Esc か、設定を開くキーで閉じる
 func _input(event: InputEvent) -> void:
 	if not visible or not (event is InputEventKey):
 		return
@@ -150,13 +152,13 @@ func _input(event: InputEvent) -> void:
 	var key: Key = ek.physical_keycode if ek.physical_keycode != KEY_NONE else ek.keycode
 	if _waiting != "":
 		if key == Settings.RESERVED_KEY:
-			_message.text = "割り当てをやめた"
+			_message.text = "取り消しました"
 		else:
 			bind_key(_waiting, key)
 		_waiting = ""
 		refresh()
 		get_viewport().set_input_as_handled()
-	elif key == KEY_ESCAPE:
+	elif key == Settings.RESERVED_KEY or key == settings.keys["settings"]:
 		close()
 		get_viewport().set_input_as_handled()
 
@@ -165,11 +167,11 @@ func _input(event: InputEvent) -> void:
 func bind_key(action: String, key: Key) -> void:
 	var swapped: String = settings.bind(action, key)
 	if swapped == "-":
-		_message.text = "%s は割り当てられない" % Settings.key_text(key)
+		_message.text = "%s は使えません" % Settings.key_text(key)
 		return
-	var text: String = "「%s」を %s にした" % [Settings.ACTION_TEXT[action], Settings.key_text(key)]
+	var text: String = "%s を %s にしました" % [Settings.ACTION_TEXT[action], Settings.key_text(key)]
 	if swapped != "":
-		text += "。同じキーだった「%s」は %s に入れ替えた" % [Settings.ACTION_TEXT[swapped],
+		text += "　%s は %s に入れ替えました" % [Settings.ACTION_TEXT[swapped],
 			Settings.key_text(settings.keys[swapped] as Key)]
 	_message.text = text
 	refresh()
@@ -179,7 +181,7 @@ func bind_key(action: String, key: Key) -> void:
 func _on_reset() -> void:
 	settings.reset_defaults()
 	_waiting = ""
-	_message.text = "初期設定に戻した"
+	_message.text = "初期設定に戻しました"
 	refresh()
 	changed.emit()
 
@@ -193,7 +195,7 @@ func _build_keys_tab() -> Control:
 	var box := VBoxContainer.new()
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(box)
-	box.add_child(_label("ボタンを押してから、割り当てたいキーを押す。ほかの操作と同じキーなら入れ替える（Esc は設定を開く・閉じるに使う）",
+	box.add_child(_label("ボタンを押して新しいキーを入力します。重なったキーは入れ替わります。Esc でも設定を開閉できます。",
 		14, NOTE_COLOR, true))
 	var grid := GridContainer.new()
 	grid.columns = 2
@@ -201,8 +203,8 @@ func _build_keys_tab() -> Control:
 	grid.add_theme_constant_override("v_separation", 4)
 	box.add_child(grid)
 	for action: String in Settings.ACTION_ORDER:
-		if action == "cam_left":
-			grid.add_child(_label("── 試走場 ──", 14, NOTE_COLOR))
+		if action == "settings":
+			grid.add_child(_label("試走場", 14, NOTE_COLOR))
 			grid.add_child(Control.new())
 		var l := _label(Settings.ACTION_TEXT[action])
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -217,17 +219,17 @@ func _build_keys_tab() -> Control:
 
 func _on_key_button(action: String) -> void:
 	_waiting = action
-	_message.text = "「%s」に割り当てるキーを押す" % Settings.ACTION_TEXT[action]
+	_message.text = "%s に使うキーを押してください" % Settings.ACTION_TEXT[action]
 	refresh()
 
 
 func _build_sensitivity_tab() -> Control:
 	var box := _tab_box("感度")
-	_add_slider(box, "mouse_deg_per_pixel", "マウスでカメラを回す速さ（カメラの操作が「マウス」のとき）", "%.2f 度/ピクセル")
-	_add_slider(box, "cam_turn_deg", "キーでカメラを回す速さ", "%.0f 度/秒")
-	_add_slider(box, "steer_gain", "ハンドルの効き（大きいほど素早く行きたい向きへ向く）", "%.1f")
+	_add_slider(box, "mouse_deg_per_pixel", "マウス感度", "%.2f 度/px")
+	_add_slider(box, "cam_turn_deg", "キーでのカメラ回転速度", "%.0f 度/秒")
+	_add_slider(box, "steer_gain", "ハンドルの効き", "%.1f")
 	_invert_check = CheckBox.new()
-	_invert_check.text = "マウスの上下を逆にする"
+	_invert_check.text = "マウスの上下を反転"
 	_invert_check.add_theme_font_size_override("font_size", FONT_SIZE)
 	_invert_check.toggled.connect(func(on: bool) -> void:
 		settings.invert_y = on
@@ -238,20 +240,20 @@ func _build_sensitivity_tab() -> Control:
 
 func _build_camera_tab(cam_mode_text: Array[String]) -> Control:
 	var box := _tab_box("カメラ")
-	box.add_child(_label("カメラの操作"))
+	box.add_child(_label("カメラ操作"))
 	_cam_mode_opt = _option(cam_mode_text)
 	_cam_mode_opt.item_selected.connect(func(index: int) -> void:
 		settings.cam_mode = index
 		changed.emit())
 	box.add_child(_cam_mode_opt)
 	box.add_child(_label("視点"))
-	_chase_opt = _option(["追いかける（機体の後ろから）", "見下ろす（ステージ全体）"])
+	_chase_opt = _option(["追いかける", "見下ろす"])
 	_chase_opt.item_selected.connect(func(index: int) -> void:
 		settings.chase = index == 0
 		changed.emit())
 	box.add_child(_chase_opt)
-	_add_slider(box, "cam_distance", "追いかけるカメラの距離（マウスのときはホイールで寄る・引く）", "×%.2f")
-	_add_slider(box, "fov", "視野角（大きいほど広く映る）", "%.0f 度")
+	_add_slider(box, "cam_distance", "カメラの距離", "×%.2f")
+	_add_slider(box, "fov", "視野角", "%.0f 度")
 	return box
 
 
@@ -279,10 +281,17 @@ func _build_parts_tab(loadout_text: Array[String], robot_names: Array[String], r
 			changed.emit())
 		row.add_child(chk)
 		_booster_checks.append(chk)
+		var jet := CheckBox.new()
+		jet.text = "ジェットパック"
+		jet.add_theme_font_size_override("font_size", FONT_SIZE)
+		jet.toggled.connect(func(on: bool) -> void:
+			settings.jetpack[i] = on
+			changed.emit())
+		row.add_child(jet)
+		_jetpack_checks.append(jet)
 		box.add_child(row)
-	box.add_child(_label("フレーム：多脚フレーム（3Dの試作機は、今はこれだけ）　ジェットパック：全機体に付いている", 14, NOTE_COLOR, true))
-	box.add_child(_label("武器は前の扇に相手が入ると自動で使う。3Dで動く武器は、今はリフター・ロケット・ハンマー。選ぶとすぐ付け替わる", 14,
-		NOTE_COLOR, true))
+	box.add_child(_label("フレームは多脚のみです。3Dで使える武器はリフター、ロケット、ハンマーです。", 14, NOTE_COLOR, true))
+	box.add_child(_label("武器は相手が前方に入ると自動で使います。変更はすぐ反映されます。", 14, NOTE_COLOR, true))
 	return box
 
 

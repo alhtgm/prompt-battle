@@ -1019,12 +1019,13 @@ func test_sandbox_settings_bind_swaps_and_saves() -> void:
 	s.chase = false
 	s.loadout[0] = 5
 	s.booster[1] = false
+	s.jetpack[0] = false
 	var path: String = "user://test_sandbox_settings.cfg"
 	check(s.save_file(path) == OK, "保存できる")
 	var t := _new_settings()
 	check(t.load_file(path, 7, 3), "読める")
 	check(t.keys["jet"] == KEY_W and t.keys["forward"] == KEY_SPACE and t.invert_y and t.cam_mode == 2 and not t.chase \
-		and t.loadout[0] == 5 and not t.booster[1], "保存したとおりに戻る")
+		and t.loadout[0] == 5 and not t.booster[1] and not t.jetpack[0] and t.jetpack[1], "保存したとおりに戻る")
 	check(not t.load_file("user://no_such_settings.cfg", 7, 3) and t.keys["jet"] == KEY_W, "ないファイルなら今の値のまま")
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	f.store_string("[parts]\nloadout=[99, -4]\n[camera]\nmode=42\n")
@@ -1032,9 +1033,21 @@ func test_sandbox_settings_bind_swaps_and_saves() -> void:
 	var u := _new_settings()
 	u.load_file(path, 7, 3)
 	check(u.loadout[0] == 6 and u.loadout[1] == 0 and u.cam_mode == 2, "範囲の外の番号は収める（%s, %d）" % [u.loadout, u.cam_mode])
+	# 古い版の保存はキーの割り当てを読まない。Enter が設定を開くキーのまま残る
+	f = FileAccess.open(path, FileAccess.WRITE)
+	f.store_string("[keys]
+restart=%d
+forward=%d
+" % [KEY_ENTER, KEY_I])
+	f.close()
+	var old := _new_settings()
+	old.load_file(path, 7, 3)
+	check(old.keys["settings"] == KEY_ENTER and old.keys["restart"] == KEY_BACKSPACE and old.keys["forward"] == KEY_W,
+		"古い版のキーは読まない")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	u.reset_defaults()
-	check(u.keys["jet"] == KEY_SPACE and u.loadout == [3, 1] and float(u.values["fov"]) == 60.0, "初期設定に戻せる")
+	check(u.keys["jet"] == KEY_SPACE and u.loadout == [3, 1] and u.jetpack == [true, true] and float(u.values["fov"]) == 60.0,
+		"初期設定に戻せる")
 
 
 func test_sandbox_settings_panel_pauses_and_applies() -> void:
@@ -1056,6 +1069,13 @@ func test_sandbox_settings_panel_pauses_and_applies() -> void:
 	sandbox.settings_panel.changed.emit()
 	check(sandbox._loadout[0] == sandbox.LOADOUTS.size() - 1 and sandbox.world.weapons.slots[0].is_empty(), "武器を外せる")
 	check(sandbox.world.skills.slots[0].is_empty(), "ブースターを外せる")
+	sandbox.settings.jetpack[0] = false
+	sandbox.settings_panel.changed.emit()
+	sandbox.world.set_jet(0, true)
+	check(not sandbox.world.robots[0].has_jetpack and not sandbox.world.robots[0].is_jetting(), "ジェットパックを外すと噴かない")
+	sandbox.settings.jetpack[0] = true
+	sandbox.settings_panel.changed.emit()
+	sandbox.world.set_jet(0, false)
 	# 感度・カメラ
 	sandbox.settings.set_value("fov", 75.0)
 	sandbox.settings.set_value("steer_gain", 4.0)
@@ -1076,6 +1096,20 @@ func test_sandbox_settings_panel_pauses_and_applies() -> void:
 	ev.pressed = false
 	Input.parse_input_event(ev)
 	await _wait_physics(2)
+	# Enter で設定画面を開き、もう一度 Enter で閉じる
+	var opened: Array[bool] = []
+	for down: bool in [true, false, true, false]:
+		var enter := InputEventKey.new()
+		enter.physical_keycode = KEY_ENTER
+		enter.keycode = KEY_ENTER
+		enter.pressed = down
+		Input.parse_input_event(enter)
+		await tree.process_frame
+		await tree.process_frame
+		if down:
+			opened.append(sandbox.settings_panel.is_open())
+	check(opened == [true, false], "Enter で開き、もう一度 Enter で閉じる（%s）" % str(opened))
+	check(not tree.paused, "閉じたら試合が動く")
 	sandbox.queue_free()
 	await _wait_physics(1)
 	check(not tree.paused, "試走場を消しても止まったままにならない")
