@@ -869,7 +869,8 @@ func test_jump_pad_jumps_in_entry_direction() -> void:
 	check(run["land"] != Vector3.INF, "着地する")
 	if run["land"] != Vector3.INF:
 		var d: Vector3 = run["land"] - run["from"]
-		check(d.x > 3.5 and d.x < 8.0, "入った向き（+x）へ機体2台分ほど先に着く（%.1f m）" % d.x)
+		var far: float = float(cfg["jump_distance"])
+		check(d.x > far * 0.5 and d.x < far * 1.25, "入った向き（+x）へ jump_distance ほど先に着く（%.1f m）" % d.x)
 		check(absf(d.z) < 0.5, "横へはそれない（%.2f m）" % d.z)
 
 

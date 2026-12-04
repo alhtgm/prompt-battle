@@ -12,6 +12,10 @@ var disabled: bool = false
 ## 体当たりを受けたあと滑る残り秒数と、その間に操縦と横滑りの止め方が効く割合（BattleWorld が入れる）
 var slide_t: float = 0.0
 var slide_control: float = 1.0
+## 跳ね板で跳んでいる間だけ、重力にかける倍率（同じ放物線を速く描かせる。着地したら 1 に戻る）
+var jump_gravity_mult: float = 1.0
+var _base_gravity_scale: float = 1.0
+var _jump_airborne: bool = false
 ## スキル（ブースター）で上がる、最高速度の倍率と、加速の倍率（BattleWorld のスキルが入れる。ふだんは 1）
 var speed_mult: float = 1.0
 var accel_mult: float = 1.0
@@ -47,6 +51,7 @@ func setup(cfg: Dictionary, gravity: float) -> void:
 	linear_damp = float(cfg["linear_damp"])
 	var default_g: float = float(ProjectSettings.get_setting("physics/3d/default_gravity", 9.8))
 	gravity_scale = gravity / maxf(default_g, 0.001)
+	_base_gravity_scale = gravity_scale
 	center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
 	center_of_mass = Vector3(0, -size.y * 0.5 + size.y * float(cfg["com_height_ratio"]), 0)
 	var mat := PhysicsMaterial.new()
@@ -89,6 +94,25 @@ static func _sled_shape(s: Vector3, chamfer: float) -> ConvexPolygonShape3D:
 	return shape
 
 
+## 跳ね板で跳ぶ：着地するまで重力を mult 倍にする
+func start_jump(mult: float) -> void:
+	jump_gravity_mult = maxf(mult, 0.01)
+	gravity_scale = _base_gravity_scale * jump_gravity_mult
+	_jump_airborne = false
+
+
+## 跳んでいる間：一度地面を離れてから、また地面に着いたら重力を戻す
+func _update_jump(hits: int) -> void:
+	if jump_gravity_mult == 1.0:
+		return
+	if hits == 0:
+		_jump_airborne = true
+	elif _jump_airborne:
+		jump_gravity_mult = 1.0
+		gravity_scale = _base_gravity_scale
+		_jump_airborne = false
+
+
 ## 地面に置いたときの、機体の中心の高さ（地面からの）
 func rest_height() -> float:
 	return size.y * 0.5 + float(_cfg["ride_height"])
@@ -126,6 +150,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		if f > 0.0:
 			state.apply_force(up * f, offset)
 	ground_ratio = float(hits) / float(_ray_origins.size())
+	_update_jump(hits)
 	ground_normal = normal_sum.normalized() if hits > 0 else Vector3.UP
 	if hits == 0 or disabled:
 		return  # 空中では操縦が効かない。壊れた機体も動かない

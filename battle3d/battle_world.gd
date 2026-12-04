@@ -341,6 +341,7 @@ func _boost_pads(i: int, delta: float) -> void:
 		return
 	r.linear_velocity = jump_velocity(r)
 	r.angular_velocity = Vector3.ZERO
+	r.start_jump(float(cfg["jump_gravity_mult"]))  # 跳んでいる間は重力を強めて、同じ放物線を速く描く
 	r.slide_t = float(cfg["takeoff_sec"])  # 跳び立つ間は操縦と横滑り止めを切る（向きがずれないように）
 	r.slide_control = 0.0
 	rr.boost_lock = true
@@ -351,7 +352,7 @@ func _boost_pads(i: int, delta: float) -> void:
 ## 地面の点 ground から、速さ vel（上から見た）で跳ね板に入ったときに着地する地面の点（CPUが跳んだ先に床があるかを見るため）
 func jump_landing(ground: Vector3, vel: Vector3, forward: Vector3) -> Vector3:
 	var cfg: Dictionary = data.cfg["gimmicks"]["boost"]
-	var g: float = float(data.cfg["gravity"])
+	var g: float = float(data.cfg["gravity"]) * float(cfg["jump_gravity_mult"])
 	var flat := Vector3(vel.x, 0, vel.z)
 	var speed: float = flat.length()
 	var dir: Vector3 = flat / speed if speed >= float(cfg["min_entry_speed"]) else Vector3(forward.x, 0, forward.z).normalized()
@@ -365,7 +366,7 @@ func jump_landing(ground: Vector3, vel: Vector3, forward: Vector3) -> Vector3:
 ## 前へは、最高速度で入ったとき jump_distance 先に着く速さを、入った速さに比例させる（最低 min_distance 先）
 func jump_velocity(r: RobotBody) -> Vector3:
 	var cfg: Dictionary = data.cfg["gimmicks"]["boost"]
-	var g: float = float(data.cfg["gravity"])
+	var g: float = float(data.cfg["gravity"]) * float(cfg["jump_gravity_mult"])
 	var flat := Vector3(r.linear_velocity.x, 0, r.linear_velocity.z)
 	var speed: float = flat.length()
 	var dir: Vector3
