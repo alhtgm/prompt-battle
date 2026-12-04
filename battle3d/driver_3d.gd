@@ -55,7 +55,10 @@ func drive(delta: float) -> Dictionary:
 		return {"steer": 0.0, "throttle": 0.0}  # 壊れた・ひっくり返っている間は何もしない
 	if _unstuck_t > 0.0:
 		_unstuck_t -= delta
-		return {"steer": side, "throttle": -0.8}
+		# 抜け出すためにバックする。後ろに床がなければ下がらない
+		var back: Vector3 = -_flat(me.global_transform.basis.x).normalized()
+		var behind_lethal: bool = _lethal_ahead(me, me.global_position, back, _flat(me.linear_velocity).length())
+		return {"steer": side, "throttle": 0.0 if behind_lethal else -0.8}
 
 	var it: Dictionary = _cfg["intent"]
 	var p: Vector3 = me.global_position
@@ -148,10 +151,12 @@ func drive(delta: float) -> Dictionary:
 	if throttle > 0.0 and absf(ang) > deg_to_rad(float(_cfg["sharp_turn_deg"])):
 		throttle *= float(_cfg["sharp_turn_throttle"])
 
-	# 前に床がない（落ちたら負けの深さ）なら、方針に関係なくブレーキをかけて下がる
+	# 進む向きに床がない（落ちたら負けの深さ）なら、方針に関係なく止まる。前へなら下がり、後ろへ（距離をとるなど）なら下がらない
 	var speed: float = _flat(me.linear_velocity).length()
 	if throttle > 0.0 and _lethal_ahead(me, p, fwd.normalized(), speed):
 		throttle = -0.6
+	elif throttle < 0.0 and _lethal_ahead(me, p, -fwd.normalized(), speed):
+		throttle = 0.0
 
 	# 踏んでいる（曲がろうとしている）のに、進まず向きも変わらない（段差や坂の側面に引っかかった）ときは、
 	# バックしながら曲がって抜け出す
@@ -211,9 +216,12 @@ func _corner_throttle(me: Node3D, p: Vector3) -> float:
 	return corner_speed / max_speed
 
 
-## 前方に床があるか（落ちたら負けの深さまで何もなければ true）
+## fwd の向きの先に床がないか（落ちたら負けの深さまで何もなければ true）
+## 確かめる距離は lookahead ＋ 速さ × lookahead_per_speed ＋ 止まるまでに要る距離（速さ² ÷ 2 ÷ 加速の上限）。
+## 加速板やブーストで速いときも、縁の手前で止まれるように
 func _lethal_ahead(me: Node3D, p: Vector3, fwd: Vector3, speed: float) -> bool:
-	var q: Vector3 = p + fwd * (float(_cfg["lookahead"]) + speed * float(_cfg["lookahead_per_speed"]))
+	var brake: float = speed * speed / (2.0 * maxf(0.1, float(world.data.robot_cfg()["max_accel"])))
+	var q: Vector3 = p + fwd * (float(_cfg["lookahead"]) + speed * float(_cfg["lookahead_per_speed"]) + brake)
 	var from: Vector3 = q + Vector3.UP
 	var to: Vector3 = q - Vector3.UP * (me.rest_height() + float(_cfg["lethal_drop"]))
 	var space: PhysicsDirectSpaceState3D = world.get_world_3d().direct_space_state

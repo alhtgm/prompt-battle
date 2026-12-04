@@ -12,6 +12,12 @@ var dealt: float = 0.0
 var flip_t: float = 0.0
 ## 乗り上げて（四隅が接地しないまま）止まっている時間（秒）
 var beached_t: float = 0.0
+## 加速板：次に打ち出されるまでの秒数と、打ち出されたあと板から出たか（出るまで true で、また打ち出されない）
+var boost_cd: float = 0.0
+var boost_lock: bool = false
+## 最後に相手と触れていた試合時間と、最後にダメージを受けた試合時間（自分で落ちたかを見分けるため。まだなら -INF）
+var last_touch_t: float = -INF
+var last_hit_t: float = -INF
 
 # ---- 操縦士（CPU）----
 ## 今の方針と一言
@@ -36,6 +42,10 @@ func reset(hp_max: float) -> void:
 	dealt = 0.0
 	flip_t = 0.0
 	beached_t = 0.0
+	boost_cd = 0.0
+	boost_lock = false
+	last_touch_t = -INF
+	last_hit_t = -INF
 	intent = "hold"
 	say = ""
 	last_think_t = -INF

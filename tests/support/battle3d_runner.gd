@@ -23,6 +23,9 @@ const PROMPTS: Array[String] = [
 	"ガンガン攻めろ。相手が穴の近くなら押し込め",
 ]
 
+## 落ちる前にこの秒数、相手と触れずダメージも受けていなければ「自分で落ちた」と数える
+const SELF_FALL_SEC: float = 3.0
+
 ## 試合数、同時に回す数、種の始まり、ステージ、制限時間と機体のHP（0 なら rules.json のまま）
 var matches: int = 50
 var parallel: int = 25
@@ -108,6 +111,11 @@ func _collect(k: int, w: BattleWorld, setup: Dictionary, broken: bool) -> Dictio
 		count[e["type"]] = int(count.get(e["type"], 0)) + 1
 		if e["type"] == "explode" and float(e["damage"]) > 0.0:
 			hits += 1
+	# 自分で落ちた：落ちた側が、落ちる前の SELF_FALL_SEC 秒に相手と触れておらず、ダメージも受けていない
+	var self_fall: bool = false
+	if w.result.get("reason", "") == BattleWorld.REASON_FALL and int(w.result.get("winner", -1)) >= 0:
+		var loser = w.rules[1 - int(w.result["winner"])]
+		self_fall = maxf(loser.last_touch_t, loser.last_hit_t) < float(w.result["t"]) - SELF_FALL_SEC
 	return {
 		"index": k,
 		"over": w.over,
@@ -119,6 +127,9 @@ func _collect(k: int, w: BattleWorld, setup: Dictionary, broken: bool) -> Dictio
 		"skillset": setup["skillset"],
 		"broken": broken,
 		"boosts": int(count.get("skill", 0)),
+		"pads": int(count.get("boost_pad", 0)),
+		"self_fall": self_fall,
+		"fall_info": _fall_info(w),
 		"rams": int(count.get("ram", 0)),
 		"lifts": int(count.get("lift", 0)),
 		"shots": int(count.get("shot", 0)),
@@ -128,6 +139,23 @@ func _collect(k: int, w: BattleWorld, setup: Dictionary, broken: bool) -> Dictio
 		"unsticks": int(count.get("unstick", 0)),
 		"stuck": [w.drivers[0].stuck_count, w.drivers[1].stuck_count],
 	}
+
+
+## 落ちた側の様子（落ちた場所、最後の方針、最後に乗った加速板とその時刻）。落下でなければ空
+func _fall_info(w: BattleWorld) -> Dictionary:
+	if w.result.get("reason", "") != BattleWorld.REASON_FALL or int(w.result.get("winner", -1)) < 0:
+		return {}
+	var loser: int = 1 - int(w.result["winner"])
+	var pad: Dictionary = {}
+	for e: Dictionary in w.log:
+		if e["type"] == "boost_pad" and e["robot"] == loser:
+			pad = e
+	var p: Vector3 = w.robots[loser].global_position
+	for e: Dictionary in w.log:
+		if e["type"] == "over":
+			p = e["pos"][loser]  # 決着したとき（落下線を越えたとき）の位置
+	return {"t": snappedf(float(w.result["t"]), 0.1), "pos": [snappedf(p.x, 0.1), snappedf(p.z, 0.1)],
+		"intent": w.rules[loser].intent, "last_pad": pad.get("pad", -1), "pad_t": snappedf(float(pad.get("t", -1.0)), 0.1)}
 
 
 ## 結果の配列をまとめる。返す辞書：試合数、決着の内訳、引き分け、先に置かれた側（0番）の勝率、平均の試合時間、
@@ -143,7 +171,9 @@ static func summarize(results: Array[Dictionary]) -> Dictionary:
 	var per_skillset: Dictionary = {}
 	var shots: int = 0
 	var hits: int = 0
-	var sums: Dictionary = {"rams": 0, "lifts": 0, "self_rights": 0, "rescues": 0, "unsticks": 0, "stuck": 0, "boosts": 0}
+	var sums: Dictionary = {"rams": 0, "lifts": 0, "self_rights": 0, "rescues": 0, "unsticks": 0, "stuck": 0, "boosts": 0,
+		"pads": 0}
+	var self_falls: int = 0
 	var broken: int = 0
 	var unfinished: int = 0
 	for r: Dictionary in results:
@@ -171,7 +201,9 @@ static func summarize(results: Array[Dictionary]) -> Dictionary:
 			per_skillset[sname] = srec
 		shots += int(r["shots"])
 		hits += int(r["hits"])
-		for key: String in ["rams", "lifts", "self_rights", "rescues", "unsticks", "boosts"]:
+		if r["self_fall"]:
+			self_falls += 1
+		for key: String in ["rams", "lifts", "self_rights", "rescues", "unsticks", "boosts", "pads"]:
 			sums[key] = int(sums[key]) + int(r[key])
 		sums["stuck"] = int(sums["stuck"]) + int(r["stuck"][0]) + int(r["stuck"][1])
 		if r["broken"]:
@@ -191,6 +223,7 @@ static func summarize(results: Array[Dictionary]) -> Dictionary:
 		"avg_t": t_sum / maxf(1.0, float(n)),
 		"per_loadout": per_loadout,
 		"per_skillset": per_skillset,
+		"self_falls": self_falls,
 		"rocket_hit_rate": float(hits) / maxf(1.0, float(shots)),
 		"per_match": per_match,
 	}
@@ -207,7 +240,7 @@ static func report_lines(s: Dictionary, wall_sec: float) -> PackedStringArray:
 		var c: int = int(s["reasons"].get(reason, 0))
 		parts.append("%s %d（%.0f%%）" % [{"fall": "落下", "destroyed": "破壊", "time": "時間切れ"}[reason], c,
 			100.0 * float(c) / maxf(1.0, float(n))])
-	lines.append("決着：" + "　".join(parts) + "　引き分け %d" % s["draws"])
+	lines.append("決着：" + "　".join(parts) + "　引き分け %d　（落下のうち自分で落ちた %d）" % [s["draws"], s["self_falls"]])
 	lines.append("先に置かれた側の勝率 %.0f%%　平均の試合時間 %.1f 秒" % [100.0 * float(s["side0_win_rate"]), s["avg_t"]])
 	var lo := PackedStringArray()
 	for name: String in LOADOUT_NAMES:
@@ -220,8 +253,8 @@ static func report_lines(s: Dictionary, wall_sec: float) -> PackedStringArray:
 		so.append("%s %.0f%%（%d戦）" % [name, 100.0 * float(rec["wins"]) / maxf(1.0, float(rec["games"])), rec["games"]])
 	lines.append("スキルごとの勝率：" + "　".join(so))
 	var pm: Dictionary = s["per_match"]
-	lines.append("1試合あたり：ブースト %.1f　体当たり %.1f　持ち上げ %.1f　起き上がり %.1f　救出 %.2f　押し離し %.2f　段差の抜け出し %.1f　ロケットの命中率 %.0f%%" % [
-		pm["boosts"], pm["rams"], pm["lifts"], pm["self_rights"], pm["rescues"], pm["unsticks"], pm["stuck"],
+	lines.append("1試合あたり：加速板 %.1f　ブースト %.1f　体当たり %.1f　持ち上げ %.1f　起き上がり %.1f　救出 %.2f　押し離し %.2f　段差の抜け出し %.1f　ロケットの命中率 %.0f%%" % [
+		pm["pads"], pm["boosts"], pm["rams"], pm["lifts"], pm["self_rights"], pm["rescues"], pm["unsticks"], pm["stuck"],
 		100.0 * float(s["rocket_hit_rate"])])
 	return lines
 

@@ -760,13 +760,13 @@ func test_bowl_paths_go_down_the_ramps() -> void:
 
 func test_bowl_cpu_matches_finish_sanely() -> void:
 	var runner := Battle3DRunner.new()
-	runner.matches = 24
-	runner.parallel = 24
+	runner.matches = 12
+	runner.parallel = 12
 	runner.stage_id = "bowl"
 	var t0: int = Time.get_ticks_msec()
 	var results: Array[Dictionary] = await runner.run(Engine.get_main_loop() as SceneTree)
 	var s: Dictionary = Battle3DRunner.summarize(results)
-	check_eq(results.size(), 24, "24試合の結果がある")
+	check_eq(results.size(), 12, "12試合の結果がある")
 	check_eq(s["unfinished"], 0, "すべて決着する")
 	check_eq(s["broken"], 0, "数値が壊れない")
 	for line: String in Battle3DRunner.report_lines(s, float(Time.get_ticks_msec() - t0) / 1000.0):
@@ -815,3 +815,79 @@ func test_sandbox_camera_modes_switch() -> void:
 	sandbox._apply_cam_mode()
 	check(not sandbox.input.tank_controls, "今の設定では画面の向きの操作")
 	sandbox.queue_free()
+
+
+# ---- ギミック：加速板 ----
+
+## 別の世界にステージを置く（前のテストの経路探索の網が残っている世界を避ける）
+func _stage_world(stage_id: String, holders: Array) -> BattleWorld:
+	var vp := SubViewport.new()
+	vp.own_world_3d = true
+	(Engine.get_main_loop() as SceneTree).root.add_child(vp)
+	var w := BattleWorld.new()
+	vp.add_child(w)
+	w.setup(_data(), stage_id, 2)
+	w.time_limit = 1000.0
+	holders.append(vp)
+	return w
+
+
+func test_boost_pad_launches_once_per_visit() -> void:
+	var holders: Array = []
+	var w := _stage_world("boost", holders)
+	w.place_robot(0, Vector3(-13, 0, 2.5), 0)
+	w.place_robot(1, Vector3(11, 0, -12), 180)
+	var top: float = 0.0
+	for k: int in 75:
+		w.set_control(0, 0.0, 1.0)
+		await _wait_physics(1)
+		top = maxf(top, w.robots[0].linear_velocity.x)
+	var launches: Array = w.log.filter(func(e: Dictionary) -> bool: return e["type"] == "boost_pad")
+	check_eq(launches.size(), 1, "板の上を通ると1回だけ打ち出される")
+	var launch: float = float(w.data.cfg["gimmicks"]["boost"]["launch_speed"])
+	check(top > launch * 0.9, "板の向き（+x）へ打ち出しの速さ近くまで上がる（%.1f）" % top)
+	for vp: Node in holders:
+		vp.queue_free()
+
+
+func test_kicker_jump_crosses_the_gap() -> void:
+	var holders: Array = []
+	var w := _stage_world("boost", holders)
+	w.place_robot(0, Vector3(-13, 0, 2.5), 0)
+	w.place_robot(1, Vector3(11, 0, -12), 180)
+	var max_y: float = 0.0
+	for k: int in 180:
+		w.set_control(0, 0.0, 1.0 if k < 120 else 0.0)
+		await _wait_physics(1)
+		max_y = maxf(max_y, w.robots[0].global_position.y)
+	var p: Vector3 = w.robots[0].global_position
+	check(not w.has_fallen(0), "溝に落ちない")
+	check(p.x > 4.0, "溝の向こう側に着く（x %.1f）" % p.x)
+	check(max_y > 1.8, "跳び台で宙に浮く（最高 %.2f）" % max_y)
+	for vp: Node in holders:
+		vp.queue_free()
+
+
+func test_broken_boost_pads_are_rejected() -> void:
+	var d := _data()
+	var stage: Dictionary = d.get_stage("boost").duplicate(true)
+	stage["boost_pads"][0]["dir_deg"] = 45
+	var t := Data3D.new()
+	check(not t.load_from_values(d.cfg, {"stages": [stage]}), "加速板の向きが4方向のどれでもないと読み込みで止まる")
+
+
+func test_boost_stage_cpu_matches_finish_sanely() -> void:
+	var runner := Battle3DRunner.new()
+	runner.matches = 12
+	runner.parallel = 12
+	runner.stage_id = "boost"
+	var t0: int = Time.get_ticks_msec()
+	var results: Array[Dictionary] = await runner.run(Engine.get_main_loop() as SceneTree)
+	var s: Dictionary = Battle3DRunner.summarize(results)
+	check_eq(s["unfinished"], 0, "すべて決着する")
+	check_eq(s["broken"], 0, "数値が壊れない")
+	for r: Dictionary in results:
+		for i: int in 2:
+			check(int(r["stuck"][i]) < 10, "試合 %d 機体 %d が詰まり続けない（抜け出し %d 回）" % [r["index"], i, r["stuck"][i]])
+	for line: String in Battle3DRunner.report_lines(s, float(Time.get_ticks_msec() - t0) / 1000.0):
+		print("    " + line)

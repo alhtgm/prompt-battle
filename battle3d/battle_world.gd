@@ -41,7 +41,8 @@ var result: Dictionary = {}
 ## 起きたことの記録（古い順）。画面は読んだところまでを覚えておき、増えた分だけ使う
 ## {"type": "ram", "t", "pos", "speed", "power", "damage": [0への, 1への]} / {"type": "self_right", "robot"} /
 ## {"type": "lift", "robot", "target", "damage", "pos"} / {"type": "shot", "robot", "weapon", "id"} /
-## {"type": "explode", "robot", "id", "pos", "direct", "damage"} / {"type": "skill", "robot", "behavior", "name"} / {"type": "unstick", "pos"} / {"type": "rescue", "robot"} / {"type": "intent", "robot", "intent", "say"} / {"type": "over", "winner", "reason"}
+## {"type": "explode", "robot", "id", "pos", "direct", "damage"} / {"type": "skill", "robot", "behavior", "name"} /
+## {"type": "boost_pad", "robot", "pad"（stages3d.json の boost_pads の番号）} / {"type": "unstick", "pos"} / {"type": "rescue", "robot"} / {"type": "intent", "robot", "intent", "say"} / {"type": "over", "winner", "reason", "pos"（決着したときの2体の位置）}
 var log: Array[Dictionary] = []
 
 ## 直前の刻みの前の速さ（体当たりの強さを、ぶつかって速さが変わる前の値で測るため）
@@ -181,6 +182,9 @@ func _physics_process(delta: float) -> void:
 	if robots.size() < 2 or over:
 		return
 	time += delta
+	if robots[0].get_colliding_bodies().has(robots[1]):
+		rules[0].last_touch_t = time
+		rules[1].last_touch_t = time
 	for i: int in 2:
 		rules[i].ram_cd = maxf(0.0, rules[i].ram_cd - delta)
 		_self_right(i, delta)
@@ -195,6 +199,8 @@ func _physics_process(delta: float) -> void:
 			var c: Dictionary = drivers[i].drive(delta)  # 実行役
 			set_control(i, float(c["steer"]), float(c["throttle"]))
 	weapons.step(delta)  # 武器の当たり判定とダメージ、飛んでいる弾
+	for i: int in 2:
+		_boost_pads(i, delta)  # 加速板
 	_unstick(delta)
 	_check_over()
 
@@ -275,6 +281,48 @@ func _self_right(i: int, delta: float) -> void:
 	log.append({"type": "self_right", "t": time, "robot": i})
 
 
+# ---- ギミック ----
+
+## 加速板：機体の中心が板の上に入ったら、板の向きの速さを launch_speed まで一気に上げる。
+## 打ち出したあとは、板から出るまでと cooldown_sec 秒は打ち出さない（止まったまま何度も打ち出されないように）
+func _boost_pads(i: int, delta: float) -> void:
+	var pads: Array = stage.get("boost_pads", [])
+	if pads.is_empty():
+		return
+	var r: RobotBody = robots[i]
+	var rr: RobotRules = rules[i]
+	var cfg: Dictionary = data.cfg["gimmicks"]["boost"]
+	rr.boost_cd = maxf(0.0, rr.boost_cd - delta)
+	var on: int = pad_under(r.global_position - Vector3(0, r.rest_height(), 0), float(cfg["height_tolerance"]))
+	if on < 0:
+		rr.boost_lock = false
+		return
+	if rr.boost_lock or rr.boost_cd > 0.0 or r.disabled:
+		return
+	var pad: Dictionary = pads[on]
+	var dir := Vector3.RIGHT.rotated(Vector3.UP, -deg_to_rad(float(pad["dir_deg"])))
+	var along: float = r.linear_velocity.dot(dir)
+	var launch: float = float(cfg["launch_speed"])
+	if along < launch:
+		r.linear_velocity += dir * (launch - along)
+	rr.boost_lock = true
+	rr.boost_cd = float(cfg["cooldown_sec"])
+	log.append({"type": "boost_pad", "t": time, "robot": i, "pad": on})
+
+
+## 地面の点 ground が乗っている加速板の番号（なければ -1）。板の高さとの差が tolerance 以内のときだけ
+func pad_under(ground: Vector3, tolerance: float) -> int:
+	var pads: Array = stage.get("boost_pads", [])
+	for k: int in pads.size():
+		var pos: Array = pads[k]["pos"]
+		var size: Array = pads[k]["size"]
+		var inside: bool = absf(ground.x - float(pos[0])) <= float(size[0]) * 0.5 \
+			and absf(ground.z - float(pos[2])) <= float(size[1]) * 0.5
+		if inside and absf(ground.y - float(pos[1])) <= tolerance:
+			return k
+	return -1
+
+
 ## 四隅が接地しないまま止まっている（壁の上などに乗り上げた）状態が続いたら、網の上の一番近い所へ戻す。
 ## 相手に触れている間（穴の縁で押し合っているなど）は数えない
 func _rescue(i: int, delta: float) -> void:
@@ -349,7 +397,8 @@ func _finish(winner: int, reason: String) -> void:
 	if reason == REASON_DESTROYED:
 		for i: int in 2:
 			robots[i].disabled = rules[i].hp <= 0.0
-	log.append({"type": "over", "t": time, "winner": winner, "reason": reason})
+	log.append({"type": "over", "t": time, "winner": winner, "reason": reason,
+		"pos": [robots[0].global_position, robots[1].global_position]})
 
 
 # ---- 体当たり ----
@@ -431,6 +480,7 @@ func damage(victim: int, attacker: int, amount: float, from: Vector3, label: Str
 	rules[victim].hp -= dmg
 	rules[attacker].dealt += dmg
 	rules[victim].damage_since += dmg
+	rules[victim].last_hit_t = time
 	rules[victim].notes.append("被弾:%s:%d" % [label, roundi(dmg)])
 	return dmg
 

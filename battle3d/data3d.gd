@@ -30,6 +30,10 @@ const WEAPON_NUMBERS: Dictionary = {
 }
 ## battle3d.skills に必要な数値と、その下限
 const SKILL_NUMBERS: Dictionary = {"booster.kick_speed": 0.0, "booster.accel_mult": 0.0}
+## battle3d.gimmicks に必要な数値と、その下限
+const GIMMICK_NUMBERS: Dictionary = {
+	"boost.launch_speed": 0.0, "boost.cooldown_sec": 0.0, "boost.height_tolerance": 0.0,
+}
 ## battle3d.match に必要な数値と、その下限（"self_right.sec" は match.self_right.sec）
 const MATCH_NUMBERS: Dictionary = {
 	"time_limit_sec": 1.0, "draw_hp_ratio_diff": 0.0,
@@ -151,6 +155,7 @@ func _load_cfg(battle3d: Variant) -> void:
 	_check_group("ram", RAM_NUMBERS)
 	_check_group("weapons", WEAPON_NUMBERS)
 	_check_group("skills", SKILL_NUMBERS)
+	_check_group("gimmicks", GIMMICK_NUMBERS)
 	_check_group("match", MATCH_NUMBERS)
 	_check_group("nav", NAV_NUMBERS)
 	_check_group("driver", DRIVER_NUMBERS)
@@ -181,6 +186,7 @@ func _load_stages(stages_json: Variant) -> void:
 		_check_list(s, "ramps", where, false, _check_ramp)
 		_check_list(s, "pits", where, false, _check_pit)
 		_check_list(s, "spawns", where, true, _check_spawn)
+		_check_list(s, "boost_pads", where, false, _check_boost_pad)
 		if s.get("spawns") is Array and (s["spawns"] as Array).size() != 2:
 			errors.append("%s：spawns は2つにする" % where)
 		if errors.size() == before:
@@ -200,6 +206,16 @@ func _check_ramp(e: Dictionary, w: String) -> void:
 		errors.append("%s：pos は数3つにする" % w)
 	if not _is_vec(e.get("size"), 3, 0.01):
 		errors.append("%s：size は 0.01 以上の数3つ [長さ, 高さ, 幅] にする" % w)
+	var d: Variant = e.get("dir_deg")
+	if not _is_finite_number(d) or float(d) != floorf(float(d)) or not RAMP_DIRS.has(int(d)):
+		errors.append("%s：dir_deg は 0・90・180・270 のどれかにする" % w)
+
+
+func _check_boost_pad(e: Dictionary, w: String) -> void:
+	if not _is_vec(e.get("pos"), 3, -INF):
+		errors.append("%s：pos は数3つ [x, 板の高さ, z] にする" % w)
+	if not _is_vec(e.get("size"), 2, 0.01):
+		errors.append("%s：size は 0.01 以上の数2つ [x, z] にする" % w)
 	var d: Variant = e.get("dir_deg")
 	if not _is_finite_number(d) or float(d) != floorf(float(d)) or not RAMP_DIRS.has(int(d)):
 		errors.append("%s：dir_deg は 0・90・180・270 のどれかにする" % w)
