@@ -1,5 +1,5 @@
 # 3D物理の実験の武器の見た目。飛んでいるロケット（BattleWorld.weapons.rockets を読む）と、
-# 試合の記録の「爆発」「持ち上げ」から出す一瞬の光を描く。状態は書き換えない。
+# 試合の記録の「爆発」「持ち上げ」「ハンマーの当たり」から出す一瞬の光を描く。状態は書き換えない。
 extends Node3D
 
 const BattleWorld := preload("res://battle3d/battle_world.gd")
@@ -13,6 +13,10 @@ const BLAST_SEC: float = 0.45
 const BLAST_SIZE: float = 3.0
 const LIFT_SEC: float = 0.3
 const LIFT_SIZE: float = 1.6
+## ハンマーが当たったときの光（色・消えるまでの秒数・最後の大きさ m）
+const STRIKE_COLOR := Color(1.0, 0.7, 0.35)
+const STRIKE_SEC: float = 0.25
+const STRIKE_SIZE: float = 2.0
 
 var world: BattleWorld
 var _rocket_views: Dictionary = {}
@@ -36,6 +40,8 @@ func _process(delta: float) -> void:
 			_flash(e["pos"], BLAST_COLOR, BLAST_SEC, BLAST_SIZE)
 		elif e["type"] == "lift":
 			_flash(e["pos"], LIFT_COLOR, LIFT_SEC, LIFT_SIZE)
+		elif e["type"] == "strike" and e["hit"]:
+			_flash(e["pos"], STRIKE_COLOR, STRIKE_SEC, STRIKE_SIZE)
 	_update_rockets()
 	for k: int in range(_flashes.size() - 1, -1, -1):
 		var fl: Dictionary = _flashes[k]

@@ -1,4 +1,4 @@
-# 3Dのバトルの武器（docs/design-3d.md「武器とダメージ」）。段階4はリフターとロケット（撃つ武器）。
+# 3Dのバトルの武器（docs/design-3d.md「武器とダメージ」）。段階4はリフターとロケット（撃つ武器）、あとでハンマーを足した。
 # 武器はすべて機体の前に付く。数値は data/parts.json（抽選するステータスは範囲の真ん中）と rules.json の battle3d.weapons。
 extends RefCounted
 
@@ -8,7 +8,9 @@ const StageBuilder := preload("res://battle3d/stage_builder.gd")
 const Observation3D := preload("res://battle3d/observation_3d.gd")
 
 ## 3Dで動く武器の動き方
-const SUPPORTED: Array[String] = ["lift", "shoot"]
+const SUPPORTED: Array[String] = ["lift", "shoot", "strike"]
+## 叩く武器（strike）のうち、3Dで動くもの。今はハンマーだけ（スパイクはまだ）
+const STRIKE_READY: Array[String] = ["weapon_hammer"]
 
 
 ## 機体に付けた武器1つ
@@ -19,6 +21,8 @@ class Slot:
 	var cd: float = 0.0
 	## 残りの弾。-1 は弾を使わない武器
 	var ammo: int = -1
+	## ハンマー：振り上げてから振り下ろすまでの残りの秒数。負なら振っていない
+	var swing: float = -1.0
 
 
 ## 飛んでいる弾（ロケット）
@@ -51,7 +55,7 @@ func set_weapons(i: int, ids: Array) -> PackedStringArray:
 	var list: Array[Slot] = []
 	for id: Variant in ids:
 		var def: GameData.PartDef = world.data.weapon_def(str(id))
-		if def == null or not SUPPORTED.has(def.behavior):
+		if def == null or not SUPPORTED.has(def.behavior) or (def.behavior == "strike" and not STRIKE_READY.has(def.id)):
 			skipped.append(str(id))
 			continue
 		var s := Slot.new()
@@ -74,6 +78,7 @@ func reset() -> void:
 func reset_robot(i: int) -> void:
 	for s: Slot in slots[i]:
 		s.cd = 0.0
+		s.swing = -1.0
 		s.ammo = int(s.def.get_fixed("ammo")) if s.def.behavior == "shoot" else -1
 
 
@@ -100,6 +105,11 @@ func step(delta: float) -> void:
 	for i: int in slots.size():
 		for s: Slot in slots[i]:
 			s.cd = maxf(0.0, s.cd - delta)
+			# 振り上げたハンマーは、時間が来たら振り下ろす
+			if s.swing >= 0.0:
+				s.swing -= delta
+				if s.swing < 0.0 and i < world.robots.size():
+					_hammer_down(i, s)
 	for i: int in mini(slots.size(), world.robots.size()):
 		_fire(i)
 	_update_rockets(delta)
@@ -127,6 +137,9 @@ func _fire(i: int) -> void:
 			"shoot":
 				if s.ammo > 0 and flat_d <= s.def.get_fixed("range"):
 					_try_shoot(i, s)
+			"strike":
+				if s.swing < 0.0 and _hammer_reaches(i, s):
+					_hammer_up(i, s)
 
 
 ## リフター：届く所に同じ高さの相手がいたら、浮かせて、遠ざかる向きへ倒す（ひっくり返るかは物理しだい）
@@ -144,6 +157,49 @@ func _try_lift(i: int, s: Slot, flat_d: float, height_diff: float) -> void:
 	en.angular_velocity += Vector3.UP.cross(away) * float(cfg["spin"])
 	world.log.append({"type": "lift", "t": world.time, "robot": i, "target": 1 - i, "damage": dmg,
 		"pos": en.global_position})
+
+
+## ハンマー：相手が前の扇・届く距離・高さの差の中にいて、ひっくり返っていないか
+func _hammer_reaches(i: int, s: Slot) -> bool:
+	var cfg: Dictionary = world.data.cfg["weapons"]["hammer"]
+	var me = world.robots[i]
+	var en = world.robots[1 - i]
+	if me.disabled or Observation3D.is_flipped(me) or world.has_fallen(i) or world.has_fallen(1 - i):
+		return false
+	var local: Vector3 = me.global_transform.affine_inverse() * en.global_position
+	var flat_d: float = Vector2(local.x, local.z).length()
+	var rel_deg: float = rad_to_deg(absf(atan2(local.z, local.x)))
+	var reach: float = me.size.x * 0.5 + float(cfg["enemy_radius"]) + s.def.get_fixed("reach")
+	return flat_d <= reach and rel_deg <= s.def.get_fixed("arc_deg") * 0.5 \
+		and absf(en.global_position.y - me.global_position.y) <= float(cfg["max_height_diff"])
+
+
+## ハンマー：振り上げる（windup_sec 後に振り下ろす）。待ち時間はここから数える
+func _hammer_up(i: int, s: Slot) -> void:
+	s.swing = float(world.data.cfg["weapons"]["hammer"]["windup_sec"])
+	s.cd = s.def.get_fixed("cooldown_sec")
+	world.log.append({"type": "swing", "t": world.time, "robot": i, "weapon": s.def.name, "windup": s.swing})
+
+
+## ハンマー：振り下ろす。まだ届く所にいれば、ダメージと、押さえつけ（横の速さを消して下へ叩きつける）。離れていれば空振り
+func _hammer_down(i: int, s: Slot) -> void:
+	if world.robots.size() < 2:
+		return
+	var cfg: Dictionary = world.data.cfg["weapons"]["hammer"]
+	var me = world.robots[i]
+	var en = world.robots[1 - i]
+	var hit: bool = _hammer_reaches(i, s) and not world.over
+	var dmg: float = 0.0
+	if hit:
+		dmg = world.damage(1 - i, i, s.damage, me.global_position, s.def.name)
+		var fwd: Vector3 = _flat(me.global_transform.basis.x).normalized()
+		var v: Vector3 = en.linear_velocity
+		var keep: float = 1.0 - clampf(float(cfg["pin"]), 0.0, 1.0)
+		v = Vector3(v.x * keep, minf(v.y, -float(cfg["slam_speed"])), v.z * keep) + fwd * s.knockback / maxf(0.01, en.mass)
+		en.linear_velocity = v
+		en.angular_velocity *= keep
+	world.log.append({"type": "strike", "t": world.time, "robot": i, "target": 1 - i, "weapon": s.def.name, "hit": hit,
+		"damage": dmg, "pos": en.global_position if hit else me.global_position + _flat(me.global_transform.basis.x).normalized() * (me.size.x * 0.5 + s.def.get_fixed("reach"))})
 
 
 ## 撃つ武器：相手に届く打ち出しの角度（低い方）を求めて撃つ。届かなければ撃たない

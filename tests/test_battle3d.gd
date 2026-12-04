@@ -610,6 +610,85 @@ func test_lifter_flips_sometimes_not_always() -> void:
 		vp.queue_free()
 
 
+func test_hammer_swings_then_slams_and_damages() -> void:
+	# 近づくと振り上げ、windup_sec 後に振り下ろして当てる
+	var w := _world(2)
+	w.set_weapons(0, ["weapon_hammer"])
+	w.place_robot(0, Vector3(-7, 0, -12), 0)
+	w.place_robot(1, Vector3(-1, 0, -12), 90)
+	await _wait_physics(20)
+	var swung: bool = false
+	for k: int in 240:
+		swung = swung or w.log.any(func(e: Dictionary) -> bool: return e["type"] == "swing")
+		w.set_control(0, 0.0, 0.0 if swung else 1.0)
+		await _wait_physics(1)
+		if w.log.any(func(e: Dictionary) -> bool: return e["type"] == "strike"):
+			break
+	var swings: Array = w.log.filter(func(e: Dictionary) -> bool: return e["type"] == "swing")
+	var strikes: Array = w.log.filter(func(e: Dictionary) -> bool: return e["type"] == "strike")
+	check(swings.size() > 0, "近づくとハンマーを振り上げる")
+	check(strikes.size() > 0, "振り上げたら振り下ろす")
+	if swings.is_empty() or strikes.is_empty():
+		w.queue_free()
+		return
+	var windup: float = float(w.data.cfg["weapons"]["hammer"]["windup_sec"])
+	var gap: float = float(strikes[0]["t"]) - float(swings[0]["t"])
+	check(absf(gap - windup) <= 2.0 / 60.0, "振り下ろすのは振り上げの windup_sec 後（%.3f 秒）" % gap)
+	check(strikes[0]["hit"], "止まった相手には当たる")
+	check(w.rules[1].hp < w.rules[1].max_hp, "当たった相手にダメージが入る（HP %.1f）" % w.rules[1].hp)
+	w.queue_free()
+
+
+func test_hammer_pins_the_target_down() -> void:
+	# 当たった瞬間、相手の横の速さは pin の割合だけ消え、下へ slam_speed 以上の速さになる
+	var w := _world(2)
+	w.place_robot(0, Vector3(-7, 0, -12), 0)
+	w.place_robot(1, Vector3(-4.6, 0, -12), 90)
+	await _wait_physics(30)
+	w.set_weapons(0, ["weapon_hammer"])  # 落ち着くまでの間に勝手に叩かないよう、あとで付ける
+	var cfg: Dictionary = w.data.cfg["weapons"]["hammer"]
+	var en = w.robots[1]
+	en.linear_velocity = Vector3(0, 1.0, 4.0)  # 横へ逃げようとしている
+	var s = w.weapons.slots[0][0]
+	w.weapons._hammer_down(0, s)
+	var strike: Dictionary = w.log.filter(func(e: Dictionary) -> bool: return e["type"] == "strike")[-1]
+	check(strike["hit"], "届く所の相手に当たる")
+	check(en.linear_velocity.y <= -float(cfg["slam_speed"]) + 1e-4, "下へ叩きつける（%.2f）" % en.linear_velocity.y)
+	check(absf(en.linear_velocity.z) <= 4.0 * (1.0 - float(cfg["pin"])) + 1e-3,
+		"横へ逃げる速さを押さえつける（%.2f）" % en.linear_velocity.z)
+	check(_finite(en.linear_velocity), "速さが壊れない")
+	w.queue_free()
+
+
+func test_hammer_misses_when_target_leaves() -> void:
+	# 振り上げたあとに相手が離れたら空振り（ダメージなし）
+	var w := _world(2)
+	w.place_robot(0, Vector3(-7, 0, -12), 0)
+	w.place_robot(1, Vector3(-4.6, 0, -12), 90)
+	await _wait_physics(30)
+	w.set_weapons(0, ["weapon_hammer"])  # 落ち着くまでの間に勝手に叩かないよう、あとで付ける
+	var s = w.weapons.slots[0][0]
+	check(w.weapons._hammer_reaches(0, s), "（前提）相手は届く所にいる")
+	w.weapons._hammer_up(0, s)
+	w.place_robot(1, Vector3(8, 0, -12), 90)
+	await _wait_physics(int(float(w.data.cfg["weapons"]["hammer"]["windup_sec"]) * 60.0) + 5)
+	var strikes: Array = w.log.filter(func(e: Dictionary) -> bool: return e["type"] == "strike")
+	check_eq(strikes.size(), 1, "振り下ろしは1回")
+	if not strikes.is_empty():
+		check(not strikes[0]["hit"], "離れた相手には空振り")
+	check_eq(w.rules[1].hp, w.rules[1].max_hp, "空振りならダメージなし")
+	check(w.weapons.slots[0][0].cd > 0.0, "空振りでも待ち時間に入る")
+	w.queue_free()
+
+
+func test_only_ready_strike_weapons_are_attached() -> void:
+	var w := _world(2)
+	var skipped: PackedStringArray = w.set_weapons(0, ["weapon_hammer", "weapon_spike"])
+	check_eq(Array(skipped), ["weapon_spike"], "叩く武器のうち、まだ動かないスパイクは付けない")
+	check_eq(w.weapons.slots[0].size(), 1, "ハンマーだけ付く")
+	w.queue_free()
+
+
 func test_rocket_from_high_ground_hits_target_below() -> void:
 	var w := _world(2)
 	w.set_weapons(1, [])

@@ -1,7 +1,7 @@
 # 3D物理の実験の試走場（開発用。製品には出さない）。段丘ステージで、1体を手で運転し、もう1体はCPU（今の仮の頭脳）が動かす。
 # WASD：画面の向きへ進む（W 奥・A 左・W+A 左奥）、Q/E：カメラを回す、V：カメラの操作を替える（Q/E・マウス・前の設定）、
 # Space：ブースト（ブースターを付けているとき）、
-# Tab：運転する機体を替える、P：2体ともCPUにして見る、L：見ている機体の武器を替える、K：ブースターを付け外し、G：ステージを替える、
+# Tab：運転する機体を替える、P：2体ともCPUにして見る、L：見ている機体の武器を替える（赤のはじめはハンマー）、K：ブースターを付け外し、G：ステージを替える、
 # R：運転中の機体を出る位置に戻す、Enter：やり直す、C：カメラ。武器は前の扇に相手が入ると自動で使う。
 extends Node3D
 
@@ -24,12 +24,13 @@ const REASON_TEXT: Dictionary = {"fall": "落下", "destroyed": "破壊", "time"
 ## CPUのプロンプト（今の仮の頭脳はキーワードで作風を決める）
 const CPU_PROMPTS: Array[String] = ["相手が穴の近くに来たら穴に押し込め。それ以外は突撃しろ", "ガンガン攻めろ。相手が穴の近くなら押し込め"]
 ## L で順に替える武器の組み合わせ（parts.json の武器のID）と、その呼び名
-const LOADOUTS: Array = [["weapon_lifter"], ["weapon_rocket"], ["weapon_lifter", "weapon_rocket"], []]
-const LOADOUT_TEXT: Array[String] = ["リフター", "ロケット", "リフター＋ロケット", "武器なし"]
+const LOADOUTS: Array = [["weapon_lifter"], ["weapon_rocket"], ["weapon_lifter", "weapon_rocket"], ["weapon_hammer"],
+	["weapon_hammer", "weapon_rocket"], []]
+const LOADOUT_TEXT: Array[String] = ["リフター", "ロケット", "リフター＋ロケット", "ハンマー", "ハンマー＋ロケット", "武器なし"]
 ## はじめにブースターを付けておくか（赤、青）
 const FIRST_BOOSTER: Array[bool] = [true, true]
 ## はじめの武器（赤、青）。LOADOUTS の番号
-const FIRST_LOADOUTS: Array[int] = [0, 1]
+const FIRST_LOADOUTS: Array[int] = [3, 1]
 const INTENT_TEXT: Dictionary = {
 	"charge": "突撃", "flank": "回り込み", "keep_distance": "距離をとる", "retreat": "下がる", "push_to_pit": "穴へ押し込む",
 	"go_repair": "回復へ", "circle": "周回", "hold": "待つ", "take_high": "高台を取る",
@@ -270,6 +271,15 @@ func _read_log() -> void:
 			"lift":
 				_lines.append("%5.1fs %s がリフターで持ち上げた（%.1f）" % [e["t"], ROBOT_NAMES[e["robot"]], e["damage"]])
 				_shake = maxf(_shake, 0.5)
+			"swing":
+				robot_views[e["robot"]].swing_hammer(float(e["windup"]))
+			"strike":
+				if e["hit"]:
+					_lines.append("%5.1fs %s がハンマーで叩きつけた（%.1f）" % [e["t"], ROBOT_NAMES[e["robot"]], e["damage"]])
+					_shake = maxf(_shake, 0.7)
+				else:
+					_lines.append("%5.1fs %s のハンマーが空振り" % [e["t"], ROBOT_NAMES[e["robot"]]])
+					_shake = maxf(_shake, 0.15)
 			"explode":
 				if float(e["damage"]) > 0.0:
 					_lines.append("%5.1fs %s のロケット%s（%.1f）" % [e["t"], ROBOT_NAMES[e["robot"]],

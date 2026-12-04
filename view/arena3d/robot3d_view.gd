@@ -19,6 +19,22 @@ const DARK := Color(0.17, 0.18, 0.19)
 const BRASS := Color(0.85, 0.55, 0.15)
 const LAMP := Color(0.85, 0.12, 0.1)
 
+## ハンマーのモデル（Blender で作ったもの。tools/blender/make_models.py）。pivot_0 が振る中心（軸）の目印
+const HAMMER_PATH: String = "res://assets/models/parts/weapon_hammer.glb"
+## ハンマーの頭の先を、機体の中心から前へ（機体の半分の長さ + これ）の所に合わせる。parts.json の届く距離 0.9 に近い見た目
+const HAMMER_FRONT: float = 0.9
+## ハンマーの軸の位置（機体の長さ・高さに対する割合。胸の上）と、軸を胴の上へ浮かせる高さ（m）
+const HAMMER_PIVOT_X: float = 0.1
+const HAMMER_PIVOT_LIFT: float = 0.35
+## ハンマーの腕の角度（度。上へ振り上げる向きが正）：構え・振り上げ・振り下ろし
+const HAMMER_REST_DEG: float = 25.0
+const HAMMER_RAISE_DEG: float = 115.0
+const HAMMER_SLAM_DEG: float = -12.0
+## 振り下ろしにかける秒数、叩いたまま止める秒数、構えに戻す秒数
+const HAMMER_SLAM_SEC: float = 0.08
+const HAMMER_HOLD_SEC: float = 0.2
+const HAMMER_BACK_SEC: float = 0.45
+
 ## 武器の印の色
 const LIFTER_COLOR := Color(0.75, 0.6, 0.15)
 const LAUNCHER_COLOR := Color(0.35, 0.37, 0.4)
@@ -34,12 +50,18 @@ var _skill_marks: Node3D
 var _boost_flames: Array[MeshInstance3D] = []
 ## ブースターが効いているか（画面が毎フレーム入れる）
 var boosting: bool = false
+## ハンマーの腕（軸で回す入れ物）と、振り始めてからの秒数（負なら振っていない）、振り上げにかける秒数
+var hammer_arms: Array[Node3D] = []
+var _swing_t: float = -1.0
+var _windup: float = 0.3
+var _color: Color = Color.WHITE
 var _prev: Transform3D
 var _curr: Transform3D
 
 
 func setup(target: RobotBody, color: Color) -> void:
 	body = target
+	_color = color
 	var hips: Array[Vector3] = _build_from_model(color)
 	if hips.is_empty():
 		_build_body(color)
@@ -127,13 +149,17 @@ func _build_body(color: Color) -> void:
 		lamp.rotation = Vector3(0, 0, PI * 0.5)
 
 
-## 付けている武器（parts.json の武器のID）の印を作り直す。リフターは前の下の板、ロケットは上の筒
+## 付けている武器（parts.json の武器のID）の印を作り直す。リフターは前の下の板、ロケットは上の筒、ハンマーはモデル
 func set_weapons(ids: Array) -> void:
 	for c: Node in _weapon_marks.get_children():
 		c.queue_free()
+	hammer_arms.clear()
+	_swing_t = -1.0
 	var size: Vector3 = body.size
 	for id: Variant in ids:
 		match str(id):
+			"weapon_hammer":
+				_add_hammer(size)
 			"weapon_lifter":
 				var plate := BoxMesh.new()
 				plate.size = Vector3(0.7, 0.08, size.z * 0.8)
@@ -148,6 +174,59 @@ func set_weapons(ids: Array) -> void:
 				var mt := _add(tube, Vector3(size.x * 0.1, size.y * 0.5 + 0.2, size.z * 0.3), LAUNCHER_COLOR)
 				mt.rotation = Vector3(0, 0, PI * 0.5 - deg_to_rad(15.0))  # 前（+x）へ、少し上向き
 				mt.reparent(_weapon_marks, false)
+
+
+## ハンマーを胸の上に付ける。軸（pivot_0）を回る中心にして、頭の先が機体の前 HAMMER_FRONT に届く大きさにそろえる。
+## モデルがなければ、箱で仮の腕と頭を作る
+func _add_hammer(size: Vector3) -> void:
+	var arm := Node3D.new()
+	arm.position = Vector3(size.x * HAMMER_PIVOT_X, size.y * 0.5 + HAMMER_PIVOT_LIFT, 0)
+	arm.rotation = Vector3(0, 0, deg_to_rad(HAMMER_REST_DEG))
+	_weapon_marks.add_child(arm)
+	hammer_arms.append(arm)
+	var front: float = size.x * 0.5 + HAMMER_FRONT - arm.position.x
+	var model: Node3D = PartModels.instantiate(HAMMER_PATH)
+	if model == null:
+		var stick := _box(Vector3(front - 0.3, 0.12, 0.12), Vector3((front - 0.3) * 0.5, 0, 0), LAUNCHER_COLOR)
+		stick.reparent(arm, false)
+		var head := _box(Vector3(0.35, 0.7, 0.55), Vector3(front - 0.17, 0, 0), DARK)
+		head.reparent(arm, false)
+		return
+	var box: AABB = PartModels.bounds(model)
+	var pivots: Array[Transform3D] = PartModels.mounts(model, "pivot_")
+	var pivot: Vector3 = pivots[0].origin if not pivots.is_empty() else Vector3(box.position.x, box.get_center().y, 0)
+	var s: float = front / maxf(box.end.x - pivot.x, 0.001)
+	model.scale = Vector3.ONE * s
+	model.position = -pivot * s
+	arm.add_child(model)
+	PartModels.roughen(model, _color)
+
+
+## ハンマーを振る（画面が試合の記録の「振り上げ」を見て呼ぶ）。windup 秒で振り上げ、続けて振り下ろす
+func swing_hammer(windup: float) -> void:
+	if hammer_arms.is_empty():
+		return
+	_windup = maxf(windup, 0.01)
+	_swing_t = 0.0
+
+
+## 振り始めてから t 秒の腕の角度（度）。振り上げ → 振り下ろし → 叩いたまま → 構えに戻す
+func _hammer_angle(t: float) -> float:
+	if t < _windup:
+		var u: float = t / _windup
+		return lerpf(HAMMER_REST_DEG, HAMMER_RAISE_DEG, 1.0 - (1.0 - u) * (1.0 - u))
+	t -= _windup
+	if t < HAMMER_SLAM_SEC:
+		return lerpf(HAMMER_RAISE_DEG, HAMMER_SLAM_DEG, t / HAMMER_SLAM_SEC)
+	t -= HAMMER_SLAM_SEC
+	if t < HAMMER_HOLD_SEC:
+		return HAMMER_SLAM_DEG
+	t -= HAMMER_HOLD_SEC
+	return lerpf(HAMMER_SLAM_DEG, HAMMER_REST_DEG, clampf(t / HAMMER_BACK_SEC, 0.0, 1.0))
+
+
+func _swing_total() -> float:
+	return _windup + HAMMER_SLAM_SEC + HAMMER_HOLD_SEC + HAMMER_BACK_SEC
 
 
 ## 付けているスキル（parts.json のスキルのID）の印を作り直す。ブースターは後ろの噴射口2つと、使っている間の炎
@@ -187,11 +266,18 @@ func _physics_process(_delta: float) -> void:
 	_curr = now
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if not is_instance_valid(body):
 		return
 	var t: float = Engine.get_physics_interpolation_fraction()
 	global_transform = _prev.interpolate_with(_curr, t)
+	if _swing_t >= 0.0:
+		_swing_t += delta
+		var deg: float = HAMMER_REST_DEG if _swing_t >= _swing_total() else _hammer_angle(_swing_t)
+		for arm: Node3D in hammer_arms:
+			arm.rotation = Vector3(0, 0, deg_to_rad(deg))
+		if _swing_t >= _swing_total():
+			_swing_t = -1.0
 	for fl: MeshInstance3D in _boost_flames:
 		fl.visible = boosting
 		if boosting:

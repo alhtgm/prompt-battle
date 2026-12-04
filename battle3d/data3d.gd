@@ -27,6 +27,8 @@ const WEAPON_NUMBERS: Dictionary = {
 	"lift.enemy_radius": 0.0, "lift.max_height_diff": 0.0, "lift.up_speed": 0.0, "lift.spin": 0.0,
 	"rocket.gravity_scale": 0.0, "rocket.max_elevation_deg": 0.0, "rocket.muzzle_forward": 0.0,
 	"rocket.muzzle_up": 0.0, "rocket.hit_radius": 0.01, "rocket.splash_radius": 0.01, "rocket.pop": 0.0,
+	"hammer.enemy_radius": 0.0, "hammer.max_height_diff": 0.0, "hammer.windup_sec": 0.0, "hammer.slam_speed": 0.0,
+	"hammer.pin": 0.0,
 }
 ## battle3d.skills に必要な数値と、その下限
 const SKILL_NUMBERS: Dictionary = {"booster.kick_speed": 0.0, "booster.accel_mult": 0.0}
