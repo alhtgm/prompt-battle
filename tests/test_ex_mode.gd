@@ -1,0 +1,55 @@
+# 3D試走場の EXモード（Shift+1 で見た目を人型メカに替える）のテスト。
+# 人型メカが読めて体に付いていくこと、元の見た目が隠れること、歩くと骨が動き数値が壊れないことを確かめる。
+extends "res://tests/support/test_case.gd"
+
+const Mech3DView := preload("res://view/arena3d/mech3d_view.gd")
+
+
+func test_ex_mode_swaps_to_mech_and_walks() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var sandbox: Node3D = (load("res://view/arena3d/sandbox_3d.tscn") as PackedScene).instantiate()
+	tree.root.add_child(sandbox)
+	sandbox._set_ex(0, true)
+	var mech: Mech3DView = sandbox.mech_views[0]
+	check(mech != null and mech.uses_model, "人型メカのモデルが読める")
+	if mech == null or not mech.uses_model:
+		sandbox._set_ex(0, false)
+		sandbox.queue_free()
+		return
+	check(mech.bone_count() == 24, "骨が24本ある（%d）" % mech.bone_count())
+	check(not sandbox.robot_views[0].is_visible_in_tree(), "EXモードでは元の見た目を隠す")
+	check(not sandbox.robot_views[0].legs.is_visible_in_tree(), "蟻型の脚も隠れる")
+	check(mech.is_visible_in_tree(), "人型メカが見える")
+	# 2体ともCPUにして歩かせる
+	sandbox._watch = true
+	sandbox._apply_pilots()
+	var body: Node3D = sandbox.world.robots[0]
+	var thigh: int = mech.skeleton.find_bone("thigh_L")
+	var rest: Quaternion = mech.skeleton.get_bone_rest(thigh).basis.get_rotation_quaternion()
+	var max_swing: float = 0.0
+	var ok: bool = true
+	mech.slash()
+	for k: int in 180:
+		await tree.physics_frame
+		await tree.process_frame
+		var q: Quaternion = mech.skeleton.get_bone_pose_rotation(thigh)
+		max_swing = maxf(max_swing, rest.angle_to(q))
+		for i: int in mech.bone_count():
+			var p: Quaternion = mech.skeleton.get_bone_pose_rotation(i)
+			if not (is_finite(p.x) and is_finite(p.y) and is_finite(p.z) and is_finite(p.w)):
+				ok = false
+		var g: Vector3 = mech.global_position
+		if not (is_finite(g.x) and is_finite(g.y) and is_finite(g.z)):
+			ok = false
+	check(ok, "骨の回転と位置が NaN にならない")
+	check(max_swing > deg_to_rad(5.0), "歩くと腿が振れる（最大 %.1f°）" % rad_to_deg(max_swing))
+	var flat := Vector2(mech.global_position.x - body.global_position.x, mech.global_position.z - body.global_position.z)
+	check(flat.length() < 0.6, "人型メカが体の真下にいる（%.2f m）" % flat.length())
+	var bottom: float = body.global_position.y - body.size.y * 0.5
+	check(absf(mech.global_position.y - bottom) < 1.3, "足元が体の底の近くにある（%.2f m）" % (mech.global_position.y - bottom))
+	check(sandbox.hud.text.contains("EX"), "計器に EX と出る")
+	# 切ると元に戻る
+	sandbox._set_ex(0, false)
+	check(sandbox.robot_views[0].is_visible_in_tree(), "EXモードを切ると元の見た目に戻る")
+	check(not mech.is_visible_in_tree(), "EXモードを切ると人型メカは隠れる")
+	sandbox.queue_free()

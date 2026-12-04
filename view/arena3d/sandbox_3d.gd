@@ -3,6 +3,7 @@
 # Space：ブースト（ブースターを付けているとき）、
 # Tab：運転する機体を替える、P：2体ともCPUにして見る、L：見ている機体の武器を替える、K：ブースターを付け外し、G：ステージを替える、
 # R：運転中の機体を出る位置に戻す、Enter：やり直す、C：カメラ。武器は前の扇に相手が入ると自動で使う。
+# Shift+1：EXモード（見ている機体の見た目を人型メカ MECH_Vanguard に替える。物理の体と性能は同じ）。
 extends Node3D
 
 const Data3D := preload("res://battle3d/data3d.gd")
@@ -10,6 +11,7 @@ const BattleWorld := preload("res://battle3d/battle_world.gd")
 const ManualInput := preload("res://battle3d/manual_input.gd")
 const StageView := preload("res://view/arena3d/stage_view.gd")
 const Robot3DView := preload("res://view/arena3d/robot3d_view.gd")
+const Mech3DView := preload("res://view/arena3d/mech3d_view.gd")
 const RobotRules := preload("res://battle3d/robot_rules.gd")
 const Weapon3DFxView := preload("res://view/arena3d/weapon3d_fx_view.gd")
 const MockBrain := preload("res://agent/mock_brain.gd")
@@ -73,10 +75,14 @@ const CLASSIC_BACK: float = 7.5
 const CLASSIC_UP: float = 4.0
 const CLASSIC_WALL_MARGIN: float = 0.6
 const CLASSIC_OVERVIEW_POS := Vector3(0, 26, 24)
+## EXモード（Shift+1）：機体ごとに、見た目を人型メカにしているか。ステージを替えても残す
+static var _ex: Array[bool] = [false, false]
 var world: BattleWorld
 var robot_views: Array[Robot3DView] = []
 ## 運転している機体の見た目（カメラが追う）
 var robot_view: Robot3DView
+## EXモードの人型メカの見た目（機体ごと。初めて EX にしたときに作る）
+var mech_views: Array[Mech3DView] = []
 var camera: Camera3D
 var hud: Label
 var input: ManualInput
@@ -122,6 +128,10 @@ func _ready() -> void:
 		_booster.append(FIRST_BOOSTER[i])
 		_apply_loadout(i)
 	robot_view = robot_views[0]
+	mech_views.resize(world.robots.size())
+	for i: int in world.robots.size():
+		if _ex[i]:
+			_set_ex(i, true)
 	var fx := Weapon3DFxView.new()
 	add_child(fx)
 	fx.setup(world)
@@ -177,6 +187,9 @@ func _process(delta: float) -> void:
 		_log_read = 0
 		_lines.clear()
 		_face_camera_to(_followed)
+	var key_1: bool = _pressed(KEY_1)
+	if key_1 and Input.is_physical_key_pressed(KEY_SHIFT):
+		_set_ex(_followed, not _ex[_followed])
 	if _pressed(KEY_V):
 		_cam_mode = (_cam_mode + 1) % CAM_MODE_TEXT.size()
 		_apply_cam_mode()
@@ -188,6 +201,8 @@ func _process(delta: float) -> void:
 	_read_log()
 	for i: int in robot_views.size():
 		robot_views[i].boosting = world.skills.boosting(i)
+		if mech_views[i] != null:
+			mech_views[i].boosting = robot_views[i].boosting
 	_shake = maxf(0.0, _shake - SHAKE_DECAY * delta)
 	_update_camera(delta)
 	_update_hud()
@@ -246,6 +261,29 @@ func _apply_loadout(i: int) -> void:
 	robot_views[i].set_skills(sk)
 
 
+## EXモードを入れる・切る：見た目を人型メカと元の機体で入れ替える（物理の体・武器・性能は変えない）
+func _set_ex(i: int, on: bool) -> void:
+	if on and mech_views[i] == null:
+		var m := Mech3DView.new()
+		add_child(m)
+		m.setup(world.robots[i], robot_views[i])
+		if not m.uses_model:
+			push_warning("EXモードの機体のモデルが読めない：%s" % Mech3DView.MODEL_PATH)
+			m.queue_free()
+			return
+		mech_views[i] = m
+	_ex[i] = on
+	robot_views[i].visible = not on
+	if mech_views[i] != null:
+		mech_views[i].visible = on
+
+
+## EXモードの機体に剣を振らせる
+func _slash(i: int) -> void:
+	if i >= 0 and i < mech_views.size() and _ex[i] and mech_views[i] != null:
+		mech_views[i].slash()
+
+
 ## キーが押された瞬間だけ true
 func _pressed(key: Key) -> bool:
 	var down: bool = Input.is_physical_key_pressed(key)
@@ -264,6 +302,8 @@ func _read_log() -> void:
 				var dmg: Array = e["damage"]
 				_lines.append("%5.1fs 体当たり！ 速さ %.1f　赤 -%.1f / 青 -%.1f" % [e["t"], e["speed"], dmg[0], dmg[1]])
 				_shake = maxf(_shake, float(e["power"]))
+				for i: int in world.robots.size():
+					_slash(i)
 			"self_right":
 				_lines.append("%5.1fs %s が起き上がった" % [e["t"], ROBOT_NAMES[e["robot"]]])
 			"unstick":
@@ -271,6 +311,9 @@ func _read_log() -> void:
 			"lift":
 				_lines.append("%5.1fs %s がリフターで持ち上げた（%.1f）" % [e["t"], ROBOT_NAMES[e["robot"]], e["damage"]])
 				_shake = maxf(_shake, 0.5)
+				_slash(e["robot"])
+			"shot":
+				_slash(e["robot"])
 			"explode":
 				if float(e["damage"]) > 0.0:
 					_lines.append("%5.1fs %s のロケット%s（%.1f）" % [e["t"], ROBOT_NAMES[e["robot"]],
@@ -307,7 +350,8 @@ func _update_hud() -> void:
 			lines.append("WASD 画面の向きへ進む　Q/E カメラを回す")
 	lines.append("V カメラの操作：%s　Space ブースト　Tab 機体を替える　P 2体ともCPU（%s）　L 武器　K ブースター" % [
 		CAM_MODE_TEXT[_cam_mode], "オン" if _watch else "オフ"])
-	lines.append("G ステージ　R 戻す　Enter やり直す　C カメラ（%s）" % ["追いかける" if _chase else "見下ろす"])
+	lines.append("G ステージ　R 戻す　Enter やり直す　C カメラ（%s）　Shift+1 EXモード（%s）" % [
+		"追いかける" if _chase else "見下ろす", "人型メカ" if _ex[_followed] else "オフ"])
 	lines.append("")
 	for i: int in world.robots.size():
 		var rr: RobotRules = world.rules[i]
@@ -317,7 +361,7 @@ func _update_hud() -> void:
 		var sk: Array = world.skills.observation(i)
 		if not sk.is_empty():
 			boost = "　ブースター%s" % ("（使える）" if sk[0]["ready"] else ("（噴射中）" if world.skills.boosting(i) else "（待ち）"))
-		lines.append("%s%s HP %.0f / %.0f　%s%s%s　%s" % ["▶" if i == _followed else "　", ROBOT_NAMES[i], rr.hp, rr.max_hp,
+		lines.append("%s%s%s HP %.0f / %.0f　%s%s%s　%s" % ["▶" if i == _followed else "　", ROBOT_NAMES[i], "［EX］" if _ex[i] else "", rr.hp, rr.max_hp,
 			LOADOUT_TEXT[_loadout[i]], "" if ammo == null else "（弾 %d）" % int(ammo), boost, who])
 	var r = world.robots[_followed]
 	var v: Vector3 = r.linear_velocity
