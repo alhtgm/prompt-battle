@@ -1,6 +1,7 @@
 # 3D物理の実験の試走場（開発用。製品には出さない）。段丘ステージで、1体を手で運転し、もう1体はCPU（今の仮の頭脳）が動かす。
 # WASD：画面の向きへ進む（W 奥・A 左・W+A 左奥）、Q/E：カメラを回す、V：カメラの操作を替える（Q/E・マウス・前の設定）、
-# Space：ブースト（ブースターを付けているとき）、
+# 行きたい向きが機体の後ろ寄りなら振り向かずにバックする。Space 長押し：ジェットパック（上限の高さまで上る）、
+# Shift：ブースト（ブースターを付けているとき）、
 # Tab：運転する機体を替える、P：2体ともCPUにして見る、L：見ている機体の武器を替える（赤のはじめはハンマー）、K：ブースターを付け外し、G：ステージを替える、
 # R：運転中の機体を出る位置に戻す、Enter：やり直す、C：カメラ。武器は前の扇に相手が入ると自動で使う。
 extends Node3D
@@ -188,6 +189,7 @@ func _process(delta: float) -> void:
 	_read_log()
 	for i: int in robot_views.size():
 		robot_views[i].boosting = world.skills.boosting(i)
+		robot_views[i].jetting = world.robots[i].is_jetting()
 	_shake = maxf(0.0, _shake - SHAKE_DECAY * delta)
 	_update_camera(delta)
 	_update_hud()
@@ -307,7 +309,7 @@ func _update_hud() -> void:
 			lines.append("W/S 前後　A/D 曲がる（カメラは機体の後ろを追う）")
 		_:
 			lines.append("WASD 画面の向きへ進む　Q/E カメラを回す")
-	lines.append("V カメラの操作：%s　Space ブースト　Tab 機体を替える　P 2体ともCPU（%s）　L 武器　K ブースター" % [
+	lines.append("V カメラの操作：%s　Space 長押し ジェット　Shift ブースト　Tab 機体を替える　P 2体ともCPU（%s）　L 武器　K ブースター" % [
 		CAM_MODE_TEXT[_cam_mode], "オン" if _watch else "オフ"])
 	lines.append("G ステージ　R 戻す　Enter やり直す　C カメラ（%s）" % ["追いかける" if _chase else "見下ろす"])
 	lines.append("")
@@ -324,8 +326,9 @@ func _update_hud() -> void:
 	var r = world.robots[_followed]
 	var v: Vector3 = r.linear_velocity
 	lines.append("")
-	lines.append("速さ %.1f m/s　高さ %.2f m　接地 %d/4　傾き %.0f°" % [Vector2(v.x, v.z).length(), r.global_position.y,
-		roundi(r.ground_ratio * 4.0), rad_to_deg(acos(clampf(1.0 - r.tilt(), -1.0, 1.0)))])
+	lines.append("速さ %.1f m/s　高さ %.2f m（ジェットの上限 %.1f m%s）　接地 %d/4　傾き %.0f°" % [
+		Vector2(v.x, v.z).length(), r.global_position.y, float(world.data.cfg["jetpack"]["max_height"]),
+		"、噴射中" if r.is_jetting() else "", roundi(r.ground_ratio * 4.0), rad_to_deg(acos(clampf(1.0 - r.tilt(), -1.0, 1.0)))])
 	lines.append("")
 	lines.append_array(_lines)
 	if world.over:

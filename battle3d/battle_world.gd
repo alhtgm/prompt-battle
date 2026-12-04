@@ -61,6 +61,7 @@ func setup(game_data: Data3D, stage_id: String, robot_count: int = 2) -> void:
 		var r := RobotBody.new()
 		r.name = "Robot%d" % i
 		r.setup(data.robot_cfg(), float(data.cfg["gravity"]))
+		r.jet_cfg = data.cfg.get("jetpack", {})
 		add_child(r)
 		robots.append(r)
 		rules.append(RobotRules.new())
@@ -150,6 +151,12 @@ func set_control(i: int, steer: float, throttle: float) -> void:
 	robots[i].throttle = clampf(throttle, -1.0, 1.0)
 
 
+## ジェットパックを噴かすか（手動運転の Space 長押し）。試合が終わったあとは止める
+func set_jet(i: int, on: bool) -> void:
+	if i < robots.size():
+		robots[i].jet = on and not over
+
+
 ## 機体を出る位置へ戻す（止めて、まっすぐにする）
 func reset_robot(i: int) -> void:
 	var s: Dictionary = stage["spawns"][i]
@@ -161,6 +168,7 @@ func place_robot(i: int, ground: Vector3, facing_deg: float) -> void:
 	var r: RobotBody = robots[i]
 	r.steer = 0.0
 	r.throttle = 0.0
+	r.jet = false
 	_teleport(r, Transform3D(Basis(Vector3.UP, -deg_to_rad(facing_deg)), ground + Vector3(0, r.rest_height(), 0)))
 
 
@@ -282,7 +290,7 @@ func _rescue(i: int, delta: float) -> void:
 	var cfg: Dictionary = _match()["rescue"]
 	var touching: bool = robots.size() > 1 and r.get_colliding_bodies().has(robots[1 - i])
 	var beached: bool = r.ground_ratio < 1.0 and r.linear_velocity.length() < float(cfg["speed"]) \
-		and not Observation3D.is_flipped(r) and not has_fallen(i) and not touching
+		and not Observation3D.is_flipped(r) and not has_fallen(i) and not touching and not r.is_jetting()
 	if not beached:
 		rules[i].beached_t = 0.0
 		return
@@ -346,6 +354,7 @@ func _finish(winner: int, reason: String) -> void:
 	for r: RobotBody in robots:
 		r.steer = 0.0
 		r.throttle = 0.0
+		r.jet = false
 	if reason == REASON_DESTROYED:
 		for i: int in 2:
 			robots[i].disabled = rules[i].hp <= 0.0

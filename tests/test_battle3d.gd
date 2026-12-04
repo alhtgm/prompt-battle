@@ -201,7 +201,7 @@ func test_ant_legs_walk_with_tripod_gait() -> void:
 
 
 func test_wasd_follows_the_screen() -> void:
-	# WASD は画面の向き：前を向いた機体で、W は真っすぐ進み、A は左へ曲がる。真後ろ（S）はその場で回る
+	# WASD は画面の向き：前を向いた機体で、W は真っすぐ進み、A は左へ曲がる。真後ろ（S）はバックする（下のテスト）
 	var fwd := Vector3(1, 0, 0)
 	var view := Vector3(1, 0, 0)  # 画面の奥が機体の前
 	var w: Vector2 = ManualInput.control_for(fwd, view, 1.0, 0.0)
@@ -225,6 +225,102 @@ func test_steer_left_turns_counterclockwise_from_above() -> void:
 		await _wait_physics(1)
 	var h: Vector3 = _heading(w, 0)
 	check(h.z < -0.3, "左へ曲がると -z の側を向く（向き %s）" % str(h))
+	w.queue_free()
+
+
+func test_back_key_reverses_without_turning() -> void:
+	# 行きたい向きが後ろ寄りなら、振り向かずにバックする（画面の右は +z）
+	var fwd := Vector3(1, 0, 0)
+	var view := Vector3(1, 0, 0)
+	var s: Vector2 = ManualInput.control_for(fwd, view, -1.0, 0.0)
+	check(absf(s.x) < 0.01 and s.y < -0.99, "S は向きを変えずに真っすぐバック（%s）" % s)
+	var sa: Vector2 = ManualInput.control_for(fwd, view, -1.0, -1.0)
+	check(sa.y < -0.3 and sa.x < -0.5, "S+A はお尻を左手前へ向けながらバック（%s）" % sa)
+	var sd: Vector2 = ManualInput.control_for(fwd, view, -1.0, 1.0)
+	check(sd.y < -0.3 and sd.x > 0.5, "S+D はお尻を右手前へ向けながらバック（%s）" % sd)
+	# 画面の手前を向いた機体で W（奥へ）を押すと、振り向かずに奥へバックする
+	var w_facing_camera: Vector2 = ManualInput.control_for(Vector3(-1, 0, 0), view, 1.0, 0.0)
+	check(absf(w_facing_camera.x) < 0.01 and w_facing_camera.y < -0.99, "手前を向いた機体の W もバック（%s）" % w_facing_camera)
+	var a: Vector2 = ManualInput.control_for(fwd, view, 0.0, -1.0)
+	check(a.y == 0.0 and a.x > 0.9, "真横（A）はこれまでどおりその場で回る（%s）" % a)
+
+
+func test_reversing_keeps_heading_and_moves_back() -> void:
+	var w := _world()
+	w.place_robot(0, Vector3(-11, 0, 10), 0)
+	await _wait_physics(20)
+	var start: Vector3 = w.robots[0].global_position
+	var view := Vector3(1, 0, 0)  # 画面の奥が機体の前
+	for k: int in 60:
+		var c: Vector2 = ManualInput.control_for(w.robots[0].global_transform.basis.x, view, -1.0, 0.0)
+		w.set_control(0, c.x, c.y)
+		await _wait_physics(1)
+	var h: Vector3 = _heading(w, 0)
+	var moved: Vector3 = w.robots[0].global_position - start
+	check(h.x > 0.98, "向きは変わらない（向き %s）" % str(h))
+	check(moved.x < -1.0, "後ろ（-x）へ下がる（動いた %s）" % str(moved))
+	w.queue_free()
+
+
+## ジェットパックを frames 刻み噴かし続け、そのあいだの一番高い中心の高さを返す
+func _jet_for(w: BattleWorld, frames: int) -> float:
+	var top: float = -INF
+	for k: int in frames:
+		w.set_jet(0, true)
+		await _wait_physics(1)
+		top = maxf(top, w.robots[0].global_position.y)
+		check(_finite(w.robots[0].global_position) and _finite(w.robots[0].linear_velocity), "数値が壊れない")
+	return top
+
+
+func test_jetpack_rises_and_stops_at_height_cap() -> void:
+	var w := _world()
+	w.place_robot(0, Vector3(-11, 0, 10), 0)
+	await _wait_physics(30)
+	var r = w.robots[0]
+	var ground_y: float = r.global_position.y
+	var cap: float = float(w.data.cfg["jetpack"]["max_height"])
+	var top: float = await _jet_for(w, 360)  # 6 秒噴かし続ける
+	var y: float = r.global_position.y
+	check(y > ground_y + 2.0, "長押しで上る（%.2f → %.2f）" % [ground_y, y])
+	check(top < cap + 0.3, "高さの上限を大きく超えない（一番高い %.2f、上限 %.1f）" % [top, cap])
+	check(absf(y - cap) < 0.3 and absf(r.linear_velocity.y) < 0.3,
+		"上限で浮いたまま止まる（高さ %.2f、縦の速さ %.2f）" % [y, r.linear_velocity.y])
+	check(r.tilt() < 0.05, "浮いている間も水平を保つ（傾き %.3f）" % r.tilt())
+	check(not w.log.any(func(e: Dictionary) -> bool: return e["type"] == "rescue"), "浮いている間は救出されない")
+	# 離すと落ちて、床に戻る
+	w.set_jet(0, false)
+	await _wait_physics(180)
+	check(r.ground_ratio == 1.0 and r.global_position.y < ground_y + 0.1,
+		"離すと床に戻る（高さ %.2f、接地 %.2f）" % [r.global_position.y, r.ground_ratio])
+	w.queue_free()
+
+
+func test_jetpack_allows_some_air_control() -> void:
+	var w := _world()
+	w.place_robot(0, Vector3(-11, 0, 10), 0)
+	await _wait_physics(30)
+	await _jet_for(w, 90)  # 浮かせる
+	var start: Vector3 = w.robots[0].global_position
+	check(w.robots[0].ground_ratio == 0.0, "地面から離れている")
+	for k: int in 60:
+		w.set_jet(0, true)
+		w.set_control(0, 0.0, 1.0)
+		await _wait_physics(1)
+	var moved: Vector3 = w.robots[0].global_position - start
+	check(moved.x > 1.0, "浮いたまま前へ進める（動いた %s）" % str(moved))
+	w.set_jet(0, false)
+	w.queue_free()
+
+
+func test_jetpack_stops_when_match_is_over() -> void:
+	var w := _world(2)
+	w.set_jet(0, true)
+	check(w.robots[0].is_jetting(), "試合中は噴かせる")
+	w._finish(-1, BattleWorld.REASON_TIME)
+	check(not w.robots[0].is_jetting(), "試合が終わったら止まる")
+	w.set_jet(0, true)
+	check(not w.robots[0].is_jetting(), "終わったあとは噴かせない")
 	w.queue_free()
 
 

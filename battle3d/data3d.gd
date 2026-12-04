@@ -32,6 +32,11 @@ const WEAPON_NUMBERS: Dictionary = {
 }
 ## battle3d.skills に必要な数値と、その下限
 const SKILL_NUMBERS: Dictionary = {"booster.kick_speed": 0.0, "booster.accel_mult": 0.0}
+## battle3d.jetpack に必要な数値と、その下限
+const JETPACK_NUMBERS: Dictionary = {
+	"max_height": 0.1, "fade": 0.01, "climb_speed": 0.0, "thrust_accel": 0.0, "response": 0.0,
+	"air_control": 0.0, "level_rate": 0.0, "level_response": 0.0,
+}
 ## battle3d.match に必要な数値と、その下限（"self_right.sec" は match.self_right.sec）
 const MATCH_NUMBERS: Dictionary = {
 	"time_limit_sec": 1.0, "draw_hp_ratio_diff": 0.0,
@@ -153,6 +158,7 @@ func _load_cfg(battle3d: Variant) -> void:
 	_check_group("ram", RAM_NUMBERS)
 	_check_group("weapons", WEAPON_NUMBERS)
 	_check_group("skills", SKILL_NUMBERS)
+	_check_group("jetpack", JETPACK_NUMBERS)
 	_check_group("match", MATCH_NUMBERS)
 	_check_group("nav", NAV_NUMBERS)
 	_check_group("driver", DRIVER_NUMBERS)

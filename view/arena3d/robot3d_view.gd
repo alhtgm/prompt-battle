@@ -50,6 +50,9 @@ var _skill_marks: Node3D
 var _boost_flames: Array[MeshInstance3D] = []
 ## ブースターが効いているか（画面が毎フレーム入れる）
 var boosting: bool = false
+## ジェットパックの炎（機体の底から下へ。噴かしている間だけ見せる）と、噴かしているか（画面が毎フレーム入れる）
+var _jet_flames: Array[MeshInstance3D] = []
+var jetting: bool = false
 ## ハンマーの腕（軸で回す入れ物）と、振り始めてからの秒数（負なら振っていない）、振り上げにかける秒数
 var hammer_arms: Array[Node3D] = []
 var _swing_t: float = -1.0
@@ -69,6 +72,7 @@ func setup(target: RobotBody, color: Color) -> void:
 	add_child(_weapon_marks)
 	_skill_marks = Node3D.new()
 	add_child(_skill_marks)
+	_add_jet_flames()
 	_curr = body.global_transform
 	_prev = _curr
 	global_transform = _curr
@@ -257,6 +261,21 @@ func set_skills(ids: Array) -> void:
 		_boost_flames.append(mf)
 
 
+## ジェットパックの炎：機体の底の四隅寄りから下へ伸びる4つ（ブースターと同じ色）
+func _add_jet_flames() -> void:
+	var size: Vector3 = body.size
+	for sx: float in [-1.0, 1.0]:
+		for sz: float in [-1.0, 1.0]:
+			var flame := CylinderMesh.new()
+			flame.top_radius = 0.16
+			flame.bottom_radius = 0.02
+			flame.height = 0.7
+			var mf := _add(flame, Vector3(sx * size.x * 0.25, -size.y * 0.5 - 0.4, sz * size.z * 0.25), BOOST_FLAME_COLOR)
+			(mf.material_override as StandardMaterial3D).shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			mf.visible = false
+			_jet_flames.append(mf)
+
+
 func _physics_process(_delta: float) -> void:
 	if not is_instance_valid(body):
 		return
@@ -282,6 +301,11 @@ func _process(delta: float) -> void:
 		fl.visible = boosting
 		if boosting:
 			fl.scale = Vector3.ONE * (0.8 + 0.4 * absf(sin(float(Time.get_ticks_msec()) * 0.05)))
+	for k: int in _jet_flames.size():
+		var jf: MeshInstance3D = _jet_flames[k]
+		jf.visible = jetting
+		if jetting:
+			jf.scale = Vector3(1.0, 0.8 + 0.5 * absf(sin(float(Time.get_ticks_msec()) * 0.04 + float(k))), 1.0)
 
 
 func _box(size: Vector3, pos: Vector3, color: Color) -> MeshInstance3D:

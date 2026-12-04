@@ -1,5 +1,6 @@
 # 機体1体の物理（docs/design-3d.md「機体（アーケード式）」）。箱1つの剛体を、四隅から下へ飛ばす光線とバネで浮かせ、
 # 接地しているときだけ「走る・曲がる・横滑りを止める」を効かせる。空中では物理のまま飛び、転がる。前は +x。
+# ジェットパック（jet）を噴かしている間は、上限の高さまで上り、空中でも少しだけ操縦が効く。
 extends RigidBody3D
 
 const StageBuilder := preload("res://battle3d/stage_builder.gd")
@@ -15,6 +16,10 @@ var slide_control: float = 1.0
 ## スキル（ブースター）で上がる、最高速度の倍率と、加速の倍率（BattleWorld のスキルが入れる。ふだんは 1）
 var speed_mult: float = 1.0
 var accel_mult: float = 1.0
+## ジェットパックを噴かしているか（手動運転の Space 長押し。BattleWorld.set_jet が入れる）と、
+## その数値（rules.json の battle3d.jetpack。空なら噴かせない）
+var jet: bool = false
+var jet_cfg: Dictionary = {}
 
 ## 直近の刻みで地面に届いた光線の割合（0〜1）と、地面の向きの平均
 var ground_ratio: float = 0.0
@@ -127,14 +132,46 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			state.apply_force(up * f, offset)
 	ground_ratio = float(hits) / float(_ray_origins.size())
 	ground_normal = normal_sum.normalized() if hits > 0 else Vector3.UP
-	if hits == 0 or disabled:
-		return  # 空中では操縦が効かない。壊れた機体も動かない
-	_drive(state, xform, dt)
+	if disabled:
+		return  # 壊れた機体は動かない
+	var jetting: bool = is_jetting()
+	if jetting:
+		_jet(state, xform, dt, hits == 0)
+	if hits == 0 and not jetting:
+		return  # 空中では操縦が効かない（ジェットパックを噴かしている間だけ air_control の割合で効く）
+	var air: float = float(jet_cfg["air_control"]) if jetting else 0.0
+	_drive(state, xform, dt, maxf(ground_ratio, air))
 
 
-## 接地の割合に応じて、走る・横滑りを止める・曲がるを速さに直接効かせる（重さによらず同じ手触りにするため）
-func _drive(state: PhysicsDirectBodyState3D, xform: Transform3D, dt: float) -> void:
-	var g: float = ground_ratio * (slide_control if slide_t > 0.0 else 1.0)
+## ジェットパックを噴かしているか（数値がないとき・壊れたときは噴かない）
+func is_jetting() -> bool:
+	return jet and not disabled and not jet_cfg.is_empty()
+
+
+## ジェットパック：上へ押し上げる。床（y = 0）から機体の中心までの高さが max_height に近づくほど上る速さを絞り、
+## 上限で浮いたまま止まる（上限より上では押し上げない）。浮いている間は傾きを水平へ戻す
+func _jet(state: PhysicsDirectBodyState3D, xform: Transform3D, dt: float, airborne: bool) -> void:
+	var cap: float = float(jet_cfg["max_height"])
+	var fade: float = maxf(float(jet_cfg["fade"]), 0.01)
+	var target_vy: float = float(jet_cfg["climb_speed"]) * clampf((cap - xform.origin.y) / fade, -1.0, 1.0)
+	var g: float = state.total_gravity.length()
+	var vy: float = state.linear_velocity.y
+	# 重さによらず同じ動きにするため、加速度で決めて重さを掛ける。下へは引かない（0 未満にしない）
+	var a: float = clampf(g + (target_vy - vy) * float(jet_cfg["response"]), 0.0, g + float(jet_cfg["thrust_accel"]))
+	state.apply_central_force(Vector3.UP * a * mass)
+	if not airborne:
+		return
+	var av: Vector3 = state.angular_velocity
+	var up: Vector3 = xform.basis.y.normalized()
+	var yaw: Vector3 = Vector3.UP * av.dot(Vector3.UP)
+	var want: Vector3 = up.cross(Vector3.UP) * float(jet_cfg["level_rate"])  # 水平へ戻る向きの回転
+	state.angular_velocity = yaw + (av - yaw).lerp(want, minf(1.0, float(jet_cfg["level_response"]) * dt))
+
+
+## 接地の割合（ジェットパックで浮いているときは air_control）に応じて、走る・横滑りを止める・曲がるを
+## 速さに直接効かせる（重さによらず同じ手触りにするため）
+func _drive(state: PhysicsDirectBodyState3D, xform: Transform3D, dt: float, control: float) -> void:
+	var g: float = control * (slide_control if slide_t > 0.0 else 1.0)
 	var n: Vector3 = ground_normal
 	var fwd: Vector3 = xform.basis.x
 	fwd = (fwd - n * fwd.dot(n))
