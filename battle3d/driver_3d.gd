@@ -98,7 +98,7 @@ func drive(delta: float) -> Dictionary:
 			goal = _retreat_goal(p, u, perp, float(it["retreat_dist"]), float(it["wall_margin"]))
 			direct = false
 		"push_to_pit":
-			var pit: Dictionary = StageBuilder.nearest_pit_edge(world.stage, e)
+			var pit: Dictionary = world.nearest_drop(e)  # 穴の縁と、サドンデスで崩れた縁のうち近い方
 			if not pit.is_empty():
 				var dp: Vector3 = _flat(pit["point"] - e)
 				if dp.length_squared() < 1e-4:
@@ -132,6 +132,17 @@ func drive(delta: float) -> Dictionary:
 			aim = true
 			throttle = 0.0
 
+	# サドンデス：崩れる（崩れた）所に行き先を置かない。自分がその外にいれば、まず内側へ戻る
+	var keep: float = world.sudden_death.keep_half()
+	if keep != INF:
+		if maxf(absf(p.x), absf(p.z)) > keep:
+			goal = Vector3(clampf(p.x, -keep, keep), p.y, clampf(p.z, -keep, keep))
+			aim = false
+			throttle = 1.0
+			direct = false
+		else:
+			goal.x = clampf(goal.x, -keep, keep)
+			goal.z = clampf(goal.z, -keep, keep)
 	target = goal
 	var dir: Vector3 = u
 	if not aim:
@@ -231,7 +242,7 @@ func _lethal_ahead(me: Node3D, p: Vector3, fwd: Vector3, speed: float) -> bool:
 
 ## 相手から離れる先。壁際なら横へ流れる。網の上の一番近い点に寄せる
 func _retreat_goal(p: Vector3, u: Vector3, perp: Vector3, back: float, margin: float) -> Vector3:
-	var lim: float = float(world.stage["half_size"]) - margin
+	var lim: float = minf(float(world.stage["half_size"]) - margin, world.sudden_death.keep_half())
 	var g: Vector3 = p - u * back
 	if absf(g.x) > lim or absf(g.z) > lim:
 		g = p + perp * side * back

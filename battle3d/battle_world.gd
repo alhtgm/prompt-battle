@@ -10,6 +10,7 @@ const Driver3D := preload("res://battle3d/driver_3d.gd")
 const Observation3D := preload("res://battle3d/observation_3d.gd")
 const Weapons3D := preload("res://battle3d/weapons_3d.gd")
 const Skills3D := preload("res://battle3d/skills_3d.gd")
+const SuddenDeath3D := preload("res://battle3d/sudden_death_3d.gd")
 
 const REASON_FALL: String = "fall"
 const REASON_DESTROYED: String = "destroyed"
@@ -31,6 +32,8 @@ var drivers: Array[Driver3D] = []
 var weapons: Weapons3D
 ## スキル（ブースター）
 var skills: Skills3D
+## サドンデス（終盤に外周の床が崩れる）
+var sudden_death: SuddenDeath3D
 
 ## 試合の経過時間（秒）と制限時間
 var time: float = 0.0
@@ -42,7 +45,9 @@ var result: Dictionary = {}
 ## {"type": "ram", "t", "pos", "speed", "power", "damage": [0への, 1への]} / {"type": "self_right", "robot"} /
 ## {"type": "lift", "robot", "target", "damage", "pos"} / {"type": "shot", "robot", "weapon", "id"} /
 ## {"type": "explode", "robot", "id", "pos", "direct", "damage"} / {"type": "skill", "robot", "behavior", "name"} /
-## {"type": "boost_pad", "robot", "pad"（stages3d.json の boost_pads の番号）} / {"type": "unstick", "pos"} / {"type": "rescue", "robot"} / {"type": "intent", "robot", "intent", "say"} / {"type": "over", "winner", "reason", "pos"（決着したときの2体の位置）}
+## {"type": "boost_pad", "robot", "pad"（stages3d.json の boost_pads の番号）} /
+## {"type": "collapse_warn", "half"（崩れたあとの範囲）, "at"（崩れる時刻）, "from"（今の範囲）} /
+## {"type": "collapse", "half", "removed"（崩れた床の箱 { pos, size } の配列）} / {"type": "unstick", "pos"} / {"type": "rescue", "robot"} / {"type": "intent", "robot", "intent", "say"} / {"type": "over", "winner", "reason", "pos"（決着したときの2体の位置）}
 var log: Array[Dictionary] = []
 
 ## 直前の刻みの前の速さ（体当たりの強さを、ぶつかって速さが変わる前の値で測るため）
@@ -73,6 +78,7 @@ func setup(game_data: Data3D, stage_id: String, robot_count: int = 2) -> void:
 		drivers.append(Driver3D.new(self, i))
 	weapons = Weapons3D.new(self)
 	skills = Skills3D.new(self)
+	sudden_death = SuddenDeath3D.new(self)
 	restart()
 
 
@@ -137,6 +143,9 @@ func restart() -> void:
 		weapons.reset()
 	if skills != null:
 		skills.reset()
+	if sudden_death != null:
+		_restore_stage()
+		sudden_death.reset(stage_bodies.slice(0, (stage.get("boxes", []) as Array).size()))
 	for i: int in drivers.size():
 		drivers[i].reset()
 		if brains[i] != null:
@@ -182,6 +191,7 @@ func _physics_process(delta: float) -> void:
 	if robots.size() < 2 or over:
 		return
 	time += delta
+	sudden_death.step()  # 予告と崩れ（試合時間で決まる）
 	if robots[0].get_colliding_bodies().has(robots[1]):
 		rules[0].last_touch_t = time
 		rules[1].last_touch_t = time
@@ -212,6 +222,11 @@ func _think(i: int) -> void:
 	var r: RobotRules = rules[i]
 	var agent: Dictionary = data.rules_all["agent"]
 	var replan: Dictionary = data.rules_all["battle"]["replan"]
+	if sudden_death.warn_at != INF and r.warned_for != sudden_death.warn_at:
+		# 床が崩れる予告：予告ごとに1回だけ考え直す切っ掛けにする
+		r.warned_for = sudden_death.warn_at
+		r.trigger = "床が崩れる"
+		r.notes.append("床が崩れる")
 	var flipped: bool = Observation3D.is_flipped(robots[i])
 	if flipped and not r.was_flipped:
 		r.trigger = "ひっくり返された"
@@ -283,6 +298,29 @@ func _self_right(i: int, delta: float) -> void:
 
 # ---- ギミック ----
 
+## 落ちたら負けの縁で、上から見た点 p に一番近い所（穴の縁と、サドンデスで崩れた縁のうち近い方）。なければ空の辞書
+## 返す辞書：{ "point": 縁の上の点, "dist": 縁までの距離（穴や崩れた所の中は 0）, "center": 落ちる側の点 }
+func nearest_drop(p: Vector3) -> Dictionary:
+	var best: Dictionary = StageBuilder.nearest_pit_edge(stage, p)
+	var edge: Dictionary = sudden_death.nearest_edge(p) if sudden_death != null else {}
+	if best.is_empty() or (not edge.is_empty() and float(edge["dist"]) < float(best["dist"])):
+		best = edge
+	return best
+
+
+## やり直すときに、サドンデスで崩した床の当たり判定を元に戻す（試合の始めの形にする）
+func _restore_stage() -> void:
+	if sudden_death.collapses == 0:
+		return  # 崩れていなければ、組み立てたままの形
+	for b: StaticBody3D in stage_bodies:
+		if is_instance_valid(b):
+			if b.get_parent() == self:
+				remove_child(b)
+			b.queue_free()
+	stage_bodies = StageBuilder.build(self, stage)
+	if nav_region != null:
+		nav_region.navigation_mesh = StageBuilder.bake_navmesh(self, data.cfg["nav"])
+
 ## 加速板：機体の中心が板の上に入ったら、板の向きの速さを launch_speed まで一気に上げる。
 ## 打ち出したあとは、板から出るまでと cooldown_sec 秒は打ち出さない（止まったまま何度も打ち出されないように）
 func _boost_pads(i: int, delta: float) -> void:
@@ -310,9 +348,11 @@ func _boost_pads(i: int, delta: float) -> void:
 	log.append({"type": "boost_pad", "t": time, "robot": i, "pad": on})
 
 
-## 地面の点 ground が乗っている加速板の番号（なければ -1）。板の高さとの差が tolerance 以内のときだけ
+## 地面の点 ground が乗っている加速板の番号（なければ -1）。板の高さとの差が tolerance 以内のときだけ。崩れた所の板は効かない
 func pad_under(ground: Vector3, tolerance: float) -> int:
 	var pads: Array = stage.get("boost_pads", [])
+	if sudden_death != null and sudden_death.is_collapsed(ground):
+		return -1
 	for k: int in pads.size():
 		var pos: Array = pads[k]["pos"]
 		var size: Array = pads[k]["size"]

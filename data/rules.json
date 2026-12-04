@@ -198,6 +198,7 @@
       "weapons": "武器（docs/design-3d.md「武器とダメージ」）。ダメージ・ノックバック・連射間隔・角度・届く距離・射程・弾数・弾の速さは data/parts.json の値を使う（抽選するステータスは範囲の真ん中）。lift：前の扇（arc_deg）と届く距離（機体の半分の長さ + enemy_radius + reach）に、高さの差 max_height_diff 以内の相手がいたら、上へ up_speed、自分の前の向きへ knockback ÷ 相手の重さの速さを足し、遠ざかる向きへ倒れる回転 spin（ラジアン/秒）を足す。rocket：重力（battle3d.gravity × gravity_scale）で弧を描く。相手に届く打ち出しの角度（低い方、max_elevation_deg まで）がなければ撃たない。弾は機体の前 muzzle_forward・上 muzzle_up から出る。相手の中心から hit_radius 以内を通るか地形に当たったら爆発し、splash_radius まで（hit_radius より外は離れるほど弱く）ダメージ、ノックバック ÷ 相手の重さの速さで吹き飛ばし、上へ pop を足す",
       "ram.chaos": "体当たりで暴れる動き（docs/design-3d.md「機体」の暴れ具合）。強さ（ぶつかる速さ ÷ impact_full_speed、最大1）に比例して、相手を突き飛ばす速さ knock、浮かせる速さ pop、ぶつかった向きへ転がす回転 tumble（ラジアン/秒）を足す。spin_coef はかすめた速さ（m/s）1あたりの横回転。ぶつけた側にも recoil の割合で同じものが返る（止まっている相手にぶつけたとき）。軽い機体ほど大きく動く。当たったあと slide_sec 秒は、走る・曲がる・横滑りを止めるが slide_control の割合しか効かない（滑る）",
       "skills": "スキル（docs/design-3d.md「スキル」）。待ち時間・続く時間・倍率は data/parts.json の値（抽選するステータスは範囲の真ん中）。booster：使った瞬間に前（上から見た向き）へ kick_speed の速さを足し、続く間は最高速度に speed_mult、加速の上限と詰める速さに accel_mult をかける",
+      "gimmicks.sudden_death": "サドンデス（stages3d.json で sudden_death: true のステージだけ）。残り start_left_sec 秒から、warn_sec 秒の予告のあと、外周が幅 step だけ崩れて床がなくなる。interval_sec 秒ごとに繰り返し、安全な範囲（中心からの距離）が min_half より狭くなるなら止める（今のバトルの battle.gimmicks.sudden_death と同じ値）。CPU は予告が出たら、崩れたあとの範囲の内側 keep_in 以上に行き先を収める",
       "gimmicks": "ステージのギミック（docs/design-3d.md「ギミック」）。boost：加速板。機体の中心が板の上（板の高さとの差が height_tolerance 以内）に入ると、板の矢印の向きの速さを launch_speed まで一気に上げる（向きに沿わない速さはそのまま）。打ち出したあとは、板から出るまでと cooldown_sec 秒は打ち出さない（今のバトルの battle.gimmicks.boost と同じ値）",
       "nav": "経路探索の網（docs/design-3d.md「CPU操縦」）。ステージの当たり判定から焼く。agent_radius は機体が通れる幅の半分、max_climb は登れる段差、max_slope は登れる坂の角度。cell_* は網の細かさ（Godot の経路探索の世界の既定 0.25 に合わせる）",
       "driver": "CPUの実行役（battle3d/driver_3d.gd）。waypoint_reach：道の点にこれだけ近づいたら次の点へ。repath_sec / repath_move：道を引き直す間隔と、目標がこれだけ動いたら引き直す距離。steer_gain：向きのずれ（ラジアン）からハンドルへの倍率。sharp_turn_*：ずれがこの角度を超えたらアクセルをこの割合に絞る。arrive_dist：目標にこれだけ近づいたら止まる。corner_*：道の次の点で曲がる角度が大きいほど、その点の corner_brake_sec 秒手前から、曲がれる速さ（最高速度 × cos(曲がる角度)、最低 corner_min_speed）まで落とす。lookahead*：進む向きのこれだけ先（+速さ×per_speed＋止まるまでに要る距離 速さ²÷2÷加速の上限）に床がないか確かめ、lethal_drop より深く落ちるなら止まる（前へ進むときも、下がるときも）。stuck_*：踏んでいる（曲がろうとしている）のに、速さ stuck_speed 未満で曲がる速さも毎秒 stuck_turn_deg 未満が stuck_sec 続いたら、unstuck_sec 秒バックしながら曲がって抜け出す。near_pit_dist：穴の縁からこの距離なら「穴の近く」。high_min_top / high_min_size：上面がこの高さ以上・この幅以上の箱を高台とみなす。intent：方針ごとの距離（初めは今のバトルの battle.intent と同じ値）",
@@ -276,6 +277,14 @@
         "launch_speed": 16.0,
         "cooldown_sec": 0.5,
         "height_tolerance": 1.0
+      },
+      "sudden_death": {
+        "start_left_sec": 25.0,
+        "warn_sec": 3.0,
+        "interval_sec": 8.0,
+        "step": 2.5,
+        "min_half": 10.0,
+        "keep_in": 1.5
       }
     },
     "skills": {

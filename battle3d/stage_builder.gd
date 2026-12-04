@@ -57,6 +57,14 @@ static func _add_body(parent: Node3D, shape: Shape3D, xform: Transform3D) -> Sta
 ## 当たり判定（LAYER_STAGE の StaticBody3D）から経路探索の網を焼き、parent の下に置く。
 ## parent はシーンの木に入っていること。網が使えるようになるのは、経路探索の世界が更新されたあと（数刻み後）
 static func build_nav(parent: Node3D, nav_cfg: Dictionary) -> NavigationRegion3D:
+	var region := NavigationRegion3D.new()
+	region.navigation_mesh = bake_navmesh(parent, nav_cfg)
+	parent.add_child(region)
+	return region
+
+
+## parent の下の当たり判定（LAYER_STAGE の StaticBody3D）から、経路探索の網を焼いて返す（サドンデスで床が崩れたら焼き直す）
+static func bake_navmesh(parent: Node3D, nav_cfg: Dictionary) -> NavigationMesh:
 	var nm := NavigationMesh.new()
 	nm.cell_size = float(nav_cfg["cell_size"])
 	nm.cell_height = float(nav_cfg["cell_height"])
@@ -69,10 +77,7 @@ static func build_nav(parent: Node3D, nav_cfg: Dictionary) -> NavigationRegion3D
 	var src := NavigationMeshSourceGeometryData3D.new()
 	NavigationServer3D.parse_source_geometry_data(nm, src, parent)
 	NavigationServer3D.bake_from_source_geometry_data(nm, src)
-	var region := NavigationRegion3D.new()
-	region.navigation_mesh = nm
-	parent.add_child(region)
-	return region
+	return nm
 
 
 ## 高台（上面が min_top 以上で、幅も奥行きも min_size 以上の箱）の一覧。{ "top": 上面の中心, "half": [x, z] の半分の大きさ }

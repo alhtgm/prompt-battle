@@ -33,6 +33,8 @@ const SKILL_NUMBERS: Dictionary = {"booster.kick_speed": 0.0, "booster.accel_mul
 ## battle3d.gimmicks に必要な数値と、その下限
 const GIMMICK_NUMBERS: Dictionary = {
 	"boost.launch_speed": 0.0, "boost.cooldown_sec": 0.0, "boost.height_tolerance": 0.0,
+	"sudden_death.start_left_sec": 0.0, "sudden_death.warn_sec": 0.0, "sudden_death.interval_sec": 0.1,
+	"sudden_death.step": 0.01, "sudden_death.min_half": 0.0, "sudden_death.keep_in": 0.0,
 }
 ## battle3d.match に必要な数値と、その下限（"self_right.sec" は match.self_right.sec）
 const MATCH_NUMBERS: Dictionary = {
@@ -187,6 +189,8 @@ func _load_stages(stages_json: Variant) -> void:
 		_check_list(s, "pits", where, false, _check_pit)
 		_check_list(s, "spawns", where, true, _check_spawn)
 		_check_list(s, "boost_pads", where, false, _check_boost_pad)
+		if s.has("sudden_death") and not (s["sudden_death"] is bool):
+			errors.append("%s：sudden_death は true か false にする" % where)
 		if s.get("spawns") is Array and (s["spawns"] as Array).size() != 2:
 			errors.append("%s：spawns は2つにする" % where)
 		if errors.size() == before:

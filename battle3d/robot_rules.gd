@@ -33,6 +33,8 @@ var damage_since: float = 0.0
 var was_flipped: bool = false
 var enemy_was_near_pit: bool = false
 var hp_was_low: bool = false
+## サドンデスの予告を伝えた、崩れる時刻（同じ予告で何度も考え直さないように）
+var warned_for: float = -INF
 
 
 func reset(hp_max: float) -> void:
@@ -55,6 +57,7 @@ func reset(hp_max: float) -> void:
 	was_flipped = false
 	enemy_was_near_pit = false
 	hp_was_low = false
+	warned_for = -INF
 
 
 func hp_ratio() -> float:

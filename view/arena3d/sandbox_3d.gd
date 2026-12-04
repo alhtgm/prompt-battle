@@ -112,6 +112,7 @@ func _ready() -> void:
 	var stage_view := StageView.new()
 	add_child(stage_view)
 	stage_view.setup(world.stage, float(data.cfg["fall_y"]))
+	stage_view.follow(world)
 	for i: int in world.robots.size():
 		var v := Robot3DView.new()
 		add_child(v)
@@ -277,6 +278,11 @@ func _read_log() -> void:
 				_shake = maxf(_shake, 0.4 if float(e["damage"]) > 0.0 else 0.15)
 			"skill":
 				_lines.append("%5.1fs %s が%sを使った" % [e["t"], ROBOT_NAMES[e["robot"]], e["name"]])
+			"collapse_warn":
+				_lines.append("%5.1fs 床が崩れる！（%.0f 秒後）" % [e["t"], float(e["at"]) - float(e["t"])])
+			"collapse":
+				_lines.append("%5.1fs 外周の床が崩れた" % e["t"])
+				_shake = maxf(_shake, 0.6)
 			"boost_pad":
 				_lines.append("%5.1fs %s が加速板で打ち出された" % [e["t"], ROBOT_NAMES[e["robot"]]])
 			"rescue":

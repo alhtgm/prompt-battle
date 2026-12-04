@@ -6,6 +6,7 @@
     "ramps": "坂 { pos: 底面の中心 [x, y, z], size: [長さ, 高さ, 幅], dir_deg: 登る向き（0・90・180・270） }",
     "pits": "床のない所の印 { pos: 中心 [x, z], size: [x, z] }。床の箱をここに置かないことで穴になる。CPUが避けるための印",
     "spawns": "出る位置 { x, z, y（地面の高さ。省略で 0）, facing_deg } を2つ",
+    "sudden_death": "true なら、試合の終盤に外周の床が崩れる（rules.json の battle3d.gimmicks.sudden_death）。省略で false",
     "boost_pads": "加速板 { pos: 板の中心 [x, 板の高さ, z], size: [x, z], dir_deg: 打ち出す向き（0・90・180・270） }。省略できる"
   },
   "stages": [
@@ -14,6 +15,7 @@
       "name": "段丘",
       "description": "中央に高台があり、四方の坂で登れる。対角の2つの角は床がなく、落ちたら負け。",
       "half_size": 15,
+      "sudden_death": true,
       "boxes": [
         { "pos": [0, -0.5, 0], "size": [30, 1, 18] },
         { "pos": [-3, -0.5, 12], "size": [24, 1, 6] },
@@ -81,6 +83,7 @@
       "name": "加速",
       "description": "真ん中に溝（落ちたら負け）があり、両側の加速板と跳び台で飛び越えられる（左右の跳び台は互い違い）。溝の奥と手前は床でつながっている。外周には、ぐるりと回る向きの加速板。",
       "half_size": 15,
+      "sudden_death": true,
       "boxes": [
         { "pos": [-8.5, -0.5, 0], "size": [13, 1, 30] },
         { "pos": [8.5, -0.5, 0], "size": [13, 1, 30] },

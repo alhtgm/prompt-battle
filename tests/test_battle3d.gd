@@ -891,3 +891,75 @@ func test_boost_stage_cpu_matches_finish_sanely() -> void:
 			check(int(r["stuck"][i]) < 10, "試合 %d 機体 %d が詰まり続けない（抜け出し %d 回）" % [r["index"], i, r["stuck"][i]])
 	for line: String in Battle3DRunner.report_lines(s, float(Time.get_ticks_msec() - t0) / 1000.0):
 		print("    " + line)
+
+
+# ---- ギミック：サドンデス ----
+
+func test_sudden_death_collapses_on_schedule() -> void:
+	var holders: Array = []
+	var w := _stage_world("terrace", holders)
+	w.time_limit = 30.0  # 残り25秒から崩れる：5秒に1回目、13秒に2回目（20×20で止まる）
+	var cfg: Dictionary = w.data.cfg["gimmicks"]["sudden_death"]
+	var first: Dictionary = w.sudden_death.schedule(1)
+	check_eq(first, {"t": 5.0, "half": 12.5}, "1回目は5秒に、範囲12.5まで")
+	check_eq(w.sudden_death.schedule(2)["half"], 10.0, "2回目は範囲10まで")
+	check(w.sudden_death.schedule(3).is_empty(), "範囲が min_half より狭くなるなら崩さない")
+	w.place_robot(0, Vector3(-13.5, 0, 0), 90)  # 外周の帯で止まっている
+	w.place_robot(1, Vector3(0, 2, 0), 0)
+	await _wait_physics(int((5.0 - float(cfg["warn_sec"])) * 60.0) + 5)
+	check(w.log.any(func(e: Dictionary) -> bool: return e["type"] == "collapse_warn"), "崩れる前に予告がある")
+	check_eq(w.sudden_death.collapses, 0, "予告の間はまだ崩れない")
+	await _wait_physics(int(float(cfg["warn_sec"]) * 60.0) + 60)
+	check_eq(w.sudden_death.collapses, 1, "決まった時刻に崩れる")
+	check(w.has_fallen(0) or w.robots[0].global_position.y < 0.0, "帯にいた機体は落ちる（高さ %.2f）" % w.robots[0].global_position.y)
+	var floor_box: Dictionary = w.sudden_death.boxes[0]
+	check_eq((floor_box["size"] as Vector3).x, 25.0, "真ん中の床の箱は範囲の分だけ縮む")
+	var map: RID = w.get_world_3d().navigation_map
+	var near: Vector3 = NavigationServer3D.map_get_closest_point(map, Vector3(-14, 0, 0))
+	check(near.x > -12.5, "経路探索の網も崩れた所からなくなる（一番近い点 %s）" % str(near))
+	check(w.nearest_drop(Vector3(-11, 0, 0))["dist"] <= 1.5 + 0.01, "崩れた縁も「落ちる縁」に数える")
+	for vp: Node in holders:
+		vp.queue_free()
+
+
+func test_cpu_leaves_the_collapsing_band() -> void:
+	var holders: Array = []
+	var w := _stage_world("terrace", holders)
+	w.time_limit = 30.0
+	w.place_robot(0, Vector3(-13.5, 0, 0), 90)
+	w.place_robot(1, Vector3(13.5, 0, 0), 270)  # 相手は帯で止まったまま
+	w.set_brain(0, FixedBrain.new("circle"))
+	await _wait_physics(60 * 7)
+	check(not w.has_fallen(0), "CPUは予告を見て内側へ逃げる")
+	check(w.over and w.result.get("winner") == 0, "帯に残った相手だけが落ちる（結果 %s）" % str(w.result))
+	var obs: Dictionary = BattleWorld.Observation3D.build(w, 0)
+	check(obs.get("collapse") is Dictionary and float(obs["collapse"]["safe_half"]) == 12.5, "戦況に崩れた範囲が入る")
+	for vp: Node in holders:
+		vp.queue_free()
+
+
+func test_restart_restores_the_floor() -> void:
+	var holders: Array = []
+	var w := _stage_world("terrace", holders)
+	w.time_limit = 30.0
+	await _wait_physics(60 * 6)
+	check_eq(w.sudden_death.collapses, 1, "崩れる")
+	w.restart()
+	check_eq(w.sudden_death.collapses, 0, "やり直すと崩れた回数が戻る")
+	check_eq((w.sudden_death.boxes[0]["size"] as Vector3).x, 30.0, "床の箱が元の大きさに戻る")
+	await _wait_physics(30)
+	check(w.robots[0].ground_ratio == 1.0 and not w.has_fallen(0), "出る位置の床がある")
+	for vp: Node in holders:
+		vp.queue_free()
+
+
+func test_no_sudden_death_on_short_limit_or_other_stages() -> void:
+	var holders: Array = []
+	var w := _stage_world("terrace", holders)
+	w.time_limit = 2.0
+	check(w.sudden_death.schedule(1).is_empty(), "制限時間が短いと崩さない")
+	var b := _stage_world("bowl", holders)
+	check(not b.sudden_death.enabled, "すり鉢にはサドンデスがない")
+	check(BattleWorld.Observation3D.build(b, 0)["collapse"] == null, "サドンデスのないステージの戦況は collapse が null")
+	for vp: Node in holders:
+		vp.queue_free()

@@ -3,7 +3,6 @@
 extends RefCounted
 
 const Observation := preload("res://core/observation.gd")
-const StageBuilder := preload("res://battle3d/stage_builder.gd")
 
 ## 相手がこれより高い所にいたら「相手が高い所にいる」
 const HIGHER_DIFF: float = 1.0
@@ -56,13 +55,23 @@ static func build(world: Node3D, i: int) -> Dictionary:
 			"higher": en_h - my_h > HIGHER_DIFF,
 		},
 		"repair": null,
+		"collapse": _collapse(world),
 		"events": mr.notes.duplicate(),
 	}
 
 
-## 穴の縁から dist 以内か
+## サドンデスの様子（今のバトルの戦況と同じ形）。サドンデスのないステージでは null
+## { "in": 次に崩れるまでの秒数（予告していなければ -1）, "safe_half": 今の安全な範囲の半分の幅 }
+static func _collapse(world: Node3D) -> Variant:
+	var sd = world.sudden_death
+	if sd == null or not sd.enabled:
+		return null
+	return {"in": snappedf(sd.time_to_collapse(), 0.1), "safe_half": snappedf(sd.safe_half_or_size(), 0.1)}
+
+
+## 穴の縁（サドンデスで崩れた縁も）から dist 以内か
 static func near_pit(world: Node3D, p: Vector3, dist: float) -> bool:
-	var pit: Dictionary = StageBuilder.nearest_pit_edge(world.stage, p)
+	var pit: Dictionary = world.nearest_drop(p)  # 穴の縁と、サドンデスで崩れた縁
 	return not pit.is_empty() and float(pit["dist"]) < dist
 
 
