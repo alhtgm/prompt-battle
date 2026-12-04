@@ -174,6 +174,7 @@
       "robot.size": "機体の当たり判定の箱 [長さ（前後）, 高さ, 幅]。前は +x",
       "robot.com_height_ratio": "重心の高さ。箱の底から高さのこの割合",
       "robot.ride_height": "地面から箱の底までの浮かせる高さ",
+      "robot.chamfer": "箱の底の4辺を斜めに削る大きさ（そり形）。低い段差や坂の縁に引っかからず、乗り上げられるように",
       "robot.ray_inset": "地面を探る光線を、箱の底からこれだけ内側から出す",
       "robot.ray_extra": "浮かせる高さより先に、光線をこれだけ長く伸ばす（段差や坂でも地面を見失わないように）",
       "robot.ray_spread": "光線を出す四隅の位置。箱の半分の長さ・幅に対するこの割合",
@@ -208,9 +209,10 @@
     "fall_y": -5.0,
     "robot": {
       "mass": 1.0,
-      "size": [2.0, 0.8, 1.6],
+      "size": [2.4, 0.9, 1.9],
       "com_height_ratio": 0.2,
-      "ride_height": 0.35,
+      "ride_height": 0.45,
+      "chamfer": 0.3,
       "ray_inset": 0.1,
       "ray_extra": 0.3,
       "ray_spread": 0.85,
@@ -255,8 +257,8 @@
       "lift": {
         "enemy_radius": 1.0,
         "max_height_diff": 1.0,
-        "up_speed": 4.0,
-        "spin": 3.0
+        "up_speed": 4.5,
+        "spin": 4.0
       },
       "rocket": {
         "gravity_scale": 1.0,
@@ -277,7 +279,7 @@
     "nav": {
       "cell_size": 0.25,
       "cell_height": 0.25,
-      "agent_radius": 1.25,
+      "agent_radius": 1.5,
       "agent_height": 1.0,
       "max_climb": 0.25,
       "max_slope_deg": 35.0

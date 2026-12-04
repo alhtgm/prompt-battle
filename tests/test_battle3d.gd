@@ -9,6 +9,7 @@ const MockBrain := preload("res://agent/mock_brain.gd")
 const Rng := preload("res://core/rng.gd")
 const Weapons3D := preload("res://battle3d/weapons_3d.gd")
 const Battle3DRunner := preload("res://tests/support/battle3d_runner.gd")
+const ManualInput := preload("res://battle3d/manual_input.gd")
 
 
 ## いつも同じ方針を返す操縦士（実行役だけを確かめるため）
@@ -161,6 +162,57 @@ func test_sandbox_scene_runs() -> void:
 		"見た目が物理の体の近くにある（%.3f）" % view.global_position.distance_to(body.global_position))
 	check(sandbox.hud.text.contains("速さ"), "計器の文字が出ている")
 	sandbox.queue_free()
+
+
+func test_ant_legs_walk_with_tripod_gait() -> void:
+	# 蟻型の脚：歩くと脚が踏み出し、浮いている脚はいつも3本まで（三脚歩行）。脚先は地面の近くにある
+	var tree := Engine.get_main_loop() as SceneTree
+	var sandbox: Node3D = (load("res://view/arena3d/sandbox_3d.tscn") as PackedScene).instantiate()
+	tree.root.add_child(sandbox)
+	# ふつうに歩くときの脚を見るので、武器とブースターは外す（ブーストの速さでは脚が置き直しになる）
+	for i: int in 2:
+		sandbox._booster[i] = false
+		sandbox._loadout[i] = sandbox.LOADOUTS.size() - 1
+		sandbox._apply_loadout(i)
+	sandbox._watch = true
+	sandbox._apply_pilots()
+	var legs = sandbox.robot_views[0].legs
+	check(legs.uses_models, "脚は腿・すね・付け根のモデルで描く")
+	var steps: int = 0
+	var max_up: int = 0
+	var was: Array[bool] = [false, false, false, false, false, false]
+	for k: int in 240:
+		await tree.physics_frame  # 物理の刻みで4秒分（脚は描画のたびに動くが、数えるのは刻みごとでよい）
+		var up: int = 0
+		for i: int in 6:
+			if legs._stepping[i]:
+				up += 1
+				if not was[i]:
+					steps += 1
+			was[i] = legs._stepping[i]
+		max_up = maxi(max_up, up)
+	check(steps >= 6, "歩くと脚が踏み出す（%d 歩）" % steps)
+	check(max_up <= 3, "浮いている脚は3本まで（最大 %d 本）" % max_up)
+	var body: Node3D = sandbox.world.robots[0]
+	for i: int in 6:
+		var f: Vector3 = legs._foot[i]
+		check(f.distance_to(body.global_position) < 3.5 and is_finite(f.y), "脚先が体の近くにある（脚 %d）" % i)
+	sandbox.queue_free()
+
+
+func test_wasd_follows_the_screen() -> void:
+	# WASD は画面の向き：前を向いた機体で、W は真っすぐ進み、A は左へ曲がる。真後ろ（S）はその場で回る
+	var fwd := Vector3(1, 0, 0)
+	var view := Vector3(1, 0, 0)  # 画面の奥が機体の前
+	var w: Vector2 = ManualInput.control_for(fwd, view, 1.0, 0.0)
+	check(absf(w.x) < 0.01 and w.y > 0.99, "W は真っすぐ（%s）" % w)
+	var a: Vector2 = ManualInput.control_for(fwd, view, 0.0, -1.0)
+	check(a.x > 0.9 and a.y < 0.01, "A は左へ回る（%s）" % a)
+	var d: Vector2 = ManualInput.control_for(fwd, view, 0.0, 1.0)
+	check(d.x < -0.9, "D は右へ回る（%s）" % d)
+	var wa: Vector2 = ManualInput.control_for(fwd, view, 1.0, -1.0)
+	check(wa.x > 0.5 and wa.y > 0.3, "W+A は左へ曲がりながら進む（%s）" % wa)
+	check(ManualInput.control_for(fwd, view, 0.0, 0.0) == Vector2.ZERO, "押さなければ止まる")
 
 
 func test_steer_left_turns_counterclockwise_from_above() -> void:
@@ -695,10 +747,12 @@ func test_bowl_paths_go_down_the_ramps() -> void:
 	check(path.size() >= 2, "角の台から低い輪まで道が引ける（%d 点）" % path.size())
 	if path.size() >= 2:
 		check(path[path.size() - 1].y < 1.0, "道の終わりは低い輪（高さ %.2f）" % path[path.size() - 1].y)
-		var on_ramp: bool = false
-		for v: Vector3 in path:
-			on_ramp = on_ramp or (v.y > 0.6 and v.y < 1.9)
-		check(on_ramp, "道は坂を通る（崖を飛び降りない）")
+		# 崖を飛び降りない：隣り合う点の間の傾きが坂（2 ÷ 5 = 0.4）ほどに収まる（崖は横に進まずに2m落ちる）
+		var steepest: float = 0.0
+		for k: int in path.size() - 1:
+			var run: float = Vector2(path[k + 1].x - path[k].x, path[k + 1].z - path[k].z).length()
+			steepest = maxf(steepest, absf(path[k + 1].y - path[k].y) / maxf(run, 0.01))
+		check(steepest < 0.6, "道は坂を通る（崖を飛び降りない。一番急な所の傾き %.2f）" % steepest)
 	for i: int in 2:
 		check(w.robots[i].global_position.y > 2.0, "機体 %d は角の台の上に出る" % i)
 	vp.queue_free()
