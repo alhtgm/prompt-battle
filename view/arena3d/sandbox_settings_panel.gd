@@ -48,6 +48,7 @@ var _chase_opt: OptionButton
 var _loadout_opts: Array[OptionButton] = []
 var _booster_checks: Array[CheckBox] = []
 var _jetpack_checks: Array[CheckBox] = []
+var _hook_checks: Array[CheckBox] = []
 var _message: Label
 var tabs: TabContainer
 
@@ -140,6 +141,7 @@ func refresh() -> void:
 		_loadout_opts[i].select(settings.loadout[i])
 		_booster_checks[i].set_pressed_no_signal(settings.booster[i])
 		_jetpack_checks[i].set_pressed_no_signal(settings.jetpack[i])
+		_hook_checks[i].set_pressed_no_signal(settings.hook[i])
 
 
 ## キーを待っている間はそのキーを割り当てる。待っていないときは Esc で閉じる
@@ -289,8 +291,17 @@ func _build_parts_tab(loadout_text: Array[String], robot_names: Array[String], r
 			changed.emit())
 		row.add_child(jet)
 		_jetpack_checks.append(jet)
+		var hk := CheckBox.new()
+		hk.text = "チェーンフック"
+		hk.add_theme_font_size_override("font_size", FONT_SIZE)
+		hk.toggled.connect(func(on: bool) -> void:
+			settings.hook[i] = on
+			changed.emit())
+		row.add_child(hk)
+		_hook_checks.append(hk)
 		box.add_child(row)
 	box.add_child(_label("フレームは多脚のみです。3Dで使える武器はリフター、ロケット、ハンマーです。", 14, NOTE_COLOR, true))
+	box.add_child(_label("チェーンフックは武器とは別に付けられます。手動運転のときだけ使えます。", 14, NOTE_COLOR, true))
 	box.add_child(_label("武器は相手が前方に入ると自動で使います。変更はすぐ反映されます。", 14, NOTE_COLOR, true))
 	return box
 

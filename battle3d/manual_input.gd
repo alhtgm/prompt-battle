@@ -2,7 +2,7 @@
 # battle3d/ で Input を読むのはこのファイルだけにする。WASD は画面の向き（W 奥・S 手前・A 左・D 右、W+A で左奥）へ進む。
 # 行きたい向きが機体の後ろ寄りなら、向きを変えずにそのままバックで下がる。
 # tank_controls のときは機体から見た操作（W/S 前後、A/D 曲がる）。
-# Space 長押し：ジェットパック（上限の高さまで上る）、Shift：スキル（ブースター）、R：出る位置に戻す。
+# Space 長押し：ジェットパック（上限の高さまで上る）、Shift：スキル（ブースター）、F：チェーンフック、R：出る位置に戻す。
 # キーの割り当て（keys）とハンドルの効き（steer_gain）は、画面を持つ側（試走場の設定）が差し替えられる。
 extends Node
 
@@ -17,7 +17,8 @@ const TURN_IN_PLACE_DEG: float = 75.0
 const REVERSE_DEG: float = 110.0
 ## はじめのキーの割り当て（操作の名前 → 物理キー）
 const DEFAULT_KEYS: Dictionary = {
-	"forward": KEY_W, "back": KEY_S, "left": KEY_A, "right": KEY_D, "jet": KEY_SPACE, "skill": KEY_SHIFT, "reset": KEY_R,
+	"forward": KEY_W, "back": KEY_S, "left": KEY_A, "right": KEY_D, "jet": KEY_SPACE, "skill": KEY_SHIFT, "hook": KEY_F,
+	"reset": KEY_R,
 }
 
 var world: BattleWorld
@@ -32,6 +33,7 @@ var view_forward: Vector3 = Vector3.FORWARD
 var tank_controls: bool = false
 var _reset_was_down: bool = false
 var _skill_was_down: bool = false
+var _hook_was_down: bool = false
 
 
 func setup(target: BattleWorld, index: int = 0) -> void:
@@ -53,6 +55,10 @@ func _physics_process(_delta: float) -> void:
 	if skill_down and not _skill_was_down:
 		world.use_skill(robot_index)
 	_skill_was_down = skill_down
+	var hook_down: bool = Input.is_physical_key_pressed(_key("hook"))
+	if hook_down and not _hook_was_down:
+		world.fire_hook(robot_index)
+	_hook_was_down = hook_down
 	var reset_down: bool = Input.is_physical_key_pressed(_key("reset"))
 	if reset_down and not _reset_was_down:
 		world.reset_robot(robot_index)
@@ -62,6 +68,7 @@ func _physics_process(_delta: float) -> void:
 ## 押しっぱなしのキーを「押した瞬間」と数えないようにする（設定画面から戻った直後に、スキルや戻すが出ないように）
 func release_held() -> void:
 	_skill_was_down = true
+	_hook_was_down = true
 	_reset_was_down = true
 
 

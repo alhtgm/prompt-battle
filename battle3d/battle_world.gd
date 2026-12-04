@@ -10,6 +10,7 @@ const Driver3D := preload("res://battle3d/driver_3d.gd")
 const Observation3D := preload("res://battle3d/observation_3d.gd")
 const Weapons3D := preload("res://battle3d/weapons_3d.gd")
 const Skills3D := preload("res://battle3d/skills_3d.gd")
+const Hook3D := preload("res://battle3d/hook_3d.gd")
 
 const REASON_FALL: String = "fall"
 const REASON_DESTROYED: String = "destroyed"
@@ -31,6 +32,8 @@ var drivers: Array[Driver3D] = []
 var weapons: Weapons3D
 ## スキル（ブースター）
 var skills: Skills3D
+## チェーンフック（武器・スキルとは別のパーツ。手動運転だけが使う）
+var hooks: Hook3D
 
 ## 試合の経過時間（秒）と制限時間
 var time: float = 0.0
@@ -41,7 +44,7 @@ var result: Dictionary = {}
 ## 起きたことの記録（古い順）。画面は読んだところまでを覚えておき、増えた分だけ使う
 ## {"type": "ram", "t", "pos", "speed", "power", "damage": [0への, 1への]} / {"type": "self_right", "robot"} /
 ## {"type": "lift", "robot", "target", "damage", "pos"} / {"type": "shot", "robot", "weapon", "id"} /
-## {"type": "explode", "robot", "id", "pos", "direct", "damage"} / {"type": "skill", "robot", "behavior", "name"} / {"type": "unstick", "pos"} / {"type": "rescue", "robot"} / {"type": "intent", "robot", "intent", "say"} / {"type": "over", "winner", "reason"}
+## {"type": "explode", "robot", "id", "pos", "direct", "damage"} / {"type": "skill", "robot", "behavior", "name"} / {"type": "hook_fire", "robot"} / {"type": "hook", "robot", "hit", "pos", ("target", "damage")} /{"type": "unstick", "pos"} / {"type": "rescue", "robot"} / {"type": "intent", "robot", "intent", "say"} / {"type": "over", "winner", "reason"}
 var log: Array[Dictionary] = []
 
 ## 直前の刻みの前の速さ（体当たりの強さを、ぶつかって速さが変わる前の値で測るため）
@@ -73,6 +76,7 @@ func setup(game_data: Data3D, stage_id: String, robot_count: int = 2) -> void:
 		drivers.append(Driver3D.new(self, i))
 	weapons = Weapons3D.new(self)
 	skills = Skills3D.new(self)
+	hooks = Hook3D.new(self, robots.size())
 	restart()
 
 
@@ -137,6 +141,8 @@ func restart() -> void:
 		weapons.reset()
 	if skills != null:
 		skills.reset()
+	if hooks != null:
+		hooks.reset()
 	for i: int in drivers.size():
 		drivers[i].reset()
 		if brains[i] != null:
@@ -165,6 +171,17 @@ func set_jetpack(i: int, on: bool) -> void:
 			robots[i].jet = false
 
 
+## チェーンフックを付けるか外すか
+func set_hook(i: int, on: bool) -> void:
+	if i < robots.size():
+		hooks.set_equipped(i, on)
+
+
+## チェーンフックを撃つ（手動運転の F）。撃てたら true。試合が終わったあとは撃てない
+func fire_hook(i: int) -> bool:
+	return not over and i < robots.size() and hooks.fire(i)
+
+
 ## 機体を出る位置へ戻す（止めて、まっすぐにする）
 func reset_robot(i: int) -> void:
 	var s: Dictionary = stage["spawns"][i]
@@ -177,6 +194,8 @@ func place_robot(i: int, ground: Vector3, facing_deg: float) -> void:
 	r.steer = 0.0
 	r.throttle = 0.0
 	r.jet = false
+	if hooks != null:
+		hooks.release_robot(i)  # 置き直した機体のフックと、その機体を引いているフックをしまう
 	_teleport(r, Transform3D(Basis(Vector3.UP, -deg_to_rad(facing_deg)), ground + Vector3(0, r.rest_height(), 0)))
 
 
@@ -206,6 +225,7 @@ func _physics_process(delta: float) -> void:
 			_think(i)  # 考える時刻なら戦況を渡す
 			_poll(i)  # 答えが届いていれば方針を入れ替える
 	skills.step(delta)  # 予約されたスキルを使い、効果を数える
+	hooks.step(delta)  # 飛んでいるフックの当たりと、引き寄せ
 	for i: int in 2:
 		if brains[i] != null:
 			var c: Dictionary = drivers[i].drive(delta)  # 実行役
@@ -363,6 +383,7 @@ func _finish(winner: int, reason: String) -> void:
 		r.steer = 0.0
 		r.throttle = 0.0
 		r.jet = false
+	hooks.release_all()
 	if reason == REASON_DESTROYED:
 		for i: int in 2:
 			robots[i].disabled = rules[i].hp <= 0.0

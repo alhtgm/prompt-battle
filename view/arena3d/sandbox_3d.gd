@@ -1,7 +1,7 @@
 # 3D物理の実験の試走場（開発用。製品には出さない）。段丘ステージで、1体を手で運転し、もう1体はCPU（今の仮の頭脳）が動かす。
 # WASD：画面の向きへ進む（W 奥・A 左・W+A 左奥）、Q/E：カメラを回す、V：カメラの操作を替える（Q/E・マウス・前の設定）、
 # 行きたい向きが機体の後ろ寄りなら振り向かずにバックする。Space 長押し：ジェットパック（上限の高さまで上る）、
-# Shift：ブースト（ブースターを付けているとき）、
+# Shift：ブースト（ブースターを付けているとき）、F：チェーンフック（当たった相手を自分の前へ引き寄せる。待ち時間 8 秒）、
 # Tab：運転する機体を替える、P：2体ともCPUにして見る、L：見ている機体の武器を替える（赤のはじめはハンマー）、K：ブースターを付け外し、G：ステージを替える、
 # R：運転中の機体を出る位置に戻す、Enter：やり直す、C：カメラ。武器は前の扇に相手が入ると自動で使う。
 # 右上の歯車ボタンか Esc で設定画面（キーの割り当て・感度・カメラ・機体のパーツとジェットパックの有無）を開く。上のキーは初めの割り当てで、
@@ -135,6 +135,7 @@ func _ready() -> void:
 		_loadout.append(settings.loadout[i])
 		_booster.append(settings.booster[i])
 		world.set_jetpack(i, settings.jetpack[i])
+		world.set_hook(i, settings.hook[i])
 		_apply_loadout(i)
 	robot_view = robot_views[0]
 	var fx := Weapon3DFxView.new()
@@ -237,6 +238,8 @@ func _on_settings_changed() -> void:
 	_chase = settings.chase
 	for i: int in world.robots.size():
 		world.set_jetpack(i, settings.jetpack[i])
+		if world.hooks.is_equipped(i) != settings.hook[i]:
+			world.set_hook(i, settings.hook[i])
 		if _loadout[i] != settings.loadout[i] or _booster[i] != settings.booster[i]:
 			_loadout[i] = settings.loadout[i]
 			_booster[i] = settings.booster[i]
@@ -423,6 +426,12 @@ func _read_log() -> void:
 				_shake = maxf(_shake, 0.4 if float(e["damage"]) > 0.0 else 0.15)
 			"skill":
 				_lines.append("%5.1fs %s が%sを使った" % [e["t"], ROBOT_NAMES[e["robot"]], e["name"]])
+			"hook":
+				if e["hit"]:
+					_lines.append("%5.1fs %s のフックが命中 引き寄せた %.1f" % [e["t"], ROBOT_NAMES[e["robot"]], e["damage"]])
+					_shake = maxf(_shake, 0.4)
+				else:
+					_lines.append("%5.1fs %s のフックが外れた" % [e["t"], ROBOT_NAMES[e["robot"]]])
 			"rescue":
 				_lines.append("%5.1fs %s が乗り上げたので戻した" % [e["t"], ROBOT_NAMES[e["robot"]]])
 			"over":
@@ -445,8 +454,8 @@ func _update_hud() -> void:
 				_kt("right")])
 		_:
 			lines.append("%s 移動　%s/%s カメラ回転" % [move, _kt("cam_left"), _kt("cam_right")])
-	lines.append("%s カメラ操作 %s　%s長押し ジェット　%s ブースト　%s 機体切替　%s 観戦 %s　%s 武器　%s ブースター" % [
-		_kt("cam_mode"), CAM_MODE_TEXT[_cam_mode], _kt("jet"), _kt("skill"), _kt("switch"), _kt("watch"),
+	lines.append("%s カメラ操作 %s　%s長押し ジェット　%s ブースト　%s フック　%s 機体切替　%s 観戦 %s　%s 武器　%s ブースター" % [
+		_kt("cam_mode"), CAM_MODE_TEXT[_cam_mode], _kt("jet"), _kt("skill"), _kt("hook"), _kt("switch"), _kt("watch"),
 		"オン" if _watch else "オフ", _kt("weapon"), _kt("booster")])
 	lines.append("%s ステージ　%s 戻る　%s やり直し　%s 視点 %s　%s 設定" % [_kt("stage"), _kt("reset"),
 		_kt("restart"), _kt("camera"), "追いかける" if _chase else "見下ろす", Settings.key_text(Settings.RESERVED_KEY)])
@@ -461,6 +470,12 @@ func _update_hud() -> void:
 			boost = "　ブースター %s" % ("使用可" if sk[0]["ready"] else ("噴射中" if world.skills.boosting(i) else "待機"))
 		if not world.robots[i].has_jetpack:
 			boost += "　ジェット OFF"
+		if not world.hooks.is_equipped(i):
+			boost += "　フック OFF"
+		elif world.hooks.is_ready(i):
+			boost += "　フック 使用可"
+		elif world.hooks.hooks[i].cd > 0.0:
+			boost += "　フック 待機 %.0f秒" % ceilf(world.hooks.hooks[i].cd)
 		lines.append("%s%s HP %.0f / %.0f　%s%s%s　%s" % ["▶" if i == _followed else "　", ROBOT_NAMES[i], rr.hp, rr.max_hp,
 			LOADOUT_TEXT[_loadout[i]], "" if ammo == null else " 弾 %d" % int(ammo), boost, who])
 	var r = world.robots[_followed]

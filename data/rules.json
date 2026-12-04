@@ -199,6 +199,7 @@
       "ram.chaos": "体当たりで暴れる動き（docs/design-3d.md「機体」の暴れ具合）。強さ（ぶつかる速さ ÷ impact_full_speed、最大1）に比例して、相手を突き飛ばす速さ knock、浮かせる速さ pop、ぶつかった向きへ転がす回転 tumble（ラジアン/秒）を足す。spin_coef はかすめた速さ（m/s）1あたりの横回転。ぶつけた側にも recoil の割合で同じものが返る（止まっている相手にぶつけたとき）。軽い機体ほど大きく動く。当たったあと slide_sec 秒は、走る・曲がる・横滑りを止めるが slide_control の割合しか効かない（滑る）",
       "skills": "スキル（docs/design-3d.md「スキル」）。待ち時間・続く時間・倍率は data/parts.json の値（抽選するステータスは範囲の真ん中）。booster：使った瞬間に前（上から見た向き）へ kick_speed の速さを足し、続く間は最高速度に speed_mult、加速の上限と詰める速さに accel_mult をかける",
       "jetpack": "ジェットパック（手動運転の Space 長押し。全機体が持つ試作）。噴かしている間は上へ押し上げ、床（y = 0）から機体の中心までの高さが max_height（高さの上限）の fade 手前から上る速さを絞り、上限で浮いたまま止まる。上る速さの目標は climb_speed（m/s）、目標との差を1秒に response の割合で詰め、重力を打ち消す分に加えて thrust_accel（m/s²）まで押し上げる。上限より上では押し上げない（落ちる）。浮いている間は、走る・曲がるが air_control の割合だけ効き、傾きを1秒に level_rate（ラジアン/秒）の速さで水平へ戻す（level_response はその速さに詰める割合）。噴かしている間は救出（match.rescue）しない。ステージの外壁の上面（4.5）より機体の底が低くなるよう、上限は 4.0 にした",
+      "hook": "チェーンフック（手動運転の F。武器・スキルとは別に付けるパーツで、CPUは使わない）。撃つと待ち時間 cooldown_sec に入る。フックは機体の前 muzzle_forward・上 muzzle_up から、上から見た前の向きへ水平に speed（m/s）で一直線に飛び、range まで進むか地形に当たったら return_speed で戻る。相手の中心から hit_radius 以内を通ったら命中：damage のダメージ（battle3d.hit の倍率がかかる）を与え、相手の操縦を無視して、自分の前（2体の長さの半分ずつ + gap）へ pull_speed で引き寄せる。arrive_dist まで近づくか max_pull_sec たつか試合が終わったら離す",
       "nav": "経路探索の網（docs/design-3d.md「CPU操縦」）。ステージの当たり判定から焼く。agent_radius は機体が通れる幅の半分、max_climb は登れる段差、max_slope は登れる坂の角度。cell_* は網の細かさ（Godot の経路探索の世界の既定 0.25 に合わせる）",
       "driver": "CPUの実行役（battle3d/driver_3d.gd）。waypoint_reach：道の点にこれだけ近づいたら次の点へ。repath_sec / repath_move：道を引き直す間隔と、目標がこれだけ動いたら引き直す距離。steer_gain：向きのずれ（ラジアン）からハンドルへの倍率。sharp_turn_*：ずれがこの角度を超えたらアクセルをこの割合に絞る。arrive_dist：目標にこれだけ近づいたら止まる。corner_*：道の次の点で曲がる角度が大きいほど、その点の corner_brake_sec 秒手前から、曲がれる速さ（最高速度 × cos(曲がる角度)、最低 corner_min_speed）まで落とす。lookahead*：前方のこれだけ先（+速さ×per_speed）に床がないか確かめ、lethal_drop より深く落ちるならブレーキ。stuck_*：踏んでいる（曲がろうとしている）のに、速さ stuck_speed 未満で曲がる速さも毎秒 stuck_turn_deg 未満が stuck_sec 続いたら、unstuck_sec 秒バックしながら曲がって抜け出す。near_pit_dist：穴の縁からこの距離なら「穴の近く」。high_min_top / high_min_size：上面がこの高さ以上・この幅以上の箱を高台とみなす。intent：方針ごとの距離（初めは今のバトルの battle.intent と同じ値）",
       "match": "決着。time_limit_sec は制限時間、draw_hp_ratio_diff は時間切れで引き分けにする残りHPの割合の差",
@@ -293,6 +294,20 @@
       "air_control": 0.5,
       "level_rate": 3.0,
       "level_response": 6.0
+    },
+    "hook": {
+      "cooldown_sec": 8.0,
+      "range": 16.0,
+      "speed": 40.0,
+      "return_speed": 50.0,
+      "hit_radius": 1.2,
+      "muzzle_forward": 0.2,
+      "muzzle_up": 0.3,
+      "damage": 6.0,
+      "pull_speed": 20.0,
+      "gap": 0.4,
+      "arrive_dist": 0.6,
+      "max_pull_sec": 1.5
     },
     "nav": {
       "cell_size": 0.25,

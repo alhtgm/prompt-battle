@@ -1,4 +1,4 @@
-# 3D試走場の設定（開発用）。キーの割り当て・感度・カメラ・機体のパーツ（武器・ブースター・ジェットパック）を持ち、user:// のファイルに保存して次に開いたときも使う。
+# 3D試走場の設定（開発用）。キーの割り当て・感度・カメラ・機体のパーツ（武器・ブースター・ジェットパック・チェーンフック）を持ち、user:// のファイルに保存して次に開いたときも使う。
 # 画面は sandbox_settings_panel.gd、使うのは sandbox_3d.gd。手動運転のキーは battle3d/manual_input.gd の名前と同じにする。
 extends RefCounted
 
@@ -14,13 +14,13 @@ const SANDBOX_KEYS: Dictionary = {
 }
 ## 設定画面に並べる順番と、その呼び名。cam_left から下が試走場のキー
 const ACTION_ORDER: Array[String] = [
-	"forward", "back", "left", "right", "jet", "skill", "reset",
+	"forward", "back", "left", "right", "jet", "skill", "hook", "reset",
 	"cam_left", "cam_right", "cam_mode", "camera", "switch", "watch", "weapon", "booster", "stage", "restart",
 ]
 ## 画面に出す呼び名。括弧を使わず短くする
 const ACTION_TEXT: Dictionary = {
 	"forward": "前進", "back": "後退", "left": "左", "right": "右",
-	"jet": "ジェットパック 長押し", "skill": "ブースト", "reset": "スタート位置に戻る",
+	"jet": "ジェットパック 長押し", "skill": "ブースト", "hook": "チェーンフック", "reset": "スタート位置に戻る",
 	"cam_left": "カメラ左回転", "cam_right": "カメラ右回転", "cam_mode": "カメラ操作の切り替え",
 	"camera": "視点の切り替え", "switch": "操作する機体の切り替え", "watch": "CPU同士で観戦",
 	"weapon": "武器の切り替え", "booster": "ブースターの付け外し", "stage": "ステージの切り替え", "restart": "やり直し",
@@ -51,6 +51,8 @@ var loadout: Array[int] = []
 var booster: Array[bool] = []
 ## 機体ごとのジェットパックの有無
 var jetpack: Array[bool] = []
+## 機体ごとのチェーンフックの有無
+var hook: Array[bool] = []
 ## 試走場のはじめの装備（初期設定に戻すときに使う）
 var _first_loadout: Array[int] = []
 var _first_booster: Array[bool] = []
@@ -72,8 +74,10 @@ func reset_defaults() -> void:
 	loadout = _first_loadout.duplicate()
 	booster = _first_booster.duplicate()
 	jetpack = []
+	hook = []
 	for i: int in _first_loadout.size():
 		jetpack.append(true)
+		hook.append(true)
 
 
 ## 手動運転に渡すキー（ManualInput.DEFAULT_KEYS の名前だけ）
@@ -129,6 +133,7 @@ func save_file(path: String = PATH) -> Error:
 	cf.set_value("parts", "loadout", Array(loadout))
 	cf.set_value("parts", "booster", Array(booster))
 	cf.set_value("parts", "jetpack", Array(jetpack))
+	cf.set_value("parts", "hook", Array(hook))
 	return cf.save(path)
 
 
@@ -154,6 +159,7 @@ func load_file(path: String, loadout_count: int, cam_mode_count: int) -> bool:
 	var lo: Variant = cf.get_value("parts", "loadout", [])
 	var bo: Variant = cf.get_value("parts", "booster", [])
 	var je: Variant = cf.get_value("parts", "jetpack", [])
+	var ho: Variant = cf.get_value("parts", "hook", [])
 	for i: int in loadout.size():
 		if lo is Array and i < (lo as Array).size():
 			loadout[i] = clampi(int(lo[i]), 0, loadout_count - 1)
@@ -161,4 +167,6 @@ func load_file(path: String, loadout_count: int, cam_mode_count: int) -> bool:
 			booster[i] = bool(bo[i])
 		if je is Array and i < (je as Array).size():
 			jetpack[i] = bool(je[i])
+		if ho is Array and i < (ho as Array).size():
+			hook[i] = bool(ho[i])
 	return true

@@ -10,6 +10,7 @@ const Rng := preload("res://core/rng.gd")
 const Weapons3D := preload("res://battle3d/weapons_3d.gd")
 const Battle3DRunner := preload("res://tests/support/battle3d_runner.gd")
 const ManualInput := preload("res://battle3d/manual_input.gd")
+const Hook3D := preload("res://battle3d/hook_3d.gd")
 
 
 ## いつも同じ方針を返す操縦士（実行役だけを確かめるため）
@@ -777,6 +778,77 @@ func test_hammer_misses_when_target_leaves() -> void:
 	w.queue_free()
 
 
+## チェーンフックを撃ち、フックがしまわれるか frames 刻みたつまで待つ
+func _wait_hook_done(w: BattleWorld, i: int, frames: int) -> void:
+	for k: int in frames:
+		await _wait_physics(1)
+		if w.hooks.hooks[i].state == Hook3D.IDLE:
+			return
+
+
+func test_hook_pulls_target_in_front() -> void:
+	# 武器とは別に付く。正面の相手に当たったら、少しダメージを与えて自分の前まで引き寄せる
+	var w := _world(2)
+	w.place_robot(0, Vector3(-8, 0, -12), 0)
+	w.place_robot(1, Vector3(4, 0, -12), 90)
+	await _wait_physics(30)
+	w.set_weapons(0, ["weapon_hammer", "weapon_rocket"])
+	w.set_hook(0, true)
+	check(w.weapons.slots[0].size() == 2 and w.hooks.is_equipped(0), "ハンマーとロケットとフックを同時に付けられる")
+	w.weapons.slots[0][0].cd = 99.0  # 引き寄せたあとに武器が当たらないよう止めておく
+	w.weapons.slots[0][1].cd = 99.0
+	var cfg: Dictionary = w.data.cfg["hook"]
+	check(w.fire_hook(0), "撃てる")
+	check(not w.fire_hook(0), "出ている間と待ち時間の間は撃てない")
+	await _wait_hook_done(w, 0, 180)
+	var hits: Array = w.log.filter(func(e: Dictionary) -> bool: return e["type"] == "hook")
+	check(hits.size() == 1 and hits[0]["hit"], "正面の相手に当たる")
+	check(w.rules[1].hp < w.rules[1].max_hp and w.rules[1].max_hp - w.rules[1].hp <= float(cfg["damage"]) + 1e-3,
+		"少しだけダメージが入る（HP %.1f）" % w.rules[1].hp)
+	var me = w.robots[0]
+	var local: Vector3 = me.global_transform.affine_inverse() * w.robots[1].global_position
+	var want: float = me.size.x + float(cfg["gap"])
+	check(local.x > 0.0 and absf(local.x - want) < 1.0 and absf(local.z) < 1.0,
+		"自分の前まで引き寄せる（前 %.2f、横 %.2f、目安 %.2f）" % [local.x, local.z, want])
+	check(not w.robots[1].pulled and _finite(w.robots[1].linear_velocity), "引き終わったら離す")
+	var cd: float = w.hooks.hooks[0].cd
+	check(cd > 0.0 and cd < float(cfg["cooldown_sec"]), "待ち時間は %.0f 秒から数える（残り %.1f）" % [float(cfg["cooldown_sec"]), cd])
+	check(not w.fire_hook(0), "待ち時間の間は撃てない")
+	w.hooks.hooks[0].cd = 0.0
+	check(w.fire_hook(0), "待ち時間が終われば、また撃てる")
+	w.queue_free()
+
+
+func test_hook_misses_and_returns() -> void:
+	# 誰もいない向きに撃つと、射程か壁まで飛んで戻る。ダメージなし
+	var w := _world(2)
+	w.place_robot(0, Vector3(-2, 0, -12), 180)
+	w.place_robot(1, Vector3(6, 0, -12), 90)
+	await _wait_physics(30)
+	w.set_hook(0, true)
+	check(w.fire_hook(0), "撃てる")
+	await _wait_hook_done(w, 0, 180)
+	var hooks: Array = w.log.filter(func(e: Dictionary) -> bool: return e["type"] == "hook")
+	check(hooks.size() == 1 and not hooks[0]["hit"], "外れる")
+	check_eq(w.hooks.hooks[0].state, Hook3D.IDLE, "外れたら戻ってしまわれる")
+	check_eq(w.rules[1].hp, w.rules[1].max_hp, "外れたらダメージなし")
+	check(w.hooks.hooks[0].cd > 0.0, "外れても待ち時間に入る")
+	w.queue_free()
+
+
+func test_hook_needs_the_part_and_a_running_match() -> void:
+	var w := _world(2)
+	check(not w.hooks.is_equipped(0) and not w.fire_hook(0), "付けていなければ撃てない")
+	w.set_hook(0, true)
+	w._finish(-1, BattleWorld.REASON_TIME)
+	check(not w.fire_hook(0), "試合が終わったら撃てない")
+	w.restart()
+	check(w.fire_hook(0), "やり直せば撃てる")
+	w.set_hook(0, false)
+	check_eq(w.hooks.hooks[0].state, Hook3D.IDLE, "外すと出ていたフックもしまう")
+	w.queue_free()
+
+
 func test_only_ready_strike_weapons_are_attached() -> void:
 	var w := _world(2)
 	var skipped: PackedStringArray = w.set_weapons(0, ["weapon_hammer", "weapon_spike"])
@@ -1020,12 +1092,15 @@ func test_sandbox_settings_bind_swaps_and_saves() -> void:
 	s.loadout[0] = 5
 	s.booster[1] = false
 	s.jetpack[0] = false
+	check(s.keys["hook"] == KEY_F and s.hook == [true, true], "チェーンフックは F、はじめは両方に付ける")
+	s.hook[1] = false
 	var path: String = "user://test_sandbox_settings.cfg"
 	check(s.save_file(path) == OK, "保存できる")
 	var t := _new_settings()
 	check(t.load_file(path, 7, 3), "読める")
 	check(t.keys["jet"] == KEY_W and t.keys["forward"] == KEY_SPACE and t.invert_y and t.cam_mode == 2 and not t.chase \
-		and t.loadout[0] == 5 and not t.booster[1] and not t.jetpack[0] and t.jetpack[1], "保存したとおりに戻る")
+		and t.loadout[0] == 5 and not t.booster[1] and not t.jetpack[0] and t.jetpack[1] and t.hook == [true, false],
+		"保存したとおりに戻る")
 	check(not t.load_file("user://no_such_settings.cfg", 7, 3) and t.keys["jet"] == KEY_W, "ないファイルなら今の値のまま")
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	f.store_string("[parts]\nloadout=[99, -4]\n[camera]\nmode=42\n")

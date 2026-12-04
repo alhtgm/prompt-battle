@@ -22,6 +22,9 @@ var jet: bool = false
 var jet_cfg: Dictionary = {}
 ## ジェットパックを付けているか。外していると噴かせない（BattleWorld.set_jetpack が入れる）
 var has_jetpack: bool = true
+## チェーンフックで引き寄せられている間は、操縦・ジェットパックを無視して pull_velocity で動く（hook_3d.gd が入れる）
+var pulled: bool = false
+var pull_velocity: Vector3 = Vector3.ZERO
 
 ## 直近の刻みで地面に届いた光線の割合（0〜1）と、地面の向きの平均
 var ground_ratio: float = 0.0
@@ -134,6 +137,9 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			state.apply_force(up * f, offset)
 	ground_ratio = float(hits) / float(_ray_origins.size())
 	ground_normal = normal_sum.normalized() if hits > 0 else Vector3.UP
+	if pulled:
+		state.linear_velocity = pull_velocity  # 無理やり引き寄せる
+		return
 	if disabled:
 		return  # 壊れた機体は動かない
 	var jetting: bool = is_jetting()
