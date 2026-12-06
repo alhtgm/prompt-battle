@@ -1,5 +1,6 @@
 # 3D試走場の EXモード（Shift+1 で見た目を人型メカに替える）のテスト。
-# 人型メカが読めて体に付いていくこと、元の見た目が隠れること、剣 PHOTON EDGE を右手に持つこと、歩くと骨が動き数値が壊れないことを確かめる。
+# 人型メカが読めて体に付いていくこと、元の見た目が隠れること、剣 PHOTON EDGE を右手に持つこと、歩くと骨が動き数値が壊れないこと、
+# 背中の羽根（ビット）が飛び立ってビームを撃ち、翼に戻ることを確かめる。
 extends "res://tests/support/test_case.gd"
 
 const Mech3DView := preload("res://view/arena3d/mech3d_view.gd")
@@ -66,4 +67,57 @@ func test_ex_mode_swaps_to_mech_and_walks() -> void:
 	sandbox._set_ex(0, false)
 	check(sandbox.robot_views[0].is_visible_in_tree(), "EXモードを切ると元の見た目に戻る")
 	check(not mech.is_visible_in_tree(), "EXモードを切ると人型メカは隠れる")
+	sandbox.queue_free()
+
+
+func test_wing_bits_launch_attack_and_return() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var sandbox: Node3D = (load("res://view/arena3d/sandbox_3d.tscn") as PackedScene).instantiate()
+	tree.root.add_child(sandbox)
+	sandbox._set_ex(0, true)
+	var mech: Mech3DView = sandbox.mech_views[0]
+	check(mech != null and mech.bits != null, "背中の羽根（ビット）が作れる")
+	if mech == null or mech.bits == null:
+		sandbox._set_ex(0, false)
+		sandbox.queue_free()
+		return
+	var bits = mech.bits
+	check(bits.bits.size() == 6, "羽根は左右 3 枚ずつ（%d 枚）" % bits.bits.size())
+	for mi: Node in mech.model.find_children(Mech3DView.BUILTIN_WINGS + "*", "MeshInstance3D", true, false):
+		check(not (mi as MeshInstance3D).visible, "元の翼は隠す")
+	await tree.process_frame
+	await tree.process_frame
+	check(bits.bits_away() == 0, "はじめは羽根が翼に付いている（離れている羽根 %d 枚）" % bits.bits_away())
+	check(sandbox._launch_bits(0), "羽根を飛ばせる")
+	check(not bits.can_launch(), "飛んでいる間はもう一度飛ばせない")
+	var target: Node3D = sandbox.robot_views[1]
+	var ok: bool = true
+	var near: int = 0
+	for k: int in 210:
+		await tree.physics_frame
+		await tree.process_frame
+		for b in bits.bits:
+			var p: Vector3 = b.node.global_position
+			if not (is_finite(p.x) and is_finite(p.y) and is_finite(p.z)):
+				ok = false
+	for b in bits.bits:
+		if b.node.global_position.distance_to(target.global_position) < bits.ORBIT_RADIUS + bits.ORBIT_HEIGHT + 2.0:
+			near += 1
+	check(ok, "羽根の位置が NaN にならない")
+	check(bits.bits_away() == 6, "攻撃中は羽根が翼から離れている（%d 枚）" % bits.bits_away())
+	check(near == 6, "羽根が相手のまわりにいる（%d 枚）" % near)
+	check(bits.beams_fired > 0, "ビームを撃つ（%d 発）" % bits.beams_fired)
+	check(sandbox.hud.text.contains("攻撃中"), "計器に攻撃中と出る")
+	# 攻撃が終わると翼に戻る
+	for k: int in 900:
+		await tree.process_frame
+		if bits.state == bits.State.DOCKED:
+			break
+	await tree.process_frame
+	check(bits.state == bits.State.DOCKED, "時間が来たら翼に戻る")
+	check(bits.bits_away() == 0, "戻ると羽根が翼に付く（離れている羽根 %d 枚）" % bits.bits_away())
+	check(not bits.can_launch(), "戻ってしばらくは飛ばせない")
+	# EXモードを切ると、羽根も隠れる
+	sandbox._set_ex(0, false)
+	check(not bits.bits[0].node.is_visible_in_tree(), "EXモードを切ると羽根も隠れる")
 	sandbox.queue_free()

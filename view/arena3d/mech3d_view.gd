@@ -1,10 +1,12 @@
 # EXモードの機体の見た目（人型メカ MECH_Vanguard）。物理の体（箱）はそのままで、見た目だけを人型に替える。
 # 体の位置と向きを読んで写し、速さに合わせて骨を動かして歩かせる。体当たりなどで剣を振る（見た目だけ）。右手には専用の剣 PHOTON EDGE を持たせる。
+# 背中の翼は、飛ばせる羽根（ビット、wing_bits.gd）と取り付け台に替える。
 extends Node3D
 
 const RobotBody := preload("res://battle3d/robot_body.gd")
 const StageBuilder := preload("res://battle3d/stage_builder.gd")
 const PartModels := preload("res://view/arena/part_models.gd")
+const WingBits := preload("res://view/arena3d/wing_bits.gd")
 
 ## 人型メカのモデル。前は +z、上は +y、機体の左は +x、身長約 3 m、足の裏が原点の高さ（art_source/mecha_vanguard）
 const MODEL_PATH: String = "res://assets/models/mecha/mech_vanguard.glb"
@@ -15,6 +17,11 @@ const BUILTIN_WEAPON: String = "WEAPON_EnergyBlade"
 ## 待機の姿勢で剣が向く向き（モデルの座標：前へ傾けて下へ）と、刃の向き（左右）。元の剣と同じ向きにする
 const WEAPON_DIR := Vector3(0.0, -0.866, 0.5)
 const WEAPON_EDGE := Vector3(1.0, 0.0, 0.0)
+## 背中の翼の取り付け台（左。右は左右を反転して使う）。空 Mount_A / Mount_B / Mount_C に羽根を付ける
+const RACK_PATH: String = "res://assets/models/mecha/wing_rack_l.glb"
+const RACK_MOUNTS: Array[String] = ["Mount_A", "Mount_B", "Mount_C"]
+## 人型メカのモデルに付いている元の翼（羽根に替えたら隠す）
+const BUILTIN_WINGS: String = "BACKPACK_Wing_"
 ## モデルにかける倍率（当たり判定の箱 2.4 m に対して、身長約 3.3 m）
 const MODEL_SCALE: float = 1.1
 ## 歩き：1周期（左右1歩ずつ）で進む距離、腿の振り・膝の曲げ・腕の振りの最大角（度）、この速さ（m/s）で振りが最大
@@ -78,6 +85,8 @@ var _time: float = 0.0
 var _flames: Array[MeshInstance3D] = []
 ## 右手に持たせた剣（読めなければ null で、元の剣のまま）
 var weapon: Node3D
+## 背中の羽根（読めなければ null で、元の翼のまま）
+var bits: WingBits
 
 
 func setup(target: RobotBody, follow_view: Node3D = null) -> void:
@@ -104,7 +113,11 @@ func setup(target: RobotBody, follow_view: Node3D = null) -> void:
 	for ap: Node in model.find_children("*", "AnimationPlayer", true, false):
 		(ap as AnimationPlayer).stop()
 	_hold_weapon()
-	_tone_materials(model, {})
+	_add_wing_bits()
+	var toned: Dictionary = {}
+	_tone_materials(model, toned)
+	if bits != null:
+		_tone_materials(bits, toned)
 	_add_flames()
 	uses_model = true
 	_place(0.0)
@@ -284,6 +297,40 @@ func _hold_weapon() -> void:
 	w.transform = skeleton.get_bone_global_rest(i).affine_inverse() * want * grip.affine_inverse()
 	weapon = w
 	for mi: Node in model.find_children(BUILTIN_WEAPON + "*", "MeshInstance3D", true, false):
+		(mi as MeshInstance3D).visible = false
+
+
+## 背中の翼を、取り付け台と羽根（ビット）に替える。台は翼の骨に付けるので、ブーストで翼を広げると一緒に動く
+func _add_wing_bits() -> void:
+	var mounts: Array[Node3D] = []
+	for side: Array in [["wing_L", 1.0], ["wing_R", -1.0]]:
+		var i: int = _bones.get(side[0], -1)
+		if i < 0:
+			return
+		var rack: Node3D = PartModels.instantiate(RACK_PATH)
+		if rack == null:
+			return
+		var att := BoneAttachment3D.new()
+		att.bone_name = side[0]
+		att.name = "Rack_" + str(side[0])
+		skeleton.add_child(att)
+		att.add_child(rack)
+		# 台はメカの座標で作ってあるので、骨の休みの位置を打ち消して置く（右は左右を反転）
+		var mirror := Transform3D(Basis.from_scale(Vector3(float(side[1]), 1.0, 1.0)), Vector3.ZERO)
+		rack.transform = skeleton.get_bone_global_rest(i).affine_inverse() * mirror
+		for m_name: String in RACK_MOUNTS:
+			var m: Node = rack.find_child(m_name, true, false)
+			if m is Node3D:
+				mounts.append(m as Node3D)
+	bits = WingBits.new()
+	bits.name = "WingBits"
+	add_child(bits)
+	bits.setup(mounts)
+	if bits.bits.is_empty():
+		bits.queue_free()
+		bits = null
+		return
+	for mi: Node in model.find_children(BUILTIN_WINGS + "*", "MeshInstance3D", true, false):
 		(mi as MeshInstance3D).visible = false
 
 

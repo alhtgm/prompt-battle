@@ -4,6 +4,7 @@
 # Tab：運転する機体を替える、P：2体ともCPUにして見る、L：見ている機体の武器を替える、K：ブースターを付け外し、G：ステージを替える、
 # R：運転中の機体を出る位置に戻す、Enter：やり直す、C：カメラ。武器は前の扇に相手が入ると自動で使う。
 # Shift+1：EXモード（見ている機体の見た目を人型メカ MECH_Vanguard に替える。物理の体と性能は同じ）。
+# F：EXモードで運転中なら、背中の羽根（ビット）を飛ばして相手をビームで攻撃する（見た目だけ。CPUの EX 機体は射程に入ると自動）。
 extends Node3D
 
 const Data3D := preload("res://battle3d/data3d.gd")
@@ -77,6 +78,9 @@ const CLASSIC_WALL_MARGIN: float = 0.6
 const CLASSIC_OVERVIEW_POS := Vector3(0, 26, 24)
 ## EXモード（Shift+1）：機体ごとに、見た目を人型メカにしているか。ステージを替えても残す
 static var _ex: Array[bool] = [false, false]
+## CPU の EX 機体が背中の羽根を自動で飛ばす、相手までの距離（m）。羽根のビームが当たったときの画面の揺れ
+const BIT_AUTO_RANGE: float = 16.0
+const BIT_HIT_SHAKE: float = 0.12
 var world: BattleWorld
 var robot_views: Array[Robot3DView] = []
 ## 運転している機体の見た目（カメラが追う）
@@ -184,12 +188,18 @@ func _process(delta: float) -> void:
 		_apply_loadout(_followed)
 	if _pressed(KEY_ENTER):
 		world.restart()
+		for m: Mech3DView in mech_views:
+			if m != null and m.bits != null:
+				m.bits.dock_now()
 		_log_read = 0
 		_lines.clear()
 		_face_camera_to(_followed)
 	var key_1: bool = _pressed(KEY_1)
 	if key_1 and Input.is_physical_key_pressed(KEY_SHIFT):
 		_set_ex(_followed, not _ex[_followed])
+	if _pressed(KEY_F) and input.robot_index == _followed:
+		_launch_bits(_followed)
+	_auto_bits()
 	if _pressed(KEY_V):
 		_cam_mode = (_cam_mode + 1) % CAM_MODE_TEXT.size()
 		_apply_cam_mode()
@@ -272,10 +282,34 @@ func _set_ex(i: int, on: bool) -> void:
 			m.queue_free()
 			return
 		mech_views[i] = m
+		if m.bits != null:
+			m.bits.beam_hit.connect(_on_beam_hit)
 	_ex[i] = on
+	if not on and mech_views[i] != null and mech_views[i].bits != null:
+		mech_views[i].bits.dock_now()
 	robot_views[i].visible = not on
 	if mech_views[i] != null:
 		mech_views[i].visible = on
+
+
+## EXモードの機体 i の背中の羽根を、相手へ飛ばす。飛ばせたら true
+func _launch_bits(i: int) -> bool:
+	if world.over or not _ex[i] or mech_views[i] == null or mech_views[i].bits == null:
+		return false
+	return mech_views[i].bits.launch(robot_views[1 - i])
+
+
+## CPU が動かしている EX 機体は、相手が近づいたら羽根を自動で飛ばす
+func _auto_bits() -> void:
+	for i: int in world.robots.size():
+		if world.brains[i] == null or not _ex[i] or mech_views[i] == null or mech_views[i].bits == null:
+			continue
+		if mech_views[i].bits.can_launch() and world.robots[i].global_position.distance_to(world.robots[1 - i].global_position) < BIT_AUTO_RANGE:
+			_launch_bits(i)
+
+
+func _on_beam_hit(_pos: Vector3) -> void:
+	_shake = maxf(_shake, BIT_HIT_SHAKE)
 
 
 ## EXモードの機体に剣を振らせる
@@ -352,6 +386,8 @@ func _update_hud() -> void:
 		CAM_MODE_TEXT[_cam_mode], "オン" if _watch else "オフ"])
 	lines.append("G ステージ　R 戻す　Enter やり直す　C カメラ（%s）　Shift+1 EXモード（%s）" % [
 		"追いかける" if _chase else "見下ろす", "人型メカ" if _ex[_followed] else "オフ"])
+	if _ex[_followed] and mech_views[_followed] != null and mech_views[_followed].bits != null:
+		lines.append("F 背中のビットを飛ばす（%s）" % mech_views[_followed].bits.status_text())
 	lines.append("")
 	for i: int in world.robots.size():
 		var rr: RobotRules = world.rules[i]
