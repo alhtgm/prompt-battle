@@ -1,5 +1,5 @@
 # 3D試走場の EXモード（Shift+1 で見た目を人型メカに替える）のテスト。
-# 人型メカが読めて体に付いていくこと、元の見た目が隠れること、歩くと骨が動き数値が壊れないことを確かめる。
+# 人型メカが読めて体に付いていくこと、元の見た目が隠れること、剣 PHOTON EDGE を右手に持つこと、歩くと骨が動き数値が壊れないことを確かめる。
 extends "res://tests/support/test_case.gd"
 
 const Mech3DView := preload("res://view/arena3d/mech3d_view.gd")
@@ -17,6 +17,17 @@ func test_ex_mode_swaps_to_mech_and_walks() -> void:
 		sandbox.queue_free()
 		return
 	check(mech.bone_count() == 24, "骨が24本ある（%d）" % mech.bone_count())
+	# 右手の剣 PHOTON EDGE：読めて、元の剣は隠れ、握る位置が右手の取り付け口に合う
+	check(mech.weapon != null, "剣 PHOTON EDGE が読める")
+	for mi: Node in mech.model.find_children(Mech3DView.BUILTIN_WEAPON + "*", "MeshInstance3D", true, false):
+		check(not (mi as MeshInstance3D).visible, "元の剣は隠す")
+	if mech.weapon != null:
+		await tree.process_frame
+		var socket: int = mech.skeleton.find_bone("weapon_socket")
+		var hand: Vector3 = (mech.skeleton.global_transform * mech.skeleton.get_bone_global_pose(socket)).origin
+		var grip: Vector3 = (mech.weapon.find_child("Grip_Point", true, false) as Node3D).global_position
+		check(grip.distance_to(hand) < 0.05, "剣の握る位置が右手にある（%.3f m）" % grip.distance_to(hand))
+		check(mech.weapon.find_child("Blade_Energy", true, false) != null, "刀身の発光部分が別の部品になっている")
 	check(not sandbox.robot_views[0].is_visible_in_tree(), "EXモードでは元の見た目を隠す")
 	check(not sandbox.robot_views[0].legs.is_visible_in_tree(), "蟻型の脚も隠れる")
 	check(mech.is_visible_in_tree(), "人型メカが見える")
@@ -44,7 +55,10 @@ func test_ex_mode_swaps_to_mech_and_walks() -> void:
 	check(ok, "骨の回転と位置が NaN にならない")
 	check(max_swing > deg_to_rad(5.0), "歩くと腿が振れる（最大 %.1f°）" % rad_to_deg(max_swing))
 	var flat := Vector2(mech.global_position.x - body.global_position.x, mech.global_position.z - body.global_position.z)
-	check(flat.length() < 0.6, "人型メカが体の真下にいる（%.2f m）" % flat.length())
+	# 立っているときは体の真下。傾いたときは見た目も一緒に倒すので、横へずれてよい。速いときは描画の補間の分だけ遅れる
+	var upright: bool = body.global_transform.basis.y.dot(Vector3.UP) > 0.9
+	var lim: float = (0.6 if upright else 1.1) + (body as RigidBody3D).linear_velocity.length() / 60.0
+	check(flat.length() < lim, "人型メカが体の真下にいる（%.2f m、上限 %.2f m）" % [flat.length(), lim])
 	var bottom: float = body.global_position.y - body.size.y * 0.5
 	check(absf(mech.global_position.y - bottom) < 1.3, "足元が体の底の近くにある（%.2f m）" % (mech.global_position.y - bottom))
 	check(sandbox.hud.text.contains("EX"), "計器に EX と出る")

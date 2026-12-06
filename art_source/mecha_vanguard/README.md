@@ -29,7 +29,7 @@
 - ARM：`ARM_UpperArm_L/R`、`ARM_ForeArm_L/R`、`ARM_Hand_L/R`
 - LEG：`LEG_Thigh_L/R`、`LEG_Shin_L/R`、`LEG_Foot_L/R`
 - BACKPACK：`BACKPACK_Backpack`、`BACKPACK_Wing_L/R`
-- WEAPON：`WEAPON_EnergyBlade`（取り外せる。骨 `weapon_socket` だけに付いている）
+- WEAPON：`WEAPON_EnergyBlade`（取り外せる。骨 `weapon_socket` だけに付いている）。ゲームの EXモードでは隠して、専用の剣 PHOTON EDGE（`art_source/photon_edge/`）を持たせる
 - FRAME：関節（玉の関節・肘と膝の蝶番・発光の輪）、内部フレームの芯、腿とすねのピストン
 
 ## 骨格（24 本）

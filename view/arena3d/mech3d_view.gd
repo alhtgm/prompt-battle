@@ -1,5 +1,5 @@
 # EXモードの機体の見た目（人型メカ MECH_Vanguard）。物理の体（箱）はそのままで、見た目だけを人型に替える。
-# 体の位置と向きを読んで写し、速さに合わせて骨を動かして歩かせる。体当たりなどで剣を振る（見た目だけ）。
+# 体の位置と向きを読んで写し、速さに合わせて骨を動かして歩かせる。体当たりなどで剣を振る（見た目だけ）。右手には専用の剣 PHOTON EDGE を持たせる。
 extends Node3D
 
 const RobotBody := preload("res://battle3d/robot_body.gd")
@@ -8,6 +8,13 @@ const PartModels := preload("res://view/arena/part_models.gd")
 
 ## 人型メカのモデル。前は +z、上は +y、機体の左は +x、身長約 3 m、足の裏が原点の高さ（art_source/mecha_vanguard）
 const MODEL_PATH: String = "res://assets/models/mecha/mech_vanguard.glb"
+## 右手に持たせる剣（art_source/photon_edge）。刀身の先が -z、刃の上側が +y、原点が握る位置（Grip_Point）
+const WEAPON_PATH: String = "res://assets/models/mecha/photon_edge.glb"
+## 人型メカのモデルに付いている元の剣（剣を持ち替えたら隠す）
+const BUILTIN_WEAPON: String = "WEAPON_EnergyBlade"
+## 待機の姿勢で剣が向く向き（モデルの座標：前へ傾けて下へ）と、刃の向き（左右）。元の剣と同じ向きにする
+const WEAPON_DIR := Vector3(0.0, -0.866, 0.5)
+const WEAPON_EDGE := Vector3(1.0, 0.0, 0.0)
 ## モデルにかける倍率（当たり判定の箱 2.4 m に対して、身長約 3.3 m）
 const MODEL_SCALE: float = 1.1
 ## 歩き：1周期（左右1歩ずつ）で進む距離、腿の振り・膝の曲げ・腕の振りの最大角（度）、この速さ（m/s）で振りが最大
@@ -69,6 +76,8 @@ var _foot_y: float = 0.0
 var _foot_ready: bool = false
 var _time: float = 0.0
 var _flames: Array[MeshInstance3D] = []
+## 右手に持たせた剣（読めなければ null で、元の剣のまま）
+var weapon: Node3D
 
 
 func setup(target: RobotBody, follow_view: Node3D = null) -> void:
@@ -94,6 +103,7 @@ func setup(target: RobotBody, follow_view: Node3D = null) -> void:
 	# 置いてある待機ポーズの動き（AnimationPlayer）は使わず、骨は毎フレームここで決める
 	for ap: Node in model.find_children("*", "AnimationPlayer", true, false):
 		(ap as AnimationPlayer).stop()
+	_hold_weapon()
 	_tone_materials(model, {})
 	_add_flames()
 	uses_model = true
@@ -248,6 +258,44 @@ func _rot(bone_name: String, fwd_deg: float, yaw_deg: float = 0.0, roll_deg: flo
 	if roll_deg != 0.0:
 		q = q * Quaternion(ax[2], deg_to_rad(roll_deg))
 	skeleton.set_bone_pose_rotation(i, q.normalized())
+
+
+## 右手の取り付け口（骨 weapon_socket）に剣を付け、元の剣を隠す。剣の Grip_Point を取り付け口に合わせる
+func _hold_weapon() -> void:
+	var i: int = _bones.get("weapon_socket", -1)
+	if i < 0:
+		return
+	var w: Node3D = PartModels.instantiate(WEAPON_PATH)
+	if w == null:
+		return
+	var att := BoneAttachment3D.new()
+	att.bone_name = "weapon_socket"
+	att.name = "WeaponSocket"
+	skeleton.add_child(att)
+	att.add_child(w)
+	# 待機の姿勢で、刀身の先（剣の -z）が WEAPON_DIR、刃の上側（剣の +y）が WEAPON_EDGE を向くように
+	var d: Vector3 = WEAPON_DIR.normalized()
+	var e: Vector3 = (WEAPON_EDGE - d * WEAPON_EDGE.dot(d)).normalized()
+	var want := Transform3D(Basis(e.cross(-d), e, -d), skeleton.get_bone_global_rest(i).origin)
+	var grip: Transform3D = Transform3D.IDENTITY
+	var gp: Node = w.find_child("Grip_Point", true, false)
+	if gp is Node3D:
+		grip = _relative_to(w, gp as Node3D)
+	w.transform = skeleton.get_bone_global_rest(i).affine_inverse() * want * grip.affine_inverse()
+	weapon = w
+	for mi: Node in model.find_children(BUILTIN_WEAPON + "*", "MeshInstance3D", true, false):
+		(mi as MeshInstance3D).visible = false
+
+
+## 子孫のノードの、root から見た変形（木に入る前でも使えるように、親をたどって掛け合わせる）
+static func _relative_to(root: Node3D, node: Node3D) -> Transform3D:
+	var t: Transform3D = Transform3D.IDENTITY
+	var n: Node = node
+	while n != null and n != root:
+		if n is Node3D:
+			t = (n as Node3D).transform * t
+		n = n.get_parent()
+	return t
 
 
 ## 材質を写して、金属らしさを抑える（同じ材質は1度だけ写す）
