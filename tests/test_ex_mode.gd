@@ -40,7 +40,7 @@ func test_ex_mode_swaps_to_mech_and_walks() -> void:
 	var rest: Quaternion = mech.skeleton.get_bone_rest(thigh).basis.get_rotation_quaternion()
 	var max_swing: float = 0.0
 	var ok: bool = true
-	mech.slash()
+	mech.attack()
 	for k: int in 180:
 		await tree.physics_frame
 		await tree.process_frame
@@ -120,4 +120,59 @@ func test_wing_bits_launch_attack_and_return() -> void:
 	# EXモードを切ると、羽根も隠れる
 	sandbox._set_ex(0, false)
 	check(not bits.bits[0].node.is_visible_in_tree(), "EXモードを切ると羽根も隠れる")
+	sandbox.queue_free()
+
+
+func test_sword_combo_in_sandbox() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var sandbox: Node3D = (load("res://view/arena3d/sandbox_3d.tscn") as PackedScene).instantiate()
+	tree.root.add_child(sandbox)
+	sandbox._set_ex(0, true)
+	var mech: Mech3DView = sandbox.mech_views[0]
+	if mech == null or not mech.uses_model:
+		check(false, "人型メカのモデルが読める")
+		sandbox.queue_free()
+		return
+	sandbox.world.set_brain(1, null)
+	await tree.process_frame
+	check(sandbox.hud.text.contains("J／左クリック"), "計器に剣の攻撃の操作が出る")
+	check(sandbox._attack(0), "運転中の EX 機体は剣を振れる")
+	check(not sandbox._attack(1), "運転していない機体は手では振れない")
+	# 押し続けて3段を出し切る。スキの間は運転が止まり、機体がほとんど動かない
+	var steps: Dictionary = {}
+	var held: bool = false
+	var held_speed: float = 0.0
+	var ok: bool = true
+	var hand: int = mech.skeleton.find_bone("hand_R")
+	var hand_moved: float = 0.0
+	var hand0: Vector3 = mech.skeleton.get_bone_global_pose(hand).origin
+	for k: int in 200:
+		sandbox._attack(0)
+		await tree.physics_frame
+		await tree.process_frame
+		if mech.combo.playing >= 0:
+			steps[mech.combo.playing] = true
+		if sandbox.input.hold:
+			held = true
+			var v: Vector3 = sandbox.world.robots[0].linear_velocity
+			held_speed = maxf(held_speed, Vector2(v.x, v.z).length())
+		hand_moved = maxf(hand_moved, mech.skeleton.get_bone_global_pose(hand).origin.distance_to(hand0))
+		for i: int in mech.bone_count():
+			var q: Quaternion = mech.skeleton.get_bone_pose_rotation(i)
+			if not (is_finite(q.x) and is_finite(q.y) and is_finite(q.z) and is_finite(q.w)):
+				ok = false
+	check(steps.size() == 3, "縦切り・横切り・回転切りの3段が出る（%s）" % str(steps.keys()))
+	check(held, "3段目の後のスキの間は、手の運転を止める")
+	check(held_speed < 1.0, "スキの間は機体がほとんど動かない（%.2f m/s）" % held_speed)
+	check(hand_moved > 0.3, "剣を振ると右手が大きく動く（%.2f）" % hand_moved)
+	check(ok, "骨の回転が NaN にならない")
+	# 当たりの演出：振りが一瞬止まり、光が出る
+	var fx_before: int = mech.trail.get_child_count()
+	mech.confirm_hit(0, mech.global_position + Vector3.UP * 2.0)
+	check(mech.combo.stop_left > 0.0, "当たると振りを一瞬止める")
+	check(mech.trail.get_child_count() > fx_before, "当たった所に光を出す")
+	# やり直すと最初に戻る
+	mech.reset_combo()
+	check(mech.combo.playing == -1 and not mech.locked() and mech.combo.next_step == 0, "やり直すと1段目に戻る")
+	sandbox._set_ex(0, false)
 	sandbox.queue_free()

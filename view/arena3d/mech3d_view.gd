@@ -1,12 +1,17 @@
 # EXモードの機体の見た目（人型メカ MECH_Vanguard）。物理の体（箱）はそのままで、見た目だけを人型に替える。
-# 体の位置と向きを読んで写し、速さに合わせて骨を動かして歩かせる。体当たりなどで剣を振る（見た目だけ）。右手には専用の剣 PHOTON EDGE を持たせる。
-# 背中の翼は、飛ばせる羽根（ビット、wing_bits.gd）と取り付け台に替える。
+# 体の位置と向きを読んで写し、骨を動かす：剣を構えて歩く・走る・ブーストで前へのめる・着地で沈む・その場で向きを変えるときに足踏みする。
+# 通常攻撃は3段（縦切り・横切り・回転切り。mech_combo.gd と mech_moves.gd）。右手と脚は目標の位置へ骨を合わせる（2本の骨の逆運動学）。
+# 右手には専用の剣 PHOTON EDGE を持たせ、背中の翼は飛ばせる羽根（ビット、wing_bits.gd）と取り付け台に替える。
 extends Node3D
 
 const RobotBody := preload("res://battle3d/robot_body.gd")
 const StageBuilder := preload("res://battle3d/stage_builder.gd")
 const PartModels := preload("res://view/arena/part_models.gd")
 const WingBits := preload("res://view/arena3d/wing_bits.gd")
+const MechCombo := preload("res://view/arena3d/mech_combo.gd")
+const MechMoves := preload("res://view/arena3d/mech_moves.gd")
+const BladeTrail := preload("res://view/arena3d/blade_trail.gd")
+const Pose := MechMoves.Pose
 
 ## 人型メカのモデル。前は +z、上は +y、機体の左は +x、身長約 3 m、足の裏が原点の高さ（art_source/mecha_vanguard）
 const MODEL_PATH: String = "res://assets/models/mecha/mech_vanguard.glb"
@@ -14,7 +19,7 @@ const MODEL_PATH: String = "res://assets/models/mecha/mech_vanguard.glb"
 const WEAPON_PATH: String = "res://assets/models/mecha/photon_edge.glb"
 ## 人型メカのモデルに付いている元の剣（剣を持ち替えたら隠す）
 const BUILTIN_WEAPON: String = "WEAPON_EnergyBlade"
-## 待機の姿勢で剣が向く向き（モデルの座標：前へ傾けて下へ）と、刃の向き（左右）。元の剣と同じ向きにする
+## 骨の休みの姿勢で剣が向く向き（モデルの座標：前へ傾けて下へ）と、刃の向き（左右）。元の剣と同じ向きにする
 const WEAPON_DIR := Vector3(0.0, -0.866, 0.5)
 const WEAPON_EDGE := Vector3(1.0, 0.0, 0.0)
 ## 背中の翼の取り付け台（左。右は左右を反転して使う）。空 Mount_A / Mount_B / Mount_C に羽根を付ける
@@ -24,19 +29,72 @@ const RACK_MOUNTS: Array[String] = ["Mount_A", "Mount_B", "Mount_C"]
 const BUILTIN_WINGS: String = "BACKPACK_Wing_"
 ## モデルにかける倍率（当たり判定の箱 2.4 m に対して、身長約 3.3 m）
 const MODEL_SCALE: float = 1.1
-## 歩き：1周期（左右1歩ずつ）で進む距離、腿の振り・膝の曲げ・腕の振りの最大角（度）、この速さ（m/s）で振りが最大
-const GAIT_LENGTH: float = 3.4
-const SWING_DEG: float = 30.0
-const KNEE_DEG: float = 50.0
-const ARM_SWING_DEG: float = 24.0
-const FULL_SWING_SPEED: float = 6.0
-## 振りの大きさが目標に寄る速さ（1秒あたり）と、歩くときの体の上下の揺れ（m）
-const AMP_RATE: float = 8.0
-const BOB: float = 0.07
-## 速さ 1 m/s あたりの前傾（度）と上限、ブースト中に足す前傾
-const LEAN_PER_SPEED: float = 1.4
-const LEAN_MAX: float = 14.0
-const BOOST_LEAN: float = 10.0
+
+# ---- 歩き（足の滑りを減らす：1周期で進む距離を速さに合わせ、地面に着いている足は体の速さでちょうど後ろへ動かす） ----
+## 1周期（左右1歩ずつ）で進む距離（m）：ゆっくりのとき・この速さ（m/s）以上のとき
+const GAIT_MIN: float = 1.3
+const GAIT_LENGTH: float = 3.8
+const FULL_SWING_SPEED: float = 8.0
+## その場で向きを変えるとき、回る速さ（ラジアン/秒）にこの半径（m）をかけた速さで足踏みする
+const TURN_STEP_RADIUS: float = 0.8
+## これより遅ければ（足踏みの速さ m/s）止まって構える
+const MOVE_MIN: float = 0.3
+## 歩きの大きさが目標に寄る速さ（1秒あたり）
+const AMP_RATE: float = 7.0
+## 足を上げる高さ：1周期の距離 1 m あたりと、上限・下限（m）
+const LIFT_PER_M: float = 0.07
+const LIFT_MIN: float = 0.08
+const LIFT_MAX: float = 0.3
+## 走るときに足す足の高さ（m）と、足が一番高くなる位置（振り出しの割合。歩きは 0.5）、蹴った踵を後ろに残す割合
+const RUN_LIFT: float = 0.26
+const RUN_LIFT_PEAK: float = 0.4
+const RUN_HEEL_HOLD: float = 0.22
+## 足首の立ちの位置（モデルの座標、左足。右は x を反転）：構え・歩き
+const FOOT_STANCE := Vector3(0.38, 0.23, 0.03)
+const FOOT_WALK_X: float = 0.3
+const FOOT_RUN_X: float = 0.24
+## 歩くときの腰の上下（m）、腰のひねり（度）、左腕の振り（度）
+const BOB: float = 0.06
+const HIP_SWAY_DEG: float = 7.0
+const ARM_SWING_DEG: float = 26.0
+## 走るとき：腰の上下（m）、左腕の振り（度）、腰と逆へ肩をひねる量（度）、剣を持つ右手を前後に振る幅（モデルの m）、腰の前傾（全体の前傾に対する割合）
+const RUN_BOB: float = 0.11
+const RUN_ARM_SWING_DEG: float = 62.0
+const RUN_SHOULDER_SWAY_DEG: float = 12.0
+const RUN_HAND_SWING: float = 0.2
+const RUN_PELVIS_TILT: float = 0.15
+## 構えから走りの姿勢へ移る速さ（m/s）
+const RUN_FROM: float = 2.5
+const RUN_TO: float = 5.5
+
+# ---- 体重移動 ----
+## 速さ 1 m/s あたりの前傾（度）と上限（走ると大きく前へ傾く）
+const LEAN_PER_SPEED: float = 3.0
+const LEAN_MAX: float = 24.0
+## 加速（m/s²）1 あたりの前傾（度。減速では後ろへ反る）と上限、なじむ速さ
+const ACCEL_LEAN: float = 0.8
+const ACCEL_LEAN_MAX: float = 12.0
+const ACCEL_RATE: float = 6.0
+## 曲がるときに内へ傾ける量（回る速さ × 速さ あたりの度）と上限
+const BANK_PER: float = 1.4
+const BANK_MAX: float = 12.0
+
+# ---- ブーストと空中、着地 ----
+## ブースト中に足す前傾（度）と、ブーストの姿勢へ移る速さ
+const BOOST_LEAN: float = 24.0
+const BOOST_RATE: float = 7.0
+## 空中の足（左・右の足首を立ちの位置から動かす量）：膝を抱える・ブーストで後ろへ流す
+const AIR_FOOT_L := Vector3(0.0, 0.45, 0.3)
+const AIR_FOOT_R := Vector3(0.0, 0.25, -0.05)
+const DASH_FOOT_L := Vector3(0.0, 0.2, 0.15)
+const DASH_FOOT_R := Vector3(0.0, 0.4, -0.5)
+## 着地：これより長く空中にいたら沈み込む（秒）。沈む深さ（m、落ちる速さ 1 m/s あたりと上限）と、沈んでから戻る長さ（秒）
+const LAND_MIN_AIR: float = 0.2
+const LAND_DROP_PER_SPEED: float = 0.04
+const LAND_DROP_MAX: float = 0.32
+const LAND_SEC: float = 0.38
+
+# ---- 置き方 ----
 ## 体の上と真上の内積がこれ未満（大きく傾いた・ひっくり返った）なら、見た目も体と一緒に倒す。それまでは坂にこの割合だけ沿わせる
 const FALL_DOT: float = 0.6
 const SLOPE_FOLLOW: float = 0.3
@@ -48,13 +106,29 @@ const GROUND_GAP_MAX: float = 1.1
 const HOVER_FALLBACK: float = 0.35
 ## 足元の高さが寄る速さ（1秒あたり）
 const FOOT_FOLLOW: float = 14.0
-## 剣を振る長さ（秒）
-const SLASH_SEC: float = 0.5
+## 足ごとの地面の高さ合わせ：足の上から下へ飛ばす光線の長さ、合わせる上限（m、モデルの座標）、なじむ速さ
+const FOOT_RAY_UP: float = 1.0
+const FOOT_RAY_LEN: float = 2.4
+const FOOT_ADJUST_MAX: float = 0.6
+const FOOT_ADJUST_RATE: float = 16.0
+
+# ---- 攻撃 ----
+## 攻撃をやめたあと構えへ戻る速さ（1秒あたり）
+const RETURN_RATE: float = 9.0
+## 当たったときに振りを止める長さ（秒。段ごと）
+const HITSTOP_SEC: Array[float] = [0.08, 0.08, 0.13]
+## 当たりの届く距離（m、体の中心どうし）と、縦切り・横切りで相手が前にいるとみなす向きの内積（回転切りは全周）
+const REACH: float = 4.6
+const REACH_FRONT_DOT: float = 0.2
+
 ## 材質：金属らしさの上限と粗さの下限（試走場には映り込む空がないので、金属のままだと白銀の装甲が黒く見える）
 const METALLIC_MAX: float = 0.25
 const ROUGHNESS_MIN: float = 0.4
 ## ブーストの噴射炎の色
 const FLAME_COLOR := Color(0.45, 0.85, 1.0)
+
+## 剣が相手のいる向きを通った（段の番号）。画面が届くかを確かめて、当たりの演出を返す
+signal swing_hit(step: int)
 
 var body: RobotBody
 ## 刻みの間をなめらかにつないだ体の位置と向き（蟻型の見た目 Robot3DView を渡す。なければ体を直接読む）
@@ -65,28 +139,55 @@ var skeleton: Skeleton3D
 var uses_model: bool = false
 ## ブースターが効いているか（画面が毎フレーム入れる）
 var boosting: bool = false
+## 通常攻撃の進み方
+var combo := MechCombo.new()
+## 右手に持たせた剣（読めなければ null で、元の剣のまま）
+var weapon: Node3D
+## 背中の羽根（読めなければ null で、元の翼のまま）
+var bits: WingBits
+## 刃の軌跡と当たりの光
+var trail: BladeTrail
 
 ## 骨の名前 → 番号、番号 → 休みの回転と、モデルの x・y・z 軸を骨の向きで表したもの
 var _bones: Dictionary = {}
 var _rest: Dictionary = {}
 var _axes: Dictionary = {}
-## 歩きの位相（ラジアン）と、振りの大きさ（0〜1）、空中の度合い（0〜1）
+## 歩きの位相（ラジアン）、歩きの大きさ（0〜1）、片足が前後に動く幅（モデルの m）、足を上げる高さ
 var _phase: float = 0.0
 var _amp: float = 0.0
+var _stride: float = 0.0
+var _lift: float = 0.0
+## 空中の度合い（0〜1）、ブーストの度合い（0〜1）、走りの剣の持ち方の度合い（0〜1）
 var _air: float = 0.0
-## 剣を振っている時間（振っていなければ負）
-var _slash_t: float = -1.0
+var _boost: float = 0.0
+var _run: float = 0.0
+## 体重移動：加速の前傾（度）と曲がるときの傾き（度）、前向きの速さ（加速を測るため）
+var _acc_lean: float = 0.0
+var _bank: float = 0.0
+var _prev_fwd_speed: float = 0.0
+## 着地：空中にいた時間、空中で一番速く落ちた速さ、沈み込む深さと経った時間
+var _air_time: float = 0.0
+var _fall_speed: float = 0.0
+var _land_drop: float = 0.0
+var _land_t: float = 99.0
+## 大きく傾いて、見た目も一緒に倒しているか
+var _fallen: bool = false
 ## 光線で見つけた地面の高さ（物理の刻みで更新）と、見つかったか
 var _ground_y: float = 0.0
 var _ground_hit: bool = false
 var _foot_y: float = 0.0
 var _foot_ready: bool = false
+## 足ごとの地面の高さのずれ（モデルの m。左・右）
+var _foot_adj: Array[float] = [0.0, 0.0]
+var _foot_adj_want: Array[float] = [0.0, 0.0]
 var _time: float = 0.0
 var _flames: Array[MeshInstance3D] = []
-## 右手に持たせた剣（読めなければ null で、元の剣のまま）
-var weapon: Node3D
-## 背中の羽根（読めなければ null で、元の翼のまま）
-var bits: WingBits
+## 剣を持つ向き（骨の休みの姿勢での、握りの向き。モデルの座標）
+var _grip_rest: Basis = Basis.IDENTITY
+## いま見せている上半身の姿勢、攻撃の段を振り始めたときの姿勢、前の刻みで振っていた段
+var _cur: Pose
+var _from: Pose
+var _last_step: int = -1
 
 
 func setup(target: RobotBody, follow_view: Node3D = null) -> void:
@@ -112,6 +213,9 @@ func setup(target: RobotBody, follow_view: Node3D = null) -> void:
 	# 置いてある待機ポーズの動き（AnimationPlayer）は使わず、骨は毎フレームここで決める
 	for ap: Node in model.find_children("*", "AnimationPlayer", true, false):
 		(ap as AnimationPlayer).stop()
+	var d: Vector3 = WEAPON_DIR.normalized()
+	var e: Vector3 = (WEAPON_EDGE - d * WEAPON_EDGE.dot(d)).normalized()
+	_grip_rest = Basis(e.cross(-d), e, -d)
 	_hold_weapon()
 	_add_wing_bits()
 	var toned: Dictionary = {}
@@ -119,13 +223,54 @@ func setup(target: RobotBody, follow_view: Node3D = null) -> void:
 	if bits != null:
 		_tone_materials(bits, toned)
 	_add_flames()
+	trail = BladeTrail.new()
+	trail.name = "BladeTrail"
+	add_child(trail)
+	trail.setup(weapon)
+	_cur = MechMoves.stance().copy()
+	_from = _cur.copy()
 	uses_model = true
-	_place(0.0)
+	_place(0.0, 0.0)
 
 
-## 剣を振る（体当たりや攻撃のとき、画面が呼ぶ）
-func slash() -> void:
-	_slash_t = 0.0
+## 通常攻撃のボタンを押した（受け付けたら true）
+func attack() -> bool:
+	return uses_model and combo.press()
+
+
+## 3段目の後のスキで動けないか
+func locked() -> bool:
+	return combo.locked()
+
+
+## 剣が相手に届いたとき（画面が swing_hit を受けて、届くと決めたら呼ぶ）。振りを一瞬止め、当たった所を光らせる
+func confirm_hit(step: int, pos: Vector3) -> void:
+	combo.hitstop(HITSTOP_SEC[clampi(step, 0, HITSTOP_SEC.size() - 1)])
+	if trail != null and weapon != null:
+		trail.impact(pos, weapon.global_transform.basis.x)
+
+
+## 段 step の剣が、この位置の相手に届くか（体の中心どうしの距離と向き）
+func reaches(step: int, pos: Vector3) -> bool:
+	if not is_instance_valid(body):
+		return false
+	var to: Vector3 = pos - body.global_position
+	to.y = 0.0
+	if to.length() > REACH:
+		return false
+	if step == MechCombo.SPIN:
+		return true
+	var fwd: Vector3 = body.global_transform.basis.x
+	fwd.y = 0.0
+	return to.normalized().dot(fwd.normalized()) > REACH_FRONT_DOT
+
+
+## 攻撃を最初に戻す（やり直し）
+func reset_combo() -> void:
+	combo.reset()
+	_last_step = -1
+	if trail != null:
+		trail.emitting = false
 
 
 ## 骨の数（テスト用）
@@ -133,47 +278,112 @@ func bone_count() -> int:
 	return skeleton.get_bone_count() if skeleton != null else 0
 
 
-func _physics_process(_delta: float) -> void:
+func _physics_process(delta: float) -> void:
 	if not uses_model or not is_instance_valid(body) or not is_inside_tree():
 		return
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
 	var from: Vector3 = body.global_position + Vector3.UP * RAY_UP
 	var q := PhysicsRayQueryParameters3D.create(from, from + Vector3.DOWN * RAY_LEN, StageBuilder.LAYER_STAGE)
-	var hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(q)
+	var hit: Dictionary = space.intersect_ray(q)
 	_ground_hit = not hit.is_empty()
 	if _ground_hit:
 		_ground_y = (hit["position"] as Vector3).y
+	# 足ごとの地面の高さ（坂や段で、足の裏を地面に合わせる）
+	for k: int in 2:
+		var bi: int = _bones.get("foot_L" if k == 0 else "foot_R", -1)
+		_foot_adj_want[k] = 0.0
+		if bi < 0 or _fallen or _air > 0.5:
+			continue
+		var fp: Vector3 = skeleton.global_transform * skeleton.get_bone_global_pose(bi).origin
+		var fq := PhysicsRayQueryParameters3D.create(Vector3(fp.x, _foot_y + FOOT_RAY_UP, fp.z),
+			Vector3(fp.x, _foot_y + FOOT_RAY_UP - FOOT_RAY_LEN, fp.z), StageBuilder.LAYER_STAGE)
+		var fh: Dictionary = space.intersect_ray(fq)
+		if not fh.is_empty():
+			_foot_adj_want[k] = clampf(((fh["position"] as Vector3).y - _foot_y) / MODEL_SCALE, -FOOT_ADJUST_MAX, FOOT_ADJUST_MAX)
+	# 加速の体重移動（物理の刻みで速さが変わるので、ここで測る）
+	var fwd: Vector3 = body.global_transform.basis.x
+	var fwd_speed: float = body.linear_velocity.dot(Vector3(fwd.x, 0.0, fwd.z).normalized()) if absf(fwd.y) < 0.95 else 0.0
+	var acc: float = (fwd_speed - _prev_fwd_speed) / maxf(delta, 1e-4)
+	_prev_fwd_speed = fwd_speed
+	var want_lean: float = clampf(acc * ACCEL_LEAN, -ACCEL_LEAN_MAX, ACCEL_LEAN_MAX) * (1.0 - _air)
+	_acc_lean = lerpf(_acc_lean, want_lean, 1.0 - exp(-ACCEL_RATE * delta))
 
 
 func _process(delta: float) -> void:
 	if not uses_model or not is_instance_valid(body):
 		return
 	_time += delta
-	if _slash_t >= 0.0:
-		_slash_t += delta
-		if _slash_t > SLASH_SEC:
-			_slash_t = -1.0
-	_place(delta)
-	_pose(delta)
+	combo.update(delta)
+	for step: int in combo.hits:
+		swing_hit.emit(step)
+	combo.hits.clear()
+	var loco: Pose = _locomotion_pose(delta)
+	var upper: Pose = _upper_pose(loco, delta)
+	_place(delta, upper.root)
+	_gait(delta)
+	_apply(upper)
+	if trail != null:
+		trail.emitting = combo.playing >= 0 and MechMoves.is_active(combo.playing, combo.progress())
 	for fl: MeshInstance3D in _flames:
 		fl.visible = boosting
 		if boosting:
 			fl.scale = Vector3.ONE * (0.85 + 0.3 * absf(sin(_time * 40.0)))
 
 
-## 体の位置と向きから、見た目の置き場所を決める。立っているときは真上を向けて足を地面に置く
-func _place(delta: float) -> void:
+## 攻撃していないときの姿勢：構え → 速く走ると剣を腰へ下げる → ブーストで後ろへ引く
+func _locomotion_pose(delta: float) -> Pose:
+	var v: Vector3 = body.linear_velocity
+	var flat: float = Vector2(v.x, v.z).length()
+	_run = lerpf(_run, smoothstep(RUN_FROM, RUN_TO, flat) * (1.0 - _air), 1.0 - exp(-4.0 * delta))
+	_boost = lerpf(_boost, 1.0 if boosting else 0.0, 1.0 - exp(-BOOST_RATE * delta))
+	var p: Pose = Pose.mix(MechMoves.stance(), MechMoves.run(), _run)
+	return Pose.mix(p, MechMoves.dash(), _boost)
+
+
+## 上半身の姿勢：攻撃の段を振っている・スキ・攻撃のあと構えへ戻る
+func _upper_pose(loco: Pose, delta: float) -> Pose:
+	if combo.playing >= 0:
+		if combo.playing != _last_step:
+			# 新しい段を振り始めた：今の姿勢から続ける（回転切りの後の 1 回転は 0 に戻しておく）
+			_from = _cur.copy()
+			_from.root = wrapf(_from.root, -180.0, 180.0)
+			_last_step = combo.playing
+		_cur = MechMoves.sample(combo.playing, combo.progress(), _from)
+	elif combo.locked():
+		_last_step = -1
+		_cur = MechMoves.recover(MechMoves.end_pose(MechCombo.SPIN), loco, combo.recover_progress())
+	else:
+		_last_step = -1
+		_cur.root = wrapf(_cur.root, -180.0, 180.0)
+		_cur = Pose.mix(_cur, loco, 1.0 - exp(-RETURN_RATE * delta)) if delta > 0.0 else loco.copy()
+	return _cur
+
+
+## 体の位置と向きから、見た目の置き場所を決める。立っているときは真上を向けて足を地面に置く。spin_deg は回転切りで体ごと回す角度
+func _place(delta: float, spin_deg: float) -> void:
 	var xf: Transform3D = follow.global_transform if is_instance_valid(follow) else body.global_transform
 	var body_up: Vector3 = xf.basis.y.normalized()
-	var fallen: bool = body_up.dot(Vector3.UP) < FALL_DOT
-	var up: Vector3 = body_up if fallen else Vector3.UP.lerp(body_up, SLOPE_FOLLOW).normalized()
+	_fallen = body_up.dot(Vector3.UP) < FALL_DOT
+	var up: Vector3 = body_up if _fallen else Vector3.UP.lerp(body_up, SLOPE_FOLLOW).normalized()
 	var fwd: Vector3 = xf.basis.x - up * xf.basis.x.dot(up)
 	if fwd.length_squared() < 1e-6:
 		fwd = up.cross(Vector3.RIGHT)
 	fwd = fwd.normalized()
 	var bottom: float = xf.origin.y - body.size.y * 0.5
-	var on_ground: bool = not fallen and _ground_hit and bottom - _ground_y < GROUND_GAP_MAX
-	var target_air: float = 0.0 if on_ground or fallen else 1.0
-	_air = target_air if delta <= 0.0 else lerpf(_air, target_air, 1.0 - exp(-6.0 * delta))
+	var on_ground: bool = not _fallen and _ground_hit and bottom - _ground_y < GROUND_GAP_MAX
+	var target_air: float = 0.0 if on_ground or _fallen else 1.0
+	_air = target_air if delta <= 0.0 else lerpf(_air, target_air, 1.0 - exp(-8.0 * delta))
+	# 着地：しばらく空中にいてから地面に着いたら、落ちた速さに合わせて沈み込む
+	if not on_ground and not _fallen:
+		_air_time += delta
+		_fall_speed = maxf(_fall_speed, -body.linear_velocity.y)
+	else:
+		if _air_time > LAND_MIN_AIR and on_ground:
+			_land_drop = minf(LAND_DROP_MAX, _fall_speed * LAND_DROP_PER_SPEED + 0.06)
+			_land_t = 0.0
+		_air_time = 0.0
+		_fall_speed = 0.0
+	_land_t += delta
 	var pos: Vector3
 	if on_ground:
 		var want_y: float = _ground_y
@@ -183,81 +393,198 @@ func _place(delta: float) -> void:
 	else:
 		_foot_ready = false
 		pos = xf.origin - up * (body.size.y * 0.5 + HOVER_FALLBACK)
-	pos += up * (BOB * _amp * absf(sin(_phase)))
-	# 前は +z（モデルの前）、上は up
-	global_transform = Transform3D(Basis(up.cross(fwd), up, fwd), pos)
+	# 前は +z（モデルの前）、上は up。回転切りでは体ごと up のまわりに回す
+	var b := Basis(up.cross(fwd), up, fwd)
+	if spin_deg != 0.0:
+		b = Basis(up, deg_to_rad(spin_deg)) * b
+	global_transform = Transform3D(b, pos)
 
 
-## 骨を動かす：歩き（腿・膝・腕の振り、胴のひねり）、前傾、空中で脚を縮める、剣を振る
-func _pose(delta: float) -> void:
+## 歩きの進み：速さ（とその場で回る速さ）に合わせて位相を進め、1周期の距離・足の前後の幅・足を上げる高さを決める
+func _gait(delta: float) -> void:
 	var v: Vector3 = body.linear_velocity
 	var flat: float = Vector2(v.x, v.z).length()
+	var yaw_rate: float = body.angular_velocity.y
+	var gait_speed: float = flat + absf(yaw_rate) * TURN_STEP_RADIUS
+	var cycle: float = lerpf(GAIT_MIN, GAIT_LENGTH, clampf(gait_speed / FULL_SWING_SPEED, 0.0, 1.0))
 	var fwd: Vector3 = body.global_transform.basis.x
 	var dir_sign: float = signf(v.dot(fwd)) if flat > 0.3 else 1.0
-	_phase = fmod(_phase + dir_sign * flat * delta / GAIT_LENGTH * TAU, TAU)
-	var target_amp: float = clampf(flat / FULL_SWING_SPEED, 0.0, 1.0) * (1.0 - _air)
-	_amp = lerpf(_amp, target_amp, 1.0 - exp(-AMP_RATE * delta))
-	var a: float = _amp
-	var s: float = sin(_phase)
-	var c: float = cos(_phase)
-	var air: float = _air
-	var lean: float = minf(LEAN_MAX, flat * LEAN_PER_SPEED) * (1.0 - air) + (BOOST_LEAN if boosting else 0.0)
-	var breathe: float = sin(_time * 1.7) * 1.5 * (1.0 - a)
+	_phase = fposmod(_phase + dir_sign * gait_speed / cycle * TAU * delta, TAU)
+	var moving: bool = gait_speed > MOVE_MIN and _air < 0.5 and not _fallen
+	_amp = lerpf(_amp, 1.0 if moving else 0.0, 1.0 - exp(-AMP_RATE * delta))
+	# 地面に着いている足は、半周期で体が進む距離（1周期の半分）だけ後ろへ動く → 前後の幅は ±1周期/4
+	_stride = cycle * 0.25 / MODEL_SCALE * (flat / maxf(gait_speed, 0.01))
+	_lift = (clampf(LIFT_MIN + LIFT_PER_M * cycle, LIFT_MIN, LIFT_MAX) + RUN_LIFT * _run) / MODEL_SCALE
+	var want_bank: float = clampf(yaw_rate * flat * BANK_PER, -BANK_MAX, BANK_MAX) * (1.0 - _air)
+	_bank = lerpf(_bank, want_bank, 1.0 - exp(-ACCEL_RATE * delta))
+	for k: int in 2:
+		_foot_adj[k] = lerpf(_foot_adj[k], _foot_adj_want[k], 1.0 - exp(-FOOT_ADJUST_RATE * delta))
 
-	_rot("pelvis", lean * 0.4, 5.0 * a * s)
-	_rot("spine", lean * 0.4 + breathe * 0.5, -4.0 * a * s)
-	_rot("chest", lean * 0.2 + breathe, -4.0 * a * s)
-	_rot("head", -lean * 0.6)
-	# 脚：前へ振るのは正、膝は後ろへ曲げるのが正。空中では膝を抱える
-	var thigh_l: float = SWING_DEG * a * s
-	var thigh_r: float = -SWING_DEG * a * s
-	var knee_l: float = KNEE_DEG * a * maxf(0.0, c) + 6.0 * a
-	var knee_r: float = KNEE_DEG * a * maxf(0.0, -c) + 6.0 * a
-	thigh_l = lerpf(thigh_l, 38.0, air)
-	thigh_r = lerpf(thigh_r, 22.0, air)
-	knee_l = lerpf(knee_l, 62.0, air)
-	knee_r = lerpf(knee_r, 48.0, air)
-	_rot("thigh_L", thigh_l + lean * 0.3)
-	_rot("thigh_R", thigh_r + lean * 0.3)
-	_rot("shin_L", -knee_l)
-	_rot("shin_R", -knee_r)
-	_rot("foot_L", (knee_l - thigh_l) * 0.4)
-	_rot("foot_R", (knee_r - thigh_r) * 0.4)
-	# 腕：脚と逆に振る。空中では少し広げる
-	var arm_l: float = -ARM_SWING_DEG * a * s - lean * 0.5
-	var arm_r: float = ARM_SWING_DEG * a * s - lean * 0.5
-	_rot("upper_arm_L", arm_l, 0.0, lerpf(0.0, 18.0, air))
-	_rot("forearm_L", 15.0 + 20.0 * a)
-	var arm_r_fwd: float = arm_r
-	var arm_r_side: float = lerpf(0.0, -18.0, air)
-	var fore_r: float = 15.0 + 20.0 * a
-	var hand_r: float = 0.0
-	var twist: float = 0.0
-	if _slash_t >= 0.0:
-		# 振りかぶる（前半）→ 斜めに振り下ろす（後半）
-		var t: float = _slash_t / SLASH_SEC
-		var up_k: float = smoothstep(0.0, 0.3, t)
-		var down_k: float = smoothstep(0.3, 0.75, t)
-		var back_k: float = smoothstep(0.75, 1.0, t)
-		arm_r_fwd = lerpf(lerpf(arm_r, 150.0, up_k), 40.0, down_k)
-		arm_r_fwd = lerpf(arm_r_fwd, arm_r, back_k)
-		arm_r_side = lerpf(arm_r_side, -25.0, up_k * (1.0 - back_k))
-		fore_r = lerpf(fore_r, lerpf(60.0, 10.0, down_k), 1.0 - back_k)
-		hand_r = lerpf(0.0, lerpf(-30.0, 40.0, down_k), 1.0 - back_k)
-		twist = lerpf(lerpf(0.0, -25.0, up_k), 20.0, down_k) * (1.0 - back_k)
-	_rot("upper_arm_R", arm_r_fwd, 0.0, arm_r_side)
-	_rot("forearm_R", fore_r)
-	_rot("hand_R", hand_r)
-	if twist != 0.0:
-		_rot("chest", lean * 0.2 + breathe, -4.0 * a * s + twist)
+
+## 片足の、歩きの位相 ph での前後（x）と上がる高さ（y）。前半は地面を一定の速さで後ろへ、後半は上げながら前へ戻す。
+## 走るほど、蹴った足の踵を後ろに残したまま高く跳ね上げ、膝から前へ振り出す
+func _foot_cycle(ph: float) -> Vector2:
+	ph = fposmod(ph, TAU)
+	if ph < PI:
+		return Vector2(_stride * (1.0 - 2.0 * ph / PI), 0.0)
+	var w: float = (ph - PI) / PI
+	# 足が一番高くなる位置：歩きは振りの真ん中、走りは RUN_LIFT_PEAK（w^k = 0.5 になる k を使う）
+	var k: float = lerpf(1.0, log(0.5) / log(RUN_LIFT_PEAK), _run)
+	var y: float = _lift * sin(PI * pow(w, k))
+	var z: float = _stride * (-1.0 + 2.0 * smoothstep(RUN_HEEL_HOLD * _run, 1.0, w))
+	return Vector2(z, y)
+
+
+## 姿勢を骨に当てはめる：胴（前傾・ひねり・傾き）→ 左腕 → 右腕と剣（逆運動学）→ 脚（逆運動学）→ 翼
+func _apply(p: Pose) -> void:
+	var v: Vector3 = body.linear_velocity
+	var flat: float = Vector2(v.x, v.z).length()
+	var ground: float = 1.0 - _air
+	var a: float = _amp
+	var fl: Vector2 = _foot_cycle(_phase)
+	var fr: Vector2 = _foot_cycle(_phase + PI)
+	var swing: float = (fl.x - fr.x) / maxf(2.0 * _stride, 0.01)  # 左足が前で +1
+	var breathe: float = sin(_time * 1.7) * 1.2 * (1.0 - a)
+	if combo.locked():
+		breathe = sin(_time * 9.0) * 3.0  # スキ：肩で息をする
+	var lean: float = p.lean + (minf(LEAN_MAX, flat * LEAN_PER_SPEED) + _acc_lean) * ground + BOOST_LEAN * _boost
+	# 腰：沈み（構え・攻撃・歩きの上下・着地）と前後
+	var land: float = 0.0
+	if _land_t < LAND_SEC:
+		var lk: float = _land_t / LAND_SEC
+		land = _land_drop * (lk / 0.2 if lk < 0.2 else (1.0 - smoothstep(0.2, 1.0, lk)))
+	var foot_low: float = maxf(0.0, -minf(_foot_adj[0], _foot_adj[1]))
+	var bob: float = lerpf(BOB, RUN_BOB, _run) * a * (0.5 + 0.5 * cos(2.0 * _phase)) / MODEL_SCALE
+	var hip: Vector3 = Vector3(p.hip.x, p.hip.y * lerpf(1.0, 0.6, a), p.hip.z * (1.0 - a)) * ground
+	hip.y -= bob + land / MODEL_SCALE + foot_low
+	var pelvis: int = _bones.get("pelvis", -1)
+	if pelvis >= 0:
+		var root_g: Transform3D = skeleton.get_bone_global_rest(skeleton.get_bone_parent(pelvis))
+		skeleton.set_bone_pose_position(pelvis, root_g.affine_inverse() * (skeleton.get_bone_global_rest(pelvis).origin + hip))
+	# 走るときは腰と逆へ肩をひねる（左足が前なら右肩が前）
+	var loco_k: float = 0.0 if combo.playing >= 0 or combo.locked() else 1.0
+	var shoulder: float = RUN_SHOULDER_SWAY_DEG * a * swing * _run * loco_k
+	_rot("pelvis", -lean * RUN_PELVIS_TILT * _run, p.yaw * 0.25 - HIP_SWAY_DEG * a * swing, -_bank * 0.3)
+	_rot("spine", -lean * 0.45 + breathe * 0.4, p.yaw * 0.35 + shoulder * 0.4, -_bank * 0.35)
+	_rot("chest", -lean * 0.45 + breathe, p.yaw * 0.4 + shoulder * 0.6, -_bank * 0.35)
+	_rot("neck", lean * 0.3)
+	_rot("head", lean * 0.5, -p.yaw * 0.6)
+	# 左腕：脚と逆に振る
+	var larm: Vector3 = p.larm
+	larm.x -= lerpf(ARM_SWING_DEG, RUN_ARM_SWING_DEG, _run * loco_k) * a * swing * (1.0 - _boost)
+	_rot("upper_arm_L", larm.x, 0.0, larm.y)
+	_rot("forearm_L", larm.z)
+	_rot("hand_L", 10.0)
+	# 走るときは剣を持つ右手も、左腕と逆に前後へ振る
+	var rp: Pose = p
+	if loco_k > 0.0 and _run * a > 0.0:
+		rp = p.copy()
+		rp.hand.z += RUN_HAND_SWING * swing * _run * a * (1.0 - _boost)
+		rp.hand.y += RUN_HAND_SWING * 0.3 * absf(swing) * _run * a * (1.0 - _boost)
+	_right_arm(rp)
+	_legs(p, fl, fr, ground)
 	# 翼：ブースト中は広げる
-	var wing: float = 14.0 if boosting else 0.0
+	var wing: float = 14.0 * _boost
 	_rot("wing_L", 0.0, 0.0, wing)
 	_rot("wing_R", 0.0, 0.0, -wing)
 
 
+## 右腕：胸の座標で書いた右手の位置と剣の向きを、今の胸の向きで読み替え、腕を伸ばして合わせる
+func _right_arm(p: Pose) -> void:
+	var chest: int = _bones.get("chest", -1)
+	var upper: int = _bones.get("upper_arm_R", -1)
+	var lower: int = _bones.get("forearm_R", -1)
+	var hand: int = _bones.get("hand_R", -1)
+	if chest < 0 or upper < 0 or lower < 0 or hand < 0:
+		return
+	var chest_delta: Transform3D = skeleton.get_bone_global_pose(chest) * skeleton.get_bone_global_rest(chest).affine_inverse()
+	var cb: Basis = chest_delta.basis.orthonormalized()
+	var target: Vector3 = chest_delta * (skeleton.get_bone_global_rest(upper).origin + p.hand)
+	var fore: Basis = _two_bone(upper, lower, hand, target, cb * p.elbow)
+	# 剣の向き（先 -z、刃 +y）から手の向きを決める
+	var d: Vector3 = (cb * p.tip).normalized()
+	var e: Vector3 = cb * p.edge
+	e = e - d * e.dot(d)
+	if e.length_squared() < 1e-6:
+		e = Vector3.UP - d * d.y
+	e = e.normalized()
+	var sword := Basis(e.cross(-d), e, -d)
+	var hand_g: Basis = sword * _grip_rest.inverse() * skeleton.get_bone_global_rest(hand).basis.orthonormalized()
+	skeleton.set_bone_pose_rotation(hand, (fore.inverse() * hand_g).get_rotation_quaternion())
+
+
+## 脚：足首を、立ちの位置＋構えや踏み込みの位置＋歩きの動き＋地面の高さ合わせ の所へ置く。空中では膝を抱える
+func _legs(p: Pose, fl: Vector2, fr: Vector2, ground: float) -> void:
+	var a: float = _amp
+	var hold: float = 1.0 - a  # 止まっているほど、構えや攻撃の足の位置を使う
+	var width: float = lerpf(FOOT_STANCE.x, lerpf(FOOT_WALK_X, FOOT_RUN_X, _run), a)
+	for k: int in 2:
+		var side: float = 1.0 if k == 0 else -1.0
+		var lr: String = "_L" if k == 0 else "_R"
+		var thigh: int = _bones.get("thigh" + lr, -1)
+		var shin: int = _bones.get("shin" + lr, -1)
+		var foot: int = _bones.get("foot" + lr, -1)
+		if thigh < 0 or shin < 0 or foot < 0:
+			continue
+		var pose_off: Vector3 = p.lfoot if k == 0 else p.rfoot
+		var cyc: Vector2 = fl if k == 0 else fr
+		var t := Vector3(side * width, FOOT_STANCE.y, FOOT_STANCE.z) + pose_off * hold + Vector3(0.0, cyc.y, cyc.x) * a
+		var air_off: Vector3 = (AIR_FOOT_L if k == 0 else AIR_FOOT_R).lerp(DASH_FOOT_L if k == 0 else DASH_FOOT_R, _boost)
+		t = t.lerp(Vector3(side * FOOT_STANCE.x, FOOT_STANCE.y, FOOT_STANCE.z) + air_off, _air)
+		t.y += _foot_adj[k] * ground
+		var shin_g: Basis = _two_bone(thigh, shin, foot, t, Vector3(side * 0.25, 0.0, 1.0))
+		# 足の裏は地面と平らに。上げている間はつま先を少し下げる
+		var toe: float = deg_to_rad(-25.0 * (cyc.y / maxf(_lift, 1e-3)) * a - 30.0 * _air)
+		var foot_g: Basis = Basis(Vector3.RIGHT, -toe) * skeleton.get_bone_global_rest(foot).basis.orthonormalized()
+		skeleton.set_bone_pose_rotation(foot, (shin_g.inverse() * foot_g).get_rotation_quaternion())
+
+
+## 2本の骨（上 upper・下 lower）を曲げて、その先の骨 end の付け根を target（骨格の座標）へ届かせる。
+## 曲がる関節（肘・膝）は pole の向きへ張り出す。返す値は下の骨の新しい向き（骨格の座標）
+func _two_bone(upper: int, lower: int, end_bone: int, target: Vector3, pole: Vector3) -> Basis:
+	skeleton.set_bone_pose_rotation(upper, _rest[upper])
+	skeleton.set_bone_pose_rotation(lower, _rest[lower])
+	var parent_b: Basis = skeleton.get_bone_global_pose(skeleton.get_bone_parent(upper)).basis.orthonormalized()
+	var u_g: Transform3D = skeleton.get_bone_global_pose(upper)
+	var u_basis: Basis = u_g.basis.orthonormalized()
+	var lower_local: Vector3 = skeleton.get_bone_pose_position(lower)
+	var end_local: Vector3 = skeleton.get_bone_pose_position(end_bone)
+	var la: float = lower_local.length()
+	var lb: float = end_local.length()
+	var s: Vector3 = u_g.origin
+	var to_t: Vector3 = target - s
+	if to_t.length_squared() < 1e-8:
+		return u_basis * Basis(_rest[lower])
+	var n: Vector3 = to_t.normalized()
+	var c: float = clampf(to_t.length(), absf(la - lb) + 0.01, la + lb - 0.001)
+	var pv: Vector3 = pole - n * pole.dot(n)
+	if pv.length_squared() < 1e-6:
+		pv = n.cross(Vector3.RIGHT if absf(n.x) < 0.9 else Vector3.UP)
+	pv = pv.normalized()
+	var cos_a: float = clampf((la * la + c * c - lb * lb) / (2.0 * la * c), -1.0, 1.0)
+	var joint: Vector3 = s + n * (la * cos_a) + pv * (la * sqrt(1.0 - cos_a * cos_a))
+	var reach: Vector3 = s + n * c
+	var u_new: Basis = Basis(_arc((u_basis * lower_local).normalized(), (joint - s).normalized())) * u_basis
+	skeleton.set_bone_pose_rotation(upper, (parent_b.inverse() * u_new).get_rotation_quaternion())
+	var l_basis: Basis = u_new * Basis(_rest[lower])
+	var l_new: Basis = Basis(_arc((l_basis * end_local).normalized(), (reach - joint).normalized())) * l_basis
+	skeleton.set_bone_pose_rotation(lower, (u_new.inverse() * l_new).get_rotation_quaternion())
+	return l_new
+
+
+## a の向きを b の向きへ回す一番小さな回転
+static func _arc(a: Vector3, b: Vector3) -> Quaternion:
+	var dot: float = a.dot(b)
+	if dot > 0.99999:
+		return Quaternion.IDENTITY
+	if dot < -0.99999:
+		var axis: Vector3 = a.cross(Vector3.RIGHT if absf(a.x) < 0.9 else Vector3.UP).normalized()
+		return Quaternion(axis, PI)
+	return Quaternion(a.cross(b).normalized(), acos(clampf(dot, -1.0, 1.0)))
+
+
 ## 骨を、モデルの x 軸（左右）・y 軸（上）・z 軸（前）まわりに回す（度）。
-## x 軸まわりは「前へ振る」を正にする（下を向いた手足が前へ出る向き）
+## x 軸まわりは「前へ振る」を正にする（下を向いた手足が前へ出る向き。上を向いた胴は負で前へ傾く）
 func _rot(bone_name: String, fwd_deg: float, yaw_deg: float = 0.0, roll_deg: float = 0.0) -> void:
 	var i: int = _bones.get(bone_name, -1)
 	if i < 0:

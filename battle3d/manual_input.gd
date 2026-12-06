@@ -17,6 +17,8 @@ var robot_index: int = 0
 var view_forward: Vector3 = Vector3.FORWARD
 ## 機体から見た操作にするか（W/S で前後、A/D で曲がる。カメラが機体の真後ろを追う「前の設定」で使う）
 var tank_controls: bool = false
+## 止めておくか（画面の演出で動けない間。試走場の EXモードで、剣の3段目の後のスキに使う）。止めている間は操縦を 0 にし、スキルも使わない
+var hold: bool = false
 var _reset_was_down: bool = false
 var _skill_was_down: bool = false
 
@@ -33,9 +35,11 @@ func _physics_process(_delta: float) -> void:
 	var right: float = _axis(KEY_D, KEY_A)
 	var robot_fwd: Vector3 = world.robots[robot_index].global_transform.basis.x
 	var c: Vector2 = tank_control(ahead, right) if tank_controls else control_for(robot_fwd, view_forward, ahead, right)
+	if hold:
+		c = Vector2.ZERO
 	world.set_control(robot_index, c.x, c.y)
 	var skill_down: bool = Input.is_physical_key_pressed(KEY_SPACE)
-	if skill_down and not _skill_was_down:
+	if skill_down and not _skill_was_down and not hold:
 		world.use_skill(robot_index)
 	_skill_was_down = skill_down
 	var reset_down: bool = Input.is_physical_key_pressed(KEY_R)

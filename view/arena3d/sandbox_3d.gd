@@ -5,6 +5,8 @@
 # R：運転中の機体を出る位置に戻す、Enter：やり直す、C：カメラ。武器は前の扇に相手が入ると自動で使う。
 # Shift+1：EXモード（見ている機体の見た目を人型メカ MECH_Vanguard に替える。物理の体と性能は同じ）。
 # F：EXモードで運転中なら、背中の羽根（ビット）を飛ばして相手をビームで攻撃する（見た目だけ。CPUの EX 機体は射程に入ると自動）。
+# J／左クリック：EXモードで運転中なら、剣で通常攻撃（縦切り → 横切り → 回転切りの3段。見た目だけで、3段目の後のスキの間は動けない。
+# CPUの EX 機体は相手が近いと自動で振る）。
 extends Node3D
 
 const Data3D := preload("res://battle3d/data3d.gd")
@@ -13,6 +15,7 @@ const ManualInput := preload("res://battle3d/manual_input.gd")
 const StageView := preload("res://view/arena3d/stage_view.gd")
 const Robot3DView := preload("res://view/arena3d/robot3d_view.gd")
 const Mech3DView := preload("res://view/arena3d/mech3d_view.gd")
+const MechCombo := preload("res://view/arena3d/mech_combo.gd")
 const RobotRules := preload("res://battle3d/robot_rules.gd")
 const Weapon3DFxView := preload("res://view/arena3d/weapon3d_fx_view.gd")
 const MockBrain := preload("res://agent/mock_brain.gd")
@@ -81,6 +84,9 @@ static var _ex: Array[bool] = [false, false]
 ## CPU の EX 機体が背中の羽根を自動で飛ばす、相手までの距離（m）。羽根のビームが当たったときの画面の揺れ
 const BIT_AUTO_RANGE: float = 16.0
 const BIT_HIT_SHAKE: float = 0.12
+## 剣が届いたときの画面の揺れ（段ごと）と、CPU の EX 機体が剣を振り始める相手までの距離（m）
+const SWORD_HIT_SHAKE: Array[float] = [0.2, 0.2, 0.4]
+const SWORD_AUTO_RANGE: float = 4.2
 var world: BattleWorld
 var robot_views: Array[Robot3DView] = []
 ## 運転している機体の見た目（カメラが追う）
@@ -191,6 +197,8 @@ func _process(delta: float) -> void:
 		for m: Mech3DView in mech_views:
 			if m != null and m.bits != null:
 				m.bits.dock_now()
+			if m != null:
+				m.reset_combo()
 		_log_read = 0
 		_lines.clear()
 		_face_camera_to(_followed)
@@ -199,7 +207,12 @@ func _process(delta: float) -> void:
 		_set_ex(_followed, not _ex[_followed])
 	if _pressed(KEY_F) and input.robot_index == _followed:
 		_launch_bits(_followed)
+	if _pressed(KEY_J):
+		_attack(_followed)
 	_auto_bits()
+	_auto_sword()
+	# 3段目の後のスキの間は、手で運転している機体を止める
+	input.hold = input.robot_index >= 0 and _ex[input.robot_index] and mech_views[input.robot_index] != null 		and mech_views[input.robot_index].locked()
 	if _pressed(KEY_V):
 		_cam_mode = (_cam_mode + 1) % CAM_MODE_TEXT.size()
 		_apply_cam_mode()
@@ -220,6 +233,10 @@ func _process(delta: float) -> void:
 
 ## マウスのモード：マウスでカメラを回し、ホイールで寄る・引く。Esc でカーソルを出し、クリックでまた閉じ込める
 func _unhandled_input(event: InputEvent) -> void:
+	# 左クリックで剣を振る（マウスのモードでカーソルを閉じ込める最初のクリックは除く）
+	if event is InputEventMouseButton and (event as InputEventMouseButton).pressed 			and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT 			and (_cam_mode != CAM_MOUSE or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED):
+		_attack(_followed)
+		return
 	if _cam_mode != CAM_MOUSE:
 		return
 	if event is InputEventKey and (event as InputEventKey).pressed and (event as InputEventKey).physical_keycode == KEY_ESCAPE:
@@ -284,9 +301,12 @@ func _set_ex(i: int, on: bool) -> void:
 		mech_views[i] = m
 		if m.bits != null:
 			m.bits.beam_hit.connect(_on_beam_hit)
+		m.swing_hit.connect(_on_swing_hit.bind(i))
 	_ex[i] = on
 	if not on and mech_views[i] != null and mech_views[i].bits != null:
 		mech_views[i].bits.dock_now()
+	if not on and mech_views[i] != null:
+		mech_views[i].reset_combo()
 	robot_views[i].visible = not on
 	if mech_views[i] != null:
 		mech_views[i].visible = on
@@ -312,10 +332,30 @@ func _on_beam_hit(_pos: Vector3) -> void:
 	_shake = maxf(_shake, BIT_HIT_SHAKE)
 
 
-## EXモードの機体に剣を振らせる
-func _slash(i: int) -> void:
-	if i >= 0 and i < mech_views.size() and _ex[i] and mech_views[i] != null:
-		mech_views[i].slash()
+## 手で運転している EX 機体 i に、剣の通常攻撃の次の段を振らせる。振れたら true
+func _attack(i: int) -> bool:
+	if world.over or i != input.robot_index or not _ex[i] or mech_views[i] == null:
+		return false
+	return mech_views[i].attack()
+
+
+## CPU が動かしている EX 機体は、相手が近くて前にいれば剣を振り続ける（3段つながる）
+func _auto_sword() -> void:
+	if world.over:
+		return
+	for i: int in world.robots.size():
+		if world.brains[i] != null and _ex[i] and mech_views[i] != null 				and world.robots[i].global_position.distance_to(world.robots[1 - i].global_position) < SWORD_AUTO_RANGE 				and mech_views[i].reaches(MechCombo.VERTICAL, world.robots[1 - i].global_position):
+			mech_views[i].attack()
+
+
+## EX 機体 i の剣が相手のいる向きを通った：届いていれば、当たりの演出（振りを一瞬止める・光・画面の揺れ）を出す
+func _on_swing_hit(step: int, i: int) -> void:
+	var other: Node3D = robot_views[1 - i]
+	var pos: Vector3 = other.global_position + Vector3.UP * 0.6
+	if not mech_views[i].reaches(step, pos):
+		return
+	mech_views[i].confirm_hit(step, pos)
+	_shake = maxf(_shake, SWORD_HIT_SHAKE[clampi(step, 0, SWORD_HIT_SHAKE.size() - 1)])
 
 
 ## キーが押された瞬間だけ true
@@ -336,8 +376,6 @@ func _read_log() -> void:
 				var dmg: Array = e["damage"]
 				_lines.append("%5.1fs 体当たり！ 速さ %.1f　赤 -%.1f / 青 -%.1f" % [e["t"], e["speed"], dmg[0], dmg[1]])
 				_shake = maxf(_shake, float(e["power"]))
-				for i: int in world.robots.size():
-					_slash(i)
 			"self_right":
 				_lines.append("%5.1fs %s が起き上がった" % [e["t"], ROBOT_NAMES[e["robot"]]])
 			"unstick":
@@ -345,9 +383,6 @@ func _read_log() -> void:
 			"lift":
 				_lines.append("%5.1fs %s がリフターで持ち上げた（%.1f）" % [e["t"], ROBOT_NAMES[e["robot"]], e["damage"]])
 				_shake = maxf(_shake, 0.5)
-				_slash(e["robot"])
-			"shot":
-				_slash(e["robot"])
 			"explode":
 				if float(e["damage"]) > 0.0:
 					_lines.append("%5.1fs %s のロケット%s（%.1f）" % [e["t"], ROBOT_NAMES[e["robot"]],
@@ -388,6 +423,8 @@ func _update_hud() -> void:
 		"追いかける" if _chase else "見下ろす", "人型メカ" if _ex[_followed] else "オフ"])
 	if _ex[_followed] and mech_views[_followed] != null and mech_views[_followed].bits != null:
 		lines.append("F 背中のビットを飛ばす（%s）" % mech_views[_followed].bits.status_text())
+	if _ex[_followed] and mech_views[_followed] != null:
+		lines.append("J／左クリック 剣で3段攻撃（%s）" % mech_views[_followed].combo.status_text())
 	lines.append("")
 	for i: int in world.robots.size():
 		var rr: RobotRules = world.rules[i]

@@ -66,4 +66,4 @@ EXモードの人型メカ MECH_Vanguard（`art_source/mecha_vanguard/`）が持
 
 - 参考画像は斜めから見た 1 枚なので、平らな面の模様は両面同じにしてあります
 - ゲームの試走場（映り込む空がない）では、金属らしさを抑えて表示します（`view/arena3d/mech3d_view.gd`）。そのため Blender の画像より白っぽく見えます
-- 待機の姿勢では、剣の先が床すれすれまで下がります
+- ゲームでは剣を体の前に構えて持ちます（構えと攻撃の動きは `art_source/mecha_vanguard/README.md` の「ゲームでの動き」）
