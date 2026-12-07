@@ -367,6 +367,13 @@ func attack() -> bool:
 	return combo.press()
 
 
+## 空中でもう一度跳んだ：背中の噴射を一瞬強く吹かす
+func burst() -> void:
+	for t: ThrusterFx in _thrusters:
+		if visible:
+			t.ignite()
+
+
 ## 強攻撃のボタンを押した（受け付けたら true）。走っていれば突き払い、止まっていれば竜巻。弱攻撃の回転の途中でも打ち切って出す。
 ## 暴走中は双剣の連撃を振る
 func heavy_attack() -> bool:

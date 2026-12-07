@@ -303,3 +303,48 @@ func test_berserk_mode_in_sandbox() -> void:
 	check_eq(mech.berserk.state, Mech3DView.MechBerserk.IDLE, "やり直すと暴走も最初に戻る")
 	sandbox._set_ex(0, false)
 	sandbox.queue_free()
+
+
+func test_agile_controls_for_ex_mech() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var sandbox: Node3D = (load("res://view/arena3d/sandbox_3d.tscn") as PackedScene).instantiate()
+	tree.root.add_child(sandbox)
+	sandbox._set_ex(0, true)
+	sandbox.world.set_brain(1, null)
+	for k: int in 30:
+		await tree.physics_frame
+	await tree.process_frame
+	check(sandbox.input.agile, "EXモードを手で運転するときは機敏な操作になる")
+	check(sandbox.hud.text.contains("スタミナ"), "計器にスタミナが出る")
+	var r = sandbox.world.robots[0]
+	var cfg: Dictionary = sandbox.world.data.cfg["ex_agile"]
+	# 押した向きへすぐ動く（加速なし）
+	sandbox.input.agile_dir_override = Vector3(0, 0, 1)
+	await tree.physics_frame
+	await tree.physics_frame
+	var v: Vector3 = r.linear_velocity
+	check(r.agile and absf(Vector2(v.x, v.z).length() - float(cfg["move_speed"])) < 0.5, "押した向きへすぐ最高の速さで動く（%.1f m/s）" % Vector2(v.x, v.z).length())
+	# 離すとすぐ止まる
+	sandbox.input.agile_dir_override = Vector3.ZERO
+	await tree.physics_frame
+	await tree.physics_frame
+	v = r.linear_velocity
+	check(Vector2(v.x, v.z).length() < 0.5, "離すとすぐ止まる（%.2f m/s）" % Vector2(v.x, v.z).length())
+	# 跳ぶ
+	for k: int in 20:
+		await tree.physics_frame
+	var y0: float = r.global_position.y
+	var jv: float = sandbox.input.agile_drive.try_jump(true)
+	r.agile_jump(jv)
+	var top: float = y0
+	for k: int in 40:
+		await tree.physics_frame
+		top = maxf(top, r.global_position.y)
+	check(top > y0 + 1.5, "跳べる（%.1f m 上がる）" % (top - y0))
+	# EXモードを切ると元の操縦に戻る
+	sandbox._set_ex(0, false)
+	await tree.process_frame
+	await tree.physics_frame
+	await tree.physics_frame
+	check(not sandbox.input.agile and not r.agile, "EXモードを切ると元の操縦に戻る")
+	sandbox.queue_free()

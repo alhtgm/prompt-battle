@@ -242,7 +242,12 @@ func _process(delta: float) -> void:
 	for i: int in robot_views.size():
 		robot_views[i].boosting = world.skills.boosting(i)
 		if mech_views[i] != null:
-			mech_views[i].boosting = robot_views[i].boosting
+			var dash: bool = i == input.robot_index and input.agile and input.agile_drive != null and input.agile_drive.dashing
+			mech_views[i].boosting = robot_views[i].boosting or dash
+	if input.air_jumped:
+		input.air_jumped = false
+		if input.robot_index >= 0 and mech_views[input.robot_index] != null:
+			mech_views[input.robot_index].burst()
 	_shake = maxf(0.0, _shake - SHAKE_DECAY * delta)
 	_update_camera(delta)
 	_update_hud()
@@ -383,6 +388,8 @@ func _rage_control() -> void:
 	var r: int = input.robot_index
 	var m: Mech3DView = mech_views[r] if r >= 0 and _ex[r] else null
 	input.hold = m != null and m.locked()
+	# EXモードを手で運転するときは機敏な操作（加速なし、Shift でダッシュ、Space で跳ぶ。スタミナ制）
+	input.agile = m != null
 	input.auto_intent = "charge" if m != null and m.berserk.raging() and not world.over else ""
 	if world.over:
 		return
@@ -470,8 +477,13 @@ func _update_hud() -> void:
 			lines.append("W/S 前後　A/D 曲がる（カメラは機体の後ろを追う）")
 		_:
 			lines.append("WASD 画面の向きへ進む　Q/E カメラを回す")
-	lines.append("V カメラの操作：%s　Space ブースト　Tab 機体を替える　P 2体ともCPU（%s）　L 武器　K ブースター" % [
-		CAM_MODE_TEXT[_cam_mode], "オン" if _watch else "オフ"])
+	var ex_manual: bool = input.robot_index >= 0 and _ex[input.robot_index]
+	lines.append("V カメラの操作：%s　%s　Tab 機体を替える　P 2体ともCPU（%s）　L 武器　K ブースター" % [
+		CAM_MODE_TEXT[_cam_mode], "Shift ダッシュ　Space ジャンプ（空中でもう一度）" if ex_manual else "Space ブースト", "オン" if _watch else "オフ"])
+	if ex_manual and input.agile_drive != null:
+		var st: float = input.agile_drive.ratio()
+		var bars: int = roundi(st * 10.0)
+		lines.append("スタミナ %s%s %3.0f%%" % ["■".repeat(bars), "□".repeat(10 - bars), st * 100.0])
 	lines.append("G ステージ　R 戻す　Enter やり直す　C カメラ（%s）　Shift+1 EXモード（%s）" % [
 		"追いかける" if _chase else "見下ろす", "人型メカ" if _ex[_followed] else "オフ"])
 	if _ex[_followed] and mech_views[_followed] != null and mech_views[_followed].bits != null:
