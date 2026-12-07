@@ -1,9 +1,11 @@
 # EXモードの機体の見た目（人型メカ MECH_Vanguard）。物理の体（箱）はそのままで、見た目だけを人型に替える。
 # 体の位置と向きを読んで写し、骨を動かす：剣を構えて歩く・走る・ブーストで前へのめる・着地で沈む・その場で向きを変えるときに足踏みする。
-# 通常攻撃は3段（縦切り・横切り・回転切り。mech_combo.gd と mech_moves.gd）。右手と脚は目標の位置へ骨を合わせる（2本の骨の逆運動学）。
-# 右手には専用の剣 PHOTON EDGE TWIN を持たせ、背中の翼は飛ばせる羽根（ビット、wing_bits.gd）と取り付け台に替える。
-# 暴走モード（mech_berserk.gd）：咆哮して剣を縦に割り、左手にも持って双剣にする。獣のように前のめりで走り、双剣の5連撃を振る。
-# 体の光・剣・軌跡・当たりの光・噴射は赤くなり、羽根は背中で大きく広がる。時間切れでオーバーヒートし、双剣を1本に戻して力尽きる。
+# 通常攻撃は3段（両刃の剣を体の右横で車輪のように回す：斬り上げ・後ろの刃の振り下ろし・風車回転。mech_combo.gd と mech_moves.gd）。
+# 右手と脚は目標の位置へ骨を合わせる（2本の骨の逆運動学）。前後どちらの刃にも軌跡を出し、風車回転では光の円盤と風を出す。
+# 右手には両刃の剣 PHOTON TWINBLADE（真ん中に持ち手、前後に刃）を持たせ、背中の翼は飛ばせる羽根（ビット、wing_bits.gd）と取り付け台に替える。
+# 暴走モード（mech_berserk.gd）：咆哮して剣を持ち手の真ん中で外し、片刃の剣2本（双剣）にする。刃先から赤い光の刃が伸びる。
+# 獣のように前のめりで走り、双剣の5連撃を振る。体の光・剣・軌跡・当たりの光・噴射は赤くなり、羽根は背中で大きく広がる。
+# 時間切れでオーバーヒートし、双剣を1本に戻して力尽きる。
 extends Node3D
 
 const RobotBody := preload("res://battle3d/robot_body.gd")
@@ -14,16 +16,25 @@ const MechCombo := preload("res://view/arena3d/mech_combo.gd")
 const MechMoves := preload("res://view/arena3d/mech_moves.gd")
 const BladeTrail := preload("res://view/arena3d/blade_trail.gd")
 const ThrusterFx := preload("res://view/arena3d/thruster_fx.gd")
+const BEAM_SHADER := preload("res://view/shaders/fx/fx_beam.gdshader")
+const DISC_SHADER := preload("res://view/shaders/fx/fx_disc.gdshader")
 const MechBerserk := preload("res://view/arena3d/mech_berserk.gd")
 const Pose := MechMoves.Pose
 
 ## 人型メカのモデル。前は +z、上は +y、機体の左は +x、身長約 3 m、足の裏が原点の高さ（art_source/mecha_vanguard）
 const MODEL_PATH: String = "res://assets/models/mecha/mech_vanguard.glb"
-## 右手に持たせる剣（art_source/photon_edge の PHOTON EDGE TWIN）。刀身の先が -z、刃の上側が +y、原点が握る位置（Grip_Point）。
-## 刀身の平らな面で縦に2枚（Half_A：右手、Half_B：暴走で左手へ）に割れる
-const WEAPON_PATH: String = "res://assets/models/mecha/photon_edge_twin.glb"
+## 右手に持たせる両刃の剣（art_source/photon_twinblade の PHOTON TWINBLADE）。前の刃の先が -z、刃の上側が +y、原点が持ち手の真ん中（Grip_Point）。
+## 持ち手の真ん中で前後に外れる（Half_A：前の刃。右手に残る。Half_B：後ろの刃。前の刃を 180 度回した形で、暴走で左手へ）
+const WEAPON_PATH: String = "res://assets/models/mecha/photon_twinblade.glb"
 const HALF_A: String = "Half_A"
 const HALF_B: String = "Half_B"
+## 片刃の剣として持つときの握る位置（Half_A の中）と、暴走で伸びる光の刃（刃先に付いた部品。原点が刃先）
+const GRIP_A: String = "Grip_Point_A"
+const EXT_A: String = "Energy_Ext_A"
+const EXT_B: String = "Energy_Ext_B"
+## 光の刃の長さ（剣の m）と、伸び始める所（剣の外れ具合 0〜1 のうち）
+const EXT_LEN: float = 0.62
+const EXT_FROM: float = 0.7
 ## 人型メカのモデルに付いている元の剣（剣を持ち替えたら隠す）
 const BUILTIN_WEAPON: String = "WEAPON_EnergyBlade"
 ## 骨の休みの姿勢で剣が向く向き（モデルの座標：前へ傾けて下へ）と、刃の向き（左右）。元の剣と同じ向きにする
@@ -162,8 +173,13 @@ const BEAST_RATE: float = 6.0
 const WING_RAGE_DEG: float = 40.0
 const WING_RAGE_LIFT_DEG: float = 18.0
 const RAGE_THRUST: float = 0.55
-## 剣が割れるとき、左手へ飛ぶ剣が外へふくらむ量（m）
+## 剣が外れるとき、左手へ飛ぶ剣が外へふくらむ量（m）と、外れた口どうしをつなぐ光の糸の太さ（m）
 const SPLIT_ARC: float = 0.35
+const TETHER_WIDTH: float = 0.025
+## 風車回転：光の円盤の明るさ、砂ぼこりの風を出す間（秒）と、出す輪の半径（m）
+const DISC_ALPHA: float = 0.85
+const DUST_EVERY: float = 0.1
+const DUST_RADIUS: float = 1.6
 ## 剣の切り口の発光の強さ（割れると見える面。強すぎると刀身全体が光の板に見える）
 const SEAM_MATERIAL: String = "M_Energy_Seam"
 const SEAM_ENERGY: float = 0.9
@@ -247,6 +263,19 @@ var _grip_rest_l: Basis = Basis.IDENTITY
 ## Half_B：合わせているときの置き場所（剣の中）と、左手の骨から見た置き場所
 var _half_b_rest: Transform3D = Transform3D.IDENTITY
 var _left_offset: Transform3D = Transform3D.IDENTITY
+## Half_A：合わせているときの位置（剣の中）と、片刃で持つときの握る位置（Half_A の中）
+var _half_a_rest: Vector3 = Vector3.ZERO
+var _grip_a: Vector3 = Vector3.ZERO
+## 暴走で伸びる光の刃（前の刃・後ろの刃）と、伸び具合
+var ext_a: Node3D
+var ext_b: Node3D
+var _ext: float = 0.0
+## 外れた口どうしをつなぐ光の糸、風車回転の光の円盤、砂ぼこりの間
+var _tether: MeshInstance3D
+var _tether_mat: ShaderMaterial
+var _disc: MeshInstance3D
+var _disc_mat: ShaderMaterial
+var _dust_t: float = 0.0
 ## いま見せている上半身の姿勢、動きの区切りを始めたときの姿勢、いま再生している区切りの名前
 var _cur: Pose
 var _from: Pose
@@ -308,8 +337,10 @@ func setup(target: RobotBody, follow_view: Node3D = null) -> void:
 		add_child(trail_b)
 		trail_b.setup(half_b)
 		trail_b.collect_blade_glow()
+		trail_b.phase = PI  # 前後の刃で明滅を互い違いにする
 	_collect_glow(toned)
 	_collect_tint()
+	_make_spin_fx()
 	for t: ThrusterFx in _thrusters:
 		t.kit = trail.kit
 	_cur = MechMoves.stance().copy()
@@ -450,6 +481,7 @@ func _process(delta: float) -> void:
 	_gait(delta)
 	_apply(upper)
 	_place_half_b()
+	_update_spin_fx(delta)
 	if trail != null:
 		if berserk.raging() and twin.playing >= 0:
 			var hands: int = MechMoves.twin_active_hands(twin.playing, twin.progress())
@@ -459,10 +491,12 @@ func _process(delta: float) -> void:
 				trail_b.emitting = hands & 2 != 0
 				trail_b.strength = trail.strength
 		else:
+			# 両刃の剣：前後どちらの刃にも軌跡を出す
 			trail.emitting = combo.playing >= 0 and MechMoves.is_active(combo.playing, combo.progress())
 			trail.strength = TRAIL_STRENGTH[combo.playing] if combo.playing >= 0 else trail.strength
 			if trail_b != null:
-				trail_b.emitting = false
+				trail_b.emitting = trail.emitting
+				trail_b.strength = trail.strength
 	var moving: bool = Vector2(body.linear_velocity.x, body.linear_velocity.z).length() > 2.0
 	for t: ThrusterFx in _thrusters:
 		var thr: float = 1.0 if boosting else (RAGE_THRUST if berserk.raging() and moving else 0.0)
@@ -539,6 +573,9 @@ func _upper_pose(loco: Pose, delta: float) -> Pose:
 			# 新しい区切りを始めた：今の姿勢から続ける（回転切りの後の 1 回転は 0 に戻しておく）
 			_from = _cur.copy()
 			_from.root = wrapf(_from.root, -180.0, 180.0)
+			# 通常攻撃の段どうしは剣の回しを続ける。それ以外（暴走）に入るときは、回しを一番近い向きに直す
+			if not seg.begins_with("m"):
+				_from.twirl = wrapf(_from.twirl, -180.0, 180.0)
 			_seg = seg
 		match seg:
 			"roar":
@@ -558,6 +595,7 @@ func _upper_pose(loco: Pose, delta: float) -> Pose:
 		_cur = MechMoves.recover(MechMoves.end_pose(MechCombo.SPIN), loco, combo.recover_progress())
 	else:
 		_cur.root = wrapf(_cur.root, -180.0, 180.0)
+		_cur.twirl = loco.twirl + wrapf(_cur.twirl - loco.twirl, -180.0, 180.0)
 		_cur = Pose.mix(_cur, loco, 1.0 - exp(-RETURN_RATE * delta)) if delta > 0.0 else loco.copy()
 	return _cur
 
@@ -721,6 +759,8 @@ func _right_arm(p: Pose) -> void:
 		e = Vector3.UP - d * d.y
 	e = e.normalized()
 	var sword := Basis(e.cross(-d), e, -d)
+	if p.twirl != 0.0:
+		sword = sword * Basis(Vector3.RIGHT, deg_to_rad(p.twirl))
 	var hand_g: Basis = sword * _grip_rest.inverse() * skeleton.get_bone_global_rest(hand).basis.orthonormalized()
 	skeleton.set_bone_pose_rotation(hand, (fore.inverse() * hand_g).get_rotation_quaternion())
 
@@ -755,7 +795,8 @@ func _left_arm(p: Pose) -> void:
 			skeleton.set_bone_pose_rotation(bones[i], fk[i].slerp(skeleton.get_bone_pose_rotation(bones[i]), k))
 
 
-## 割れる剣の Half_B を置く：合わせているときは剣の中、割れると左手の握りへ（外へ弧を描いて飛ぶ）
+## 両刃の剣を外す・戻す：Half_A は右手の中で自分の握る位置へ滑り、Half_B は回って刃を前へ向け、外へ弧を描いて左手の握りへ飛ぶ。
+## 外れる間は外れた口どうしを光の糸がつなぎ、外れ終わると刃先から光の刃が伸びる
 func _place_half_b() -> void:
 	if half_b == null or weapon == null:
 		return
@@ -763,22 +804,112 @@ func _place_half_b() -> void:
 	var hand: int = _bones.get("hand_L", -1)
 	if socket < 0 or hand < 0:
 		return
+	var s: float = berserk.split()
+	half_a.position = _half_a_rest - _grip_a * smoothstep(0.0, 0.6, s)
 	var sk: Transform3D = skeleton.global_transform
 	var joined: Transform3D = sk * skeleton.get_bone_global_pose(socket) * weapon.transform * _half_b_rest
-	var s: float = berserk.split()
+	var held: Transform3D = sk * skeleton.get_bone_global_pose(hand) * _left_offset
 	if s <= 0.0:
 		half_b.global_transform = joined
-		return
-	var held: Transform3D = sk * skeleton.get_bone_global_pose(hand) * _left_offset
-	if s >= 1.0:
+	elif s >= 1.0:
 		half_b.global_transform = held
+	else:
+		var scale_v: Vector3 = joined.basis.get_scale()
+		var q: Quaternion = joined.basis.orthonormalized().get_rotation_quaternion().slerp(held.basis.orthonormalized().get_rotation_quaternion(), s)
+		var pos: Vector3 = joined.origin.lerp(held.origin, s)
+		# 外れた瞬間に外（機体の左）へはじける
+		var out: Vector3 = (sk.basis * Vector3.RIGHT).normalized() * SPLIT_ARC * sin(PI * s)
+		half_b.global_transform = Transform3D(Basis(q).scaled_local(scale_v), pos + out)
+	# 刃先から伸びる光の刃
+	_ext = smoothstep(EXT_FROM, 1.0, s)
+	for e: Node3D in [ext_a, ext_b]:
+		if e == null:
+			continue
+		e.visible = _ext > 0.01
+		var w: float = lerpf(0.25, 1.0, _ext)
+		e.scale = Vector3(w, w, maxf(_ext, 0.001))
+	for tr: BladeTrail in [trail, trail_b]:
+		if tr != null:
+			tr.tip_extra = EXT_LEN * _ext
+	# 光の糸（外れた口どうし。どちらの半分も、原点が持ち手の真ん中の口）
+	if _tether != null:
+		var k: float = sin(PI * clampf(s, 0.0, 1.0))
+		var a: Vector3 = half_a.global_position
+		var b: Vector3 = half_b.global_position
+		_tether.visible = k > 0.02 and s < 1.0 and a.distance_to(b) > 0.02 and visible
+		if _tether.visible:
+			WingBits._place_beam(_tether, a, b, TETHER_WIDTH * (0.5 + k))
+			_tether_mat.set_shader_parameter("fade", k)
+			_tether_mat.set_shader_parameter("length_m", a.distance_to(b))
+
+
+## 光の糸と、風車回転の光の円盤を作る
+func _make_spin_fx() -> void:
+	_tether_mat = ShaderMaterial.new()
+	_tether_mat.shader = BEAM_SHADER
+	_tether_mat.set_shader_parameter("glow_color", RAGE_COLOR)
+	_tether_mat.set_shader_parameter("core_color", Color(1.0, 0.85, 0.75))
+	_tether_mat.set_shader_parameter("intensity", 3.0)
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 1.0
+	cyl.bottom_radius = 1.0
+	cyl.height = 1.0
+	cyl.radial_segments = 8
+	cyl.rings = 1
+	_tether = MeshInstance3D.new()
+	_tether.mesh = cyl
+	_tether.material_override = _tether_mat
+	_tether.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_tether.top_level = true
+	_tether.visible = false
+	add_child(_tether)
+	_disc_mat = ShaderMaterial.new()
+	_disc_mat.shader = DISC_SHADER
+	var q := QuadMesh.new()
+	q.size = Vector2.ONE * 2.0
+	_disc = MeshInstance3D.new()
+	_disc.mesh = q
+	_disc.material_override = _disc_mat
+	_disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_disc.top_level = true
+	_disc.visible = false
+	add_child(_disc)
+
+
+## 風車回転：剣が回っている間、剣の回る面に光の円盤を出し、足元から周りへ砂ぼこりの風を吹かせる
+func _update_spin_fx(delta: float) -> void:
+	if _disc == null or weapon == null:
 		return
-	var scale_v: Vector3 = joined.basis.get_scale()
-	var q: Quaternion = joined.basis.orthonormalized().get_rotation_quaternion().slerp(held.basis.orthonormalized().get_rotation_quaternion(), s)
-	var pos: Vector3 = joined.origin.lerp(held.origin, s)
-	# 割れた瞬間に外（機体の左）へはじける
-	var out: Vector3 = (sk.basis * Vector3.RIGHT).normalized() * SPLIT_ARC * sin(PI * s)
-	half_b.global_transform = Transform3D(Basis(q).scaled_local(scale_v), pos + out)
+	var on: float = 0.0
+	if not berserk.raging() and combo.playing == MechCombo.SPIN:
+		var u: float = combo.progress()
+		var a: float = MechMoves.SPIN_DISC[0]
+		var b: float = MechMoves.SPIN_DISC[1]
+		on = smoothstep(a, a + 0.06, u) * (1.0 - smoothstep(b - 0.08, b, u))
+	_disc.visible = on > 0.01 and visible
+	if not _disc.visible:
+		_dust_t = 0.0
+		return
+	var xf: Transform3D = weapon.global_transform
+	var n: Vector3 = xf.basis.x.normalized()
+	var r: float = _blade_reach() * xf.basis.get_scale().z
+	var ref: Vector3 = Vector3.UP if absf(n.y) < 0.9 else Vector3.FORWARD
+	var x: Vector3 = ref.cross(n).normalized()
+	var y: Vector3 = n.cross(x)
+	_disc.global_transform = Transform3D(Basis(x * r, y * r, n), xf.origin)
+	_disc_mat.set_shader_parameter("alpha", on * DISC_ALPHA)
+	_disc_mat.set_shader_parameter("tint", trail.kit.energy_color if trail != null else Color(0.3, 0.82, 1.0))
+	_dust_t -= delta
+	if _dust_t <= 0.0 and trail != null:
+		_dust_t = DUST_EVERY
+		trail.kit.dust_ring(Vector3(global_position.x, _foot_y + 0.1, global_position.z), DUST_RADIUS, 10)
+
+
+## 剣の真ん中から刃先までの長さ（剣の m）
+func _blade_reach() -> float:
+	if trail != null and trail.blade_tip != trail.blade_base:
+		return (_relative_to(weapon, half_a) * trail.blade_tip).length() if half_a != null else trail.blade_tip.length()
+	return 1.5
 
 
 ## 暴走モードで起きたことの演出
@@ -796,9 +927,11 @@ func _on_berserk(ev: String) -> void:
 				kit.flash(chest, 2.4, RAGE_COLOR, 0.35, 8.0)
 		"split":
 			if kit != null and weapon != null:
-				var at: Vector3 = weapon.global_position + weapon.global_transform.basis.z.normalized() * -0.8
+				# 持ち手の真ん中（継ぎ目）から赤い閃光と火花
+				var at: Vector3 = weapon.global_position
 				kit.flash(at, 2.8, RAGE_COLOR, 0.3, 6.0)
-				kit.sparks(at, Vector3.UP, 40, Vector2(4.0, 12.0), RAGE_COLOR, 0.5, 180.0, 8.0, 0.04, 0.4)
+				kit.flash(at, 1.2, Color(1.0, 0.9, 0.8), 0.12, 8.0)
+				kit.sparks(at, Vector3.UP, 48, Vector2(4.0, 12.0), RAGE_COLOR, 0.5, 180.0, 8.0, 0.04, 0.4)
 				kit.ring(chest, global_transform.basis.y, 5.0, 0.45, RAGE_COLOR)
 				kit.light(chest, RAGE_COLOR, 8.0, 8.0, 0.5)
 		"overheat":
@@ -984,11 +1117,17 @@ func _hold_weapon() -> void:
 	var hl: int = _bones.get("hand_L", -1)
 	if half_a != null and half_b != null and hl >= 0:
 		_half_b_rest = _relative_to(w, half_b)
-		# 左手の握り：右手の剣の置き場所を左右反転したもの（骨格の座標）を、左手の骨から見た置き場所にする
-		var r: Transform3D = skeleton.get_bone_global_rest(i) * w.transform * _relative_to(w, half_a)
+		_half_a_rest = half_a.position
+		var ga: Node = half_a.find_child(GRIP_A, true, false)
+		_grip_a = (ga as Node3D).position if ga is Node3D else Vector3.ZERO
+		ext_a = half_a.find_child(EXT_A, true, false) as Node3D
+		ext_b = half_b.find_child(EXT_B, true, false) as Node3D
+		# 左手の握り：片刃で右手に持った Half_A の置き場所（骨格の座標）を左右反転し、
+		# Half_B（Half_A を刃の上側の軸まわりに 180 度回した形）を前の刃の形へ戻して重ねる。それを左手の骨から見た置き場所にする
+		var r: Transform3D = skeleton.get_bone_global_rest(i) * w.transform * _relative_to(w, half_a) * Transform3D(Basis.IDENTITY, -_grip_a)
 		var mb := Basis.from_scale(Vector3(-1.0, 1.0, 1.0))
 		var mirrored := Transform3D(mb * r.basis * mb, mb * r.origin)
-		_left_offset = skeleton.get_bone_global_rest(hl).affine_inverse() * mirrored
+		_left_offset = skeleton.get_bone_global_rest(hl).affine_inverse() * mirrored * Transform3D(Basis(Vector3.UP, PI), Vector3.ZERO)
 		half_b.top_level = true
 	else:
 		half_b = null

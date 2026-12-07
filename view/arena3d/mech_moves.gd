@@ -1,4 +1,4 @@
-# 人型メカの姿勢の表（見た目だけ）。構え・走り・ブースト、通常攻撃3段（縦切り・横切り・回転切り）とスキを、
+# 人型メカの姿勢の表（見た目だけ）。構え・走り・ブースト、通常攻撃3段（両刃の剣：斬り上げ・後ろの刃の振り下ろし・風車回転）とスキを、
 # 「右手の位置・剣の向き・胴のひねり・腰と足の位置」で書き、時刻で混ぜて取り出す。骨への当てはめは mech3d_view.gd がする。
 # 座標はメカのモデルの座標（前 +z、上 +y、機体の左 +x、倍率をかける前の m）。右手と剣の向きは胸の座標（胸と一緒に回る）。
 # 暴走モードの姿勢（獣のような前のめりの構えと走り・咆哮・オーバーヒート）と、双剣の5連撃もここに書く。双剣のときは左手も剣を持つ（twin = 1）。
@@ -26,6 +26,9 @@ class Pose:
 	var edge: Vector3 = Vector3.UP
 	## 右肘を張り出す向き（胸の座標）
 	var elbow: Vector3 = Vector3(-1.0, -0.5, -0.3)
+	## 両刃の剣を、平らな面の向き（剣の x 軸）を軸に回す角度（度）。正で剣の先が刃の上側（edge）の向きへ回る。
+	## 剣の先を下（tip）・刃を前（edge）にしておくと、0 で前の刃が下、90 で前、180 で上、270 で後ろを向く（体の右横で車輪のように回る）
+	var twirl: float = 0.0
 	## 左腕：前へ振る・外へ開く・肘を曲げる（度）。剣を持たないとき（twin = 0）に使う
 	var larm: Vector3 = Vector3.ZERO
 	## 左手で剣を持つとき：左手の位置（左肩の休みの位置から。胸の座標）、剣の先と刃の向き、左肘を張り出す向き
@@ -48,6 +51,7 @@ class Pose:
 		p.tip = tip
 		p.edge = edge
 		p.elbow = elbow
+		p.twirl = twirl
 		p.larm = larm
 		p.lhand = lhand
 		p.ltip = ltip
@@ -73,6 +77,7 @@ class Pose:
 		p.ledge = edge * m
 		p.elbow = lelbow * m
 		p.lelbow = elbow * m
+		p.twirl = -twirl
 		return p
 
 	## a と b を k（0〜1）で混ぜる。向きは混ぜてから長さを 1 に戻す
@@ -88,6 +93,7 @@ class Pose:
 		p.tip = _nlerp(a.tip, b.tip, k)
 		p.edge = _nlerp(a.edge, b.edge, k)
 		p.elbow = _nlerp(a.elbow, b.elbow, k)
+		p.twirl = lerpf(a.twirl, b.twirl, k)
 		p.larm = a.larm.lerp(b.larm, k)
 		p.lhand = a.lhand.lerp(b.lhand, k)
 		p.ltip = _nlerp(a.ltip, b.ltip, k)
@@ -107,22 +113,27 @@ const EASE_OUT: int = 1
 const EASE_IN: int = 2
 const EASE_LINEAR: int = 3
 
-## 構え（待機と歩き）：右手を腹の前に、剣先を少し上げて前へ向ける中段の構え。右足を前に半身、膝を少し曲げて腰を落とす
+## 両刃の剣を車輪のように回す向きの基準：剣の先を真下、刃の上側を前。剣の回る面は体の右横の縦の面（twirl の角度で回す）
+const WHEEL_TIP := Vector3(0.08, -1.0, 0.0)
+const WHEEL_EDGE := Vector3(0.0, 0.0, 1.0)
+
+## 構え（待機と歩き）：右手を右の腰の外に、両刃の剣を体の右横で斜めに構える（前の刃は前下、後ろの刃は右肩の外を後ろ上へ）。
+## 右足を前に半身、膝を少し曲げて腰を落とす
 const STANCE: Dictionary = {
 	"hip": Vector3(0.0, -0.1, 0.0), "lfoot": Vector3(0.0, 0.0, -0.16), "rfoot": Vector3(0.0, 0.0, 0.2),
-	"yaw": 10.0, "lean": 6.0, "hand": Vector3(0.22, -0.4, 0.42), "tip": Vector3(0.22, 0.42, 1.0), "edge": Vector3(0.0, 1.0, -0.3),
-	"elbow": Vector3(-1.0, -0.6, -0.3), "larm": Vector3(28.0, -12.0, 70.0),
+	"yaw": 10.0, "lean": 6.0, "hand": Vector3(-0.22, -0.42, 0.3), "tip": WHEEL_TIP, "edge": WHEEL_EDGE, "twirl": 58.0,
+	"elbow": Vector3(-1.0, -0.4, -0.3), "larm": Vector3(28.0, -12.0, 70.0),
 	"lhand": Vector3(-0.22, -0.4, 0.42), "ltip": Vector3(-0.22, 0.42, 1.0), "ledge": Vector3(0.0, 1.0, -0.3), "lelbow": Vector3(1.0, -0.6, -0.3),
 }
-## 速く走るとき：腰を落として前へ突っ込み、剣を右の腰へ下げて剣先を後ろ下へ流す。左腕は肘を直角に曲げて大きく振る
+## 速く走るとき：腰を落として前へ突っ込み、両刃の剣を体の右横で水平に近く持つ（前の刃は前、後ろの刃は後ろ）。左腕は肘を直角に曲げて大きく振る
 const RUN: Dictionary = {
 	"hip": Vector3(0.0, -0.16, 0.06), "lfoot": Vector3.ZERO, "rfoot": Vector3.ZERO,
-	"yaw": 0.0, "lean": 12.0, "hand": Vector3(0.08, -0.5, 0.12), "tip": Vector3(-0.25, -0.45, -0.85), "edge": Vector3(0.0, -0.85, 0.45),
+	"yaw": 0.0, "lean": 12.0, "hand": Vector3(-0.22, -0.5, 0.1), "tip": WHEEL_TIP, "edge": WHEEL_EDGE, "twirl": 78.0,
 	"elbow": Vector3(-1.0, -0.1, -0.7), "larm": Vector3(0.0, -5.0, 88.0),
 }
-## ブースト：前へのめり、剣を後ろへ引き、左腕も後ろへ
+## ブースト：前へのめり、剣を上へ回して後ろへ倒す（前の刃は後ろ下、後ろの刃は前上へ流れる）。左腕も後ろへ
 const DASH: Dictionary = {
-	"yaw": -6.0, "lean": 8.0, "hand": Vector3(0.0, -0.45, -0.25), "tip": Vector3(-0.2, -0.3, -1.0), "edge": Vector3(0.0, 1.0, -0.3),
+	"yaw": -6.0, "lean": 8.0, "hand": Vector3(-0.24, -0.45, -0.1), "tip": WHEEL_TIP, "edge": WHEEL_EDGE, "twirl": 278.0,
 	"elbow": Vector3(-1.0, 0.2, -0.4), "larm": Vector3(-40.0, 15.0, 40.0),
 }
 
@@ -140,15 +151,15 @@ const BEAST_RUN: Dictionary = {
 	"elbow": Vector3(-1.0, 0.25, -0.3), "lhand": Vector3(0.16, -0.5, -0.16), "ltip": Vector3(0.3, -0.3, -0.9), "ledge": Vector3(0.0, 1.0, -0.3),
 	"lelbow": Vector3(1.0, 0.25, -0.3), "twin": 1.0,
 }
-## 咆哮（暴走に入る）：左手で剣を掴み → 両手を左右へ振り広げて剣を割り、胸を反らせて吼え → 獣の構えへ沈む。roar_progress で進める
+## 咆哮（暴走に入る）：剣を立てて左手で後ろの刃の持ち手を掴み → 両手を左右へ振り広げて持ち手の真ん中で外し、胸を反らせて吼え → 獣の構えへ沈む。roar_progress で進める
 const ROAR_KEYS: Array = [
 	[0.0, EASE_SMOOTH, {}],
 	[0.3, EASE_OUT, {"hip": Vector3(0.0, -0.12, 0.0), "lean": -4.0, "yaw": 0.0,
 		"hand": Vector3(0.34, -0.12, 0.42), "tip": Vector3(0.0, 1.0, 0.12), "edge": Vector3(0.0, 0.0, 1.0), "elbow": Vector3(-1.0, -0.3, -0.2),
-		"lhand": Vector3(-0.34, -0.06, 0.42), "ltip": Vector3(0.0, 1.0, 0.12), "ledge": Vector3(0.0, 0.0, 1.0), "lelbow": Vector3(1.0, -0.3, -0.2), "twin": 1.0}],
+		"lhand": Vector3(-0.46, -0.31, 0.44), "ltip": Vector3(0.0, 1.0, 0.12), "ledge": Vector3(0.0, 0.0, 1.0), "lelbow": Vector3(1.0, -0.3, -0.2), "twin": 1.0}],
 	[0.38, EASE_SMOOTH, {"hip": Vector3(0.0, -0.16, 0.0), "lean": -8.0, "yaw": 0.0,
 		"hand": Vector3(0.33, -0.1, 0.4), "tip": Vector3(0.0, 1.0, 0.1), "edge": Vector3(0.0, 0.0, 1.0), "elbow": Vector3(-1.0, -0.3, -0.2),
-		"lhand": Vector3(-0.33, -0.04, 0.4), "ltip": Vector3(0.0, 1.0, 0.1), "ledge": Vector3(0.0, 0.0, 1.0), "lelbow": Vector3(1.0, -0.3, -0.2), "twin": 1.0}],
+		"lhand": Vector3(-0.45, -0.29, 0.42), "ltip": Vector3(0.0, 1.0, 0.1), "ledge": Vector3(0.0, 0.0, 1.0), "lelbow": Vector3(1.0, -0.3, -0.2), "twin": 1.0}],
 	[0.55, EASE_OUT, {"hip": Vector3(0.0, -0.22, -0.04), "lean": -22.0, "yaw": 0.0, "lfoot": Vector3(0.08, 0.0, -0.1), "rfoot": Vector3(-0.08, 0.0, 0.1),
 		"hand": Vector3(-0.5, 0.12, 0.12), "tip": Vector3(-0.9, 0.35, 0.25), "edge": Vector3(0.0, 1.0, 0.0), "elbow": Vector3(-0.3, -1.0, -0.2),
 		"lhand": Vector3(0.5, 0.12, 0.12), "ltip": Vector3(0.9, 0.35, 0.25), "ledge": Vector3(0.0, 1.0, 0.0), "lelbow": Vector3(0.3, -1.0, -0.2), "twin": 1.0}],
@@ -162,7 +173,7 @@ const OVERHEAT_KEYS: Array = [
 	[0.0, EASE_SMOOTH, {}],
 	[0.3, EASE_SMOOTH, {"hip": Vector3(0.0, -0.2, 0.0), "lean": 8.0, "yaw": 0.0,
 		"hand": Vector3(0.34, -0.25, 0.42), "tip": Vector3(0.0, 0.9, 0.4), "edge": Vector3(0.0, -0.4, 0.9), "elbow": Vector3(-1.0, -0.3, -0.2),
-		"lhand": Vector3(-0.34, -0.2, 0.42), "ltip": Vector3(0.0, 0.9, 0.4), "ledge": Vector3(0.0, -0.4, 0.9), "lelbow": Vector3(1.0, -0.3, -0.2), "twin": 1.0}],
+		"lhand": Vector3(-0.46, -0.42, 0.4), "ltip": Vector3(0.0, 0.9, 0.4), "ledge": Vector3(0.0, -0.4, 0.9), "lelbow": Vector3(1.0, -0.3, -0.2), "twin": 1.0}],
 	[0.5, EASE_SMOOTH, {"hip": Vector3(0.0, -0.36, 0.04), "lean": 34.0, "yaw": 6.0, "lfoot": Vector3(0.06, 0.0, -0.1), "rfoot": Vector3(-0.04, 0.0, 0.14),
 		"hand": Vector3(0.12, -0.52, 0.32), "tip": Vector3(0.08, -0.85, 0.5), "edge": Vector3(0.0, 0.5, 0.85), "elbow": Vector3(-1.0, -0.4, -0.2),
 		"larm": Vector3(12.0, -4.0, 18.0), "twin": 0.0}],
@@ -240,74 +251,74 @@ const TWIN_HANDS: Array[int] = [1, 2, 1, 2, 3]
 
 ## 攻撃の段ごとの区切り：[段の長さに対する割合, その区切りまでの速さの付け方, 姿勢（書いていない値は構えのまま）]。
 ## 最初の区切り（0）は振り始めたときの姿勢に置き換える（前の段の終わりから続けて振るため）。
-## 重く力強く見せるため、どの段も「大きく振りかぶる → 一瞬溜める → 一気に振る（短い） → 体ごと深く振り抜く → 重さで沈んで止まる」の順にする
+## 両刃の剣は体の右横の縦の面で車輪のように回す（twirl）。重く力強く見せるため、どの段も「振りかぶる → 一瞬溜める → 一気に回す → 深く振り抜く → 沈んで止まる」の順にする
 const MOVES: Array = [
-	# 縦切り：体を反らせて剣を頭の後ろまで振りかぶり、溜めてから、右足を大きく踏み込んで真上から叩きつける
+	# 斬り上げ：前の刃を右後ろ下へ引いて沈み、溜めてから、右足を踏み込みながら前の刃を下から前・上へ跳ね上げる
 	[
 		[0.0, EASE_SMOOTH, {}],
-		[0.34, EASE_OUT, {"hip": Vector3(0.0, -0.05, -0.08), "lfoot": Vector3(0.0, 0.0, -0.2), "rfoot": Vector3(0.0, 0.0, 0.12),
-			"yaw": 4.0, "lean": -14.0, "hand": Vector3(0.28, 0.4, 0.0), "tip": Vector3(0.05, 0.35, -0.94), "edge": Vector3(0.0, 0.94, 0.35),
-			"elbow": Vector3(-1.0, 0.5, -0.4), "larm": Vector3(55.0, -5.0, 70.0)}],
-		[0.44, EASE_SMOOTH, {"hip": Vector3(0.0, -0.07, -0.1), "lfoot": Vector3(0.0, 0.0, -0.2), "rfoot": Vector3(0.0, 0.0, 0.12),
-			"yaw": 2.0, "lean": -17.0, "hand": Vector3(0.27, 0.42, -0.04), "tip": Vector3(0.05, 0.2, -0.98), "edge": Vector3(0.0, 0.98, 0.2),
-			"elbow": Vector3(-1.0, 0.55, -0.4), "larm": Vector3(60.0, -5.0, 75.0)}],
-		[0.5, EASE_IN, {"hip": Vector3(0.0, -0.1, 0.02), "lfoot": Vector3(0.0, 0.0, -0.24), "rfoot": Vector3(0.0, 0.0, 0.32),
-			"yaw": 8.0, "lean": 0.0, "hand": Vector3(0.32, 0.34, 0.28), "tip": Vector3(0.05, 1.0, 0.1), "edge": Vector3(0.0, -0.1, 1.0),
-			"elbow": Vector3(-1.0, 0.1, -0.3), "larm": Vector3(30.0, -5.0, 60.0)}],
-		[0.56, EASE_LINEAR, {"hip": Vector3(0.0, -0.24, 0.14), "lfoot": Vector3(0.0, 0.0, -0.3), "rfoot": Vector3(0.0, 0.0, 0.5),
-			"yaw": 12.0, "lean": 20.0, "hand": Vector3(0.3, 0.0, 0.5), "tip": Vector3(0.08, -0.25, 1.0), "edge": Vector3(0.0, -1.0, -0.25),
-			"elbow": Vector3(-1.0, -0.4, -0.2), "larm": Vector3(-5.0, 10.0, 50.0)}],
-		[0.7, EASE_OUT, {"hip": Vector3(0.0, -0.34, 0.18), "lfoot": Vector3(0.0, 0.0, -0.32), "rfoot": Vector3(0.0, 0.0, 0.52),
-			"yaw": 12.0, "lean": 30.0, "hand": Vector3(0.24, -0.42, 0.42), "tip": Vector3(0.05, -0.85, 0.5), "edge": Vector3(0.0, -0.5, -0.85),
-			"elbow": Vector3(-1.0, -0.6, -0.2), "larm": Vector3(-25.0, 15.0, 45.0)}],
-		[1.0, EASE_SMOOTH, {"hip": Vector3(0.0, -0.29, 0.15), "lfoot": Vector3(0.0, 0.0, -0.32), "rfoot": Vector3(0.0, 0.0, 0.52),
-			"yaw": 10.0, "lean": 24.0, "hand": Vector3(0.24, -0.38, 0.44), "tip": Vector3(0.1, -0.7, 0.7), "edge": Vector3(0.0, -0.7, -0.7),
-			"elbow": Vector3(-1.0, -0.6, -0.2), "larm": Vector3(-10.0, 10.0, 50.0)}],
+		[0.3, EASE_OUT, {"hip": Vector3(0.0, -0.22, -0.04), "lfoot": Vector3(0.0, 0.0, -0.18), "rfoot": Vector3(0.0, 0.0, 0.06),
+			"yaw": -25.0, "lean": 18.0, "hand": Vector3(-0.3, -0.5, -0.1), "twirl": -22.0,
+			"elbow": Vector3(-1.0, -0.2, -0.5), "larm": Vector3(50.0, -10.0, 70.0)}],
+		[0.42, EASE_SMOOTH, {"hip": Vector3(0.0, -0.25, -0.05), "lfoot": Vector3(0.0, 0.0, -0.18), "rfoot": Vector3(0.0, 0.0, 0.06),
+			"yaw": -28.0, "lean": 20.0, "hand": Vector3(-0.31, -0.52, -0.12), "twirl": -32.0,
+			"elbow": Vector3(-1.0, -0.2, -0.5), "larm": Vector3(55.0, -10.0, 72.0)}],
+		[0.52, EASE_IN, {"hip": Vector3(0.0, -0.2, 0.04), "lfoot": Vector3(0.0, 0.0, -0.22), "rfoot": Vector3(0.0, 0.0, 0.26),
+			"yaw": -6.0, "lean": 10.0, "hand": Vector3(-0.26, -0.36, 0.24), "twirl": 50.0,
+			"elbow": Vector3(-1.0, -0.3, -0.3), "larm": Vector3(30.0, -5.0, 60.0)}],
+		[0.6, EASE_LINEAR, {"hip": Vector3(0.0, -0.12, 0.1), "lfoot": Vector3(0.0, 0.0, -0.26), "rfoot": Vector3(0.0, 0.0, 0.42),
+			"yaw": 15.0, "lean": -4.0, "hand": Vector3(-0.2, 0.0, 0.45), "twirl": 160.0,
+			"elbow": Vector3(-1.0, -0.4, -0.2), "larm": Vector3(-10.0, 10.0, 50.0)}],
+		[0.74, EASE_OUT, {"hip": Vector3(0.0, -0.1, 0.1), "lfoot": Vector3(0.0, 0.0, -0.26), "rfoot": Vector3(0.0, 0.0, 0.44),
+			"yaw": 20.0, "lean": -10.0, "hand": Vector3(-0.22, 0.2, 0.3), "twirl": 228.0,
+			"elbow": Vector3(-1.0, 0.0, -0.2), "larm": Vector3(-25.0, 15.0, 45.0)}],
+		[1.0, EASE_SMOOTH, {"hip": Vector3(0.0, -0.12, 0.08), "lfoot": Vector3(0.0, 0.0, -0.26), "rfoot": Vector3(0.0, 0.0, 0.44),
+			"yaw": 18.0, "lean": -6.0, "hand": Vector3(-0.22, 0.1, 0.32), "twirl": 216.0,
+			"elbow": Vector3(-1.0, -0.1, -0.2), "larm": Vector3(-15.0, 10.0, 50.0)}],
 	],
-	# 横切り：胴を右へ深くひねって後ろ足に体重を溜め、左足を踏み込みながら胸の高さで右から左へ大きく薙ぎ払い、胴が左へ回り切るまで振り抜く
+	# 後ろの刃の振り下ろし：剣を逆回りに大きく回して後ろの刃を頭の後ろ上へ振りかぶり、溜めてから、左足を踏み込んで後ろの刃を前下へ叩きつける
 	[
 		[0.0, EASE_SMOOTH, {}],
-		[0.36, EASE_OUT, {"hip": Vector3(0.0, -0.2, -0.05), "lfoot": Vector3(0.0, 0.0, 0.08), "rfoot": Vector3(0.0, 0.0, 0.0),
-			"yaw": -60.0, "lean": 8.0, "hand": Vector3(-0.15, -0.08, 0.25), "tip": Vector3(-0.95, 0.12, -0.3), "edge": Vector3(-0.3, 0.0, 1.0),
-			"elbow": Vector3(-1.0, -0.2, -0.6), "larm": Vector3(55.0, -20.0, 70.0)}],
-		[0.46, EASE_SMOOTH, {"hip": Vector3(0.0, -0.22, -0.07), "lfoot": Vector3(0.0, 0.0, 0.1), "rfoot": Vector3(0.0, 0.0, 0.0),
-			"yaw": -66.0, "lean": 9.0, "hand": Vector3(-0.17, -0.07, 0.22), "tip": Vector3(-0.9, 0.14, -0.42), "edge": Vector3(-0.42, 0.0, 0.9),
-			"elbow": Vector3(-1.0, -0.2, -0.6), "larm": Vector3(60.0, -20.0, 72.0)}],
-		[0.53, EASE_IN, {"hip": Vector3(0.0, -0.22, 0.04), "lfoot": Vector3(0.0, 0.0, 0.36), "rfoot": Vector3(0.0, 0.0, -0.08),
-			"yaw": -22.0, "lean": 12.0, "hand": Vector3(0.05, -0.15, 0.5), "tip": Vector3(-0.6, 0.0, 0.8), "edge": Vector3(0.8, 0.0, 0.6),
-			"elbow": Vector3(-1.0, -0.4, -0.3), "larm": Vector3(30.0, -5.0, 55.0)}],
-		[0.58, EASE_LINEAR, {"hip": Vector3(0.0, -0.26, 0.1), "lfoot": Vector3(0.0, 0.0, 0.42), "rfoot": Vector3(0.0, 0.0, -0.14),
-			"yaw": 15.0, "lean": 15.0, "hand": Vector3(0.27, -0.16, 0.5), "tip": Vector3(0.1, -0.05, 1.0), "edge": Vector3(1.0, 0.0, -0.1),
-			"elbow": Vector3(-0.8, -0.6, 0.0), "larm": Vector3(0.0, 15.0, 50.0)}],
-		[0.72, EASE_OUT, {"hip": Vector3(0.0, -0.3, 0.12), "lfoot": Vector3(0.0, 0.0, 0.44), "rfoot": Vector3(0.0, 0.0, -0.16),
-			"yaw": 62.0, "lean": 18.0, "hand": Vector3(0.5, -0.2, 0.3), "tip": Vector3(0.9, -0.12, 0.4), "edge": Vector3(0.4, 0.0, -0.9),
-			"elbow": Vector3(-0.3, -0.7, 0.6), "larm": Vector3(-30.0, 25.0, 40.0)}],
-		[1.0, EASE_SMOOTH, {"hip": Vector3(0.0, -0.27, 0.1), "lfoot": Vector3(0.0, 0.0, 0.44), "rfoot": Vector3(0.0, 0.0, -0.16),
-			"yaw": 60.0, "lean": 14.0, "hand": Vector3(0.45, -0.28, 0.3), "tip": Vector3(0.8, -0.3, -0.45), "edge": Vector3(-0.45, 0.0, -0.8),
-			"elbow": Vector3(-0.3, -0.7, 0.6), "larm": Vector3(-25.0, 25.0, 45.0)}],
+		[0.34, EASE_OUT, {"hip": Vector3(0.0, -0.15, -0.06), "lfoot": Vector3(0.0, 0.0, 0.0), "rfoot": Vector3(0.0, 0.0, -0.1),
+			"yaw": -30.0, "lean": -8.0, "hand": Vector3(-0.25, 0.05, 0.05), "twirl": 20.0,
+			"elbow": Vector3(-1.0, 0.4, -0.4), "larm": Vector3(55.0, -20.0, 70.0)}],
+		[0.46, EASE_SMOOTH, {"hip": Vector3(0.0, -0.17, -0.07), "lfoot": Vector3(0.0, 0.0, 0.0), "rfoot": Vector3(0.0, 0.0, -0.1),
+			"yaw": -34.0, "lean": -10.0, "hand": Vector3(-0.25, 0.08, 0.02), "twirl": 28.0,
+			"elbow": Vector3(-1.0, 0.45, -0.4), "larm": Vector3(60.0, -20.0, 72.0)}],
+		[0.56, EASE_IN, {"hip": Vector3(0.0, -0.2, 0.04), "lfoot": Vector3(0.0, 0.0, 0.24), "rfoot": Vector3(0.0, 0.0, -0.1),
+			"yaw": -5.0, "lean": 8.0, "hand": Vector3(-0.2, 0.0, 0.35), "twirl": -20.0,
+			"elbow": Vector3(-1.0, 0.0, -0.3), "larm": Vector3(30.0, -5.0, 55.0)}],
+		[0.62, EASE_LINEAR, {"hip": Vector3(0.0, -0.3, 0.12), "lfoot": Vector3(0.0, 0.0, 0.36), "rfoot": Vector3(0.0, 0.0, -0.12),
+			"yaw": 20.0, "lean": 28.0, "hand": Vector3(-0.15, -0.3, 0.5), "twirl": -110.0,
+			"elbow": Vector3(-1.0, -0.4, -0.2), "larm": Vector3(0.0, 15.0, 50.0)}],
+		[0.76, EASE_OUT, {"hip": Vector3(0.0, -0.34, 0.14), "lfoot": Vector3(0.0, 0.0, 0.38), "rfoot": Vector3(0.0, 0.0, -0.14),
+			"yaw": 24.0, "lean": 32.0, "hand": Vector3(-0.18, -0.4, 0.35), "twirl": -150.0,
+			"elbow": Vector3(-1.0, -0.6, -0.2), "larm": Vector3(-30.0, 25.0, 40.0)}],
+		[1.0, EASE_SMOOTH, {"hip": Vector3(0.0, -0.3, 0.12), "lfoot": Vector3(0.0, 0.0, 0.38), "rfoot": Vector3(0.0, 0.0, -0.14),
+			"yaw": 22.0, "lean": 26.0, "hand": Vector3(-0.2, -0.38, 0.33), "twirl": -140.0,
+			"elbow": Vector3(-1.0, -0.6, -0.2), "larm": Vector3(-25.0, 25.0, 45.0)}],
 	],
-	# 回転切り：深く沈んで胴を右へ限界までひねって溜め、剣を右へ伸ばしたまま体ごと1回転して周りを薙ぐ。
-	# 勢いで少し回り過ぎてから戻り、前へ叩きつけるように大きく振り抜いて沈み込む
+	# 風車回転：深く沈んで胴を右へひねって溜め、剣を何回転も回しながら体ごと1回転して周りを切り刻む。
+	# 勢いで少し回り過ぎてから戻り、後ろの刃を前下へ叩きつけて沈み込む
 	[
 		[0.0, EASE_SMOOTH, {}],
-		[0.3, EASE_OUT, {"hip": Vector3(0.0, -0.4, -0.04), "lfoot": Vector3(0.05, 0.0, 0.38), "rfoot": Vector3(-0.05, 0.0, -0.28),
-			"yaw": -70.0, "lean": 16.0, "hand": Vector3(-0.05, -0.42, 0.12), "tip": Vector3(-0.8, -0.3, -0.5), "edge": Vector3(-0.55, 0.0, 0.8),
+		[0.3, EASE_OUT, {"hip": Vector3(0.0, -0.38, -0.04), "lfoot": Vector3(0.05, 0.0, 0.38), "rfoot": Vector3(-0.05, 0.0, -0.28),
+			"yaw": -60.0, "lean": 14.0, "hand": Vector3(-0.3, -0.35, 0.0), "twirl": -180.0,
 			"elbow": Vector3(-1.0, 0.0, -0.5), "larm": Vector3(60.0, -25.0, 75.0)}],
-		[0.4, EASE_SMOOTH, {"hip": Vector3(0.0, -0.43, -0.05), "lfoot": Vector3(0.05, 0.0, 0.38), "rfoot": Vector3(-0.05, 0.0, -0.28),
-			"yaw": -76.0, "lean": 18.0, "hand": Vector3(-0.06, -0.43, 0.1), "tip": Vector3(-0.75, -0.32, -0.58), "edge": Vector3(-0.6, 0.0, 0.78),
+		[0.4, EASE_SMOOTH, {"hip": Vector3(0.0, -0.42, -0.05), "lfoot": Vector3(0.05, 0.0, 0.38), "rfoot": Vector3(-0.05, 0.0, -0.28),
+			"yaw": -66.0, "lean": 16.0, "hand": Vector3(-0.31, -0.37, -0.02), "twirl": -195.0,
 			"elbow": Vector3(-1.0, 0.0, -0.5), "larm": Vector3(65.0, -25.0, 78.0)}],
 		[0.47, EASE_IN, {"hip": Vector3(0.0, -0.3, 0.0), "lfoot": Vector3(0.05, 0.0, 0.32), "rfoot": Vector3(-0.05, 0.0, -0.22),
-			"yaw": -40.0, "lean": 8.0, "root": 50.0, "hand": Vector3(-0.5, -0.2, 0.2), "tip": Vector3(-1.0, 0.05, 0.2), "edge": Vector3(0.2, 0.0, 1.0),
-			"elbow": Vector3(-0.3, 1.0, -0.3), "larm": Vector3(20.0, 35.0, 40.0)}],
+			"yaw": -30.0, "lean": 8.0, "root": 50.0, "hand": Vector3(-0.4, -0.1, 0.25), "twirl": -60.0,
+			"elbow": Vector3(-1.0, 0.3, -0.3), "larm": Vector3(20.0, 35.0, 40.0)}],
 		[0.7, EASE_LINEAR, {"hip": Vector3(0.0, -0.26, 0.0), "lfoot": Vector3(0.05, 0.0, 0.32), "rfoot": Vector3(-0.05, 0.0, -0.22),
-			"yaw": -20.0, "lean": 5.0, "root": 290.0, "hand": Vector3(-0.5, -0.18, 0.2), "tip": Vector3(-1.0, 0.08, 0.15), "edge": Vector3(0.15, 0.0, 1.0),
-			"elbow": Vector3(-0.3, 1.0, -0.3), "larm": Vector3(10.0, 45.0, 30.0)}],
+			"yaw": -10.0, "lean": 5.0, "root": 290.0, "hand": Vector3(-0.4, -0.08, 0.25), "twirl": 420.0,
+			"elbow": Vector3(-1.0, 0.3, -0.3), "larm": Vector3(10.0, 45.0, 30.0)}],
 		[0.84, EASE_OUT, {"hip": Vector3(0.0, -0.38, 0.1), "lfoot": Vector3(0.05, 0.0, 0.38), "rfoot": Vector3(-0.05, 0.0, -0.24),
-			"yaw": 40.0, "lean": 24.0, "root": 375.0, "hand": Vector3(0.3, -0.25, 0.45), "tip": Vector3(0.7, -0.25, 0.65), "edge": Vector3(0.7, 0.0, -0.7),
-			"elbow": Vector3(-0.5, -0.7, 0.4), "larm": Vector3(-35.0, 30.0, 40.0)}],
+			"yaw": 30.0, "lean": 24.0, "root": 375.0, "hand": Vector3(-0.25, -0.3, 0.45), "twirl": 560.0,
+			"elbow": Vector3(-1.0, -0.5, -0.2), "larm": Vector3(-35.0, 30.0, 40.0)}],
 		[1.0, EASE_SMOOTH, {"hip": Vector3(0.0, -0.4, 0.08), "lfoot": Vector3(0.05, 0.0, 0.38), "rfoot": Vector3(-0.05, 0.0, -0.24),
-			"yaw": 44.0, "lean": 28.0, "root": 360.0, "hand": Vector3(0.35, -0.42, 0.35), "tip": Vector3(0.6, -0.6, 0.5), "edge": Vector3(0.6, 0.3, -0.7),
-			"elbow": Vector3(-0.5, -0.7, 0.4), "larm": Vector3(-35.0, 30.0, 35.0)}],
+			"yaw": 34.0, "lean": 26.0, "root": 360.0, "hand": Vector3(-0.25, -0.4, 0.4), "twirl": 600.0,
+			"elbow": Vector3(-1.0, -0.6, -0.2), "larm": Vector3(-35.0, 30.0, 35.0)}],
 	],
 ]
 ## 回転切りの後のスキ：振り抜いた姿勢のまま肩で息をして沈み込み、後半で構えへ戻る。戻り始める割合と、沈む量
@@ -315,7 +326,9 @@ const RECOVER_BACK_AT: float = 0.65
 const RECOVER_SAG := Vector3(0.0, -0.06, 0.0)
 const RECOVER_LEAN: float = 8.0
 ## 剣を振っている（刃の軌跡を出す）区間。各段の長さに対する割合
-const ACTIVE: Array = [[0.45, 0.74], [0.47, 0.76], [0.42, 0.9]]
+const ACTIVE: Array = [[0.48, 0.78], [0.52, 0.8], [0.44, 0.88]]
+## 風車回転で剣が回っている区間（光の円盤と風を出す）
+const SPIN_DISC: Array[float] = [0.44, 0.86]
 ## 踏み込みで足を上げる高さ（足の前後の動き 1 m あたり）と上限
 const STEP_LIFT_PER_M: float = 0.6
 const STEP_LIFT_MAX: float = 0.16
@@ -403,12 +416,14 @@ static func _sample_keys(keys: Array, id: String, mirror: bool, u: float, from: 
 static func recover(end: Pose, rest: Pose, k: float) -> Pose:
 	var sag: Pose = end.copy()
 	sag.root = 0.0
+	sag.twirl = rest.twirl + wrapf(end.twirl - rest.twirl, -180.0, 180.0)
 	sag.hip += RECOVER_SAG
 	sag.lean += RECOVER_LEAN
 	if k < RECOVER_BACK_AT:
 		var w: float = smoothstep(0.0, 1.0, k / RECOVER_BACK_AT)
 		var start: Pose = end.copy()
 		start.root = 0.0
+		start.twirl = sag.twirl
 		return Pose.mix(start, sag, w)
 	return Pose.mix(sag, rest, smoothstep(RECOVER_BACK_AT, 1.0, k))
 
@@ -445,6 +460,9 @@ static func _pose_of(id: String, d: Dictionary, mirror: bool = false) -> Pose:
 		p = _pose_of("stance", STANCE).copy()
 	for key: String in d:
 		p.set(key, d[key])
+	# 剣の向きを直接書いた姿勢（暴走の構え・双剣の技など）は、車輪の回しをかけない
+	if d.has("tip") and not d.has("twirl"):
+		p.twirl = 0.0
 	p.tip = p.tip.normalized()
 	p.edge = p.edge.normalized()
 	p.elbow = p.elbow.normalized()

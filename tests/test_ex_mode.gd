@@ -30,7 +30,9 @@ func test_ex_mode_swaps_to_mech_and_walks() -> void:
 		var grip: Vector3 = (mech.weapon.find_child("Grip_Point", true, false) as Node3D).global_position
 		check(grip.distance_to(hand) < 0.05, "剣の握る位置が右手にある（%.3f m）" % grip.distance_to(hand))
 		check(mech.weapon.find_child("Blade_Energy*", true, false) != null, "刀身の発光部分が別の部品になっている")
-		check(mech.half_a != null and mech.half_b != null, "剣が縦に2枚（右手の Half_A・左手へ移る Half_B）に分かれている")
+		check(mech.half_a != null and mech.half_b != null, "両刃の剣が持ち手の真ん中で前後（右手の Half_A・左手へ移る Half_B）に分かれている")
+		check(mech.ext_a != null and mech.ext_b != null and not mech.ext_a.visible, "暴走で伸びる光の刃があり、ふだんは隠れている")
+		check(mech._blade_reach() * 2.0 > 2.8, "真ん中の持ち手から前後へ刃が伸びる（全長 %.1f m）" % (mech._blade_reach() * 2.0))
 	check(not sandbox.robot_views[0].is_visible_in_tree(), "EXモードでは元の見た目を隠す")
 	check(not sandbox.robot_views[0].legs.is_visible_in_tree(), "蟻型の脚も隠れる")
 	check(mech.is_visible_in_tree(), "人型メカが見える")
@@ -157,12 +159,16 @@ func test_sword_combo_in_sandbox() -> void:
 	var hand: int = mech.skeleton.find_bone("hand_R")
 	var hand_moved: float = 0.0
 	var hand0: Vector3 = mech.skeleton.get_bone_global_pose(hand).origin
+	var both_trails: bool = false
+	var disc_seen: bool = false
 	for k: int in 200:
 		sandbox._attack(0)
 		await tree.physics_frame
 		await tree.process_frame
 		if mech.combo.playing >= 0:
 			steps[mech.combo.playing] = true
+		both_trails = both_trails or (mech.trail.emitting and mech.trail_b.emitting)
+		disc_seen = disc_seen or mech._disc.visible
 		if sandbox.input.hold:
 			held = true
 			var v: Vector3 = sandbox.world.robots[0].linear_velocity
@@ -172,7 +178,9 @@ func test_sword_combo_in_sandbox() -> void:
 			var q: Quaternion = mech.skeleton.get_bone_pose_rotation(i)
 			if not (is_finite(q.x) and is_finite(q.y) and is_finite(q.z) and is_finite(q.w)):
 				ok = false
-	check(steps.size() == 3, "縦切り・横切り・回転切りの3段が出る（%s）" % str(steps.keys()))
+	check(steps.size() == 3, "斬り上げ・後ろの刃の振り下ろし・風車回転の3段が出る（%s）" % str(steps.keys()))
+	check(both_trails, "両刃の剣は前後どちらの刃にも軌跡が出る")
+	check(disc_seen, "風車回転で剣の回る面に光の円盤が出る")
 	check(held, "3段目の後のスキの間は、手の運転を止める")
 	check(held_speed < 1.0, "スキの間は機体がほとんど動かない（%.2f m/s）" % held_speed)
 	check(hand_moved > 0.3, "剣を振ると右手が大きく動く（%.2f）" % hand_moved)
@@ -270,6 +278,8 @@ func test_berserk_mode_in_sandbox() -> void:
 	check(dmin < d0 - 2.0, "相手へ近づく（%.1f m → %.1f m）" % [d0, dmin])
 	check(twin_steps.size() >= 3, "相手に届くと双剣で連撃する（%d 種類の段）" % twin_steps.size())
 	check(left_trail, "左手の剣にも刃の軌跡が出る")
+	check(mech.ext_a.visible and mech.ext_b.visible and mech.trail.tip_extra > 0.5, "外れた2本の刃先から光の刃が伸びている")
+	check(mech.half_a.position.distance_to(mech._half_a_rest - mech._grip_a) < 0.01, "右手の剣は自分の握る位置まで滑っている")
 	check(ok, "暴走中も骨の回転の値が壊れない")
 	check(sandbox.hud.text.contains("暴走"), "計器に暴走の様子が出る")
 	# 時間切れまで早送り：オーバーヒートで止まり、剣を1本に戻す

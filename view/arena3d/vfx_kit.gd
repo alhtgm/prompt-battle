@@ -116,6 +116,31 @@ func smoke(pos: Vector3, count: int, size: Vector2, life: float, tint: Color = C
 	p.emitting = true
 
 
+## 足元から周りへ吹く砂ぼこりの風（風車回転）。pos を中心に半径 radius の輪から、地面に沿って外へ広がって薄れる
+func dust_ring(pos: Vector3, radius: float, count: int, tint: Color = Color(0.82, 0.78, 0.7)) -> void:
+	if count <= 0:
+		return
+	var p: CPUParticles3D = _particles(_quad(), _mat("smoke", SMOKE_SHADER), count, 0.9, pos)
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_RING
+	p.emission_ring_axis = Vector3.UP
+	p.emission_ring_radius = radius
+	p.emission_ring_inner_radius = radius * 0.6
+	p.emission_ring_height = 0.1
+	p.direction = Vector3(1.0, 0.15, 0.0)
+	p.spread = 180.0
+	p.flatness = 0.9
+	p.initial_velocity_min = 2.5
+	p.initial_velocity_max = 5.0
+	p.damping_min = 3.0
+	p.damping_max = 5.0
+	p.gravity = Vector3.UP * 0.3
+	p.scale_amount_min = 0.5
+	p.scale_amount_max = 0.9
+	p.scale_amount_curve = _curve([Vector2(0.0, 0.5), Vector2(0.4, 1.0), Vector2(1.0, 1.4)])
+	p.color_ramp = _ramp([Color(tint, 0.0), Color(tint, 0.4), Color(tint, 0.0)], [0.0, 0.15, 1.0])
+	p.emitting = true
+
+
 ## 衝撃波の輪：normal を向いた面で広がる
 func ring(pos: Vector3, normal: Vector3, size: float, life: float, tint: Color) -> void:
 	var mi := MeshInstance3D.new()
