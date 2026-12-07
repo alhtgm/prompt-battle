@@ -28,6 +28,8 @@ const LIGHT_RANGE: float = 6.0
 const MERGE_DIST: float = 1.2
 const MERGE_SEC: float = 0.22
 
+## 当たりの光の色（暴走モードでは赤にする）
+var energy_color: Color = ENERGY_COLOR
 ## 時間で消すもの：[ノード, 経った時間, 残る時間, 種類（"free" "ring" "light"）, 始めの値]
 var _timed: Array = []
 ## 作った材質と形（種類ごとに1つを使い回す）
@@ -47,13 +49,13 @@ func impact(pos: Vector3, normal: Vector3, size: float = 1.0, metal: bool = true
 			break
 	if not merged:
 		_recent.append([pos, 0.0])
-		flash(pos, IMPACT_FLASH * size, ENERGY_COLOR, 0.16, 6.0)
-		flash(pos, IMPACT_HALO * size, ENERGY_COLOR, 0.32, 0.0)
-		ring(pos, n, RING_SIZE * size, 0.3, ENERGY_COLOR)
-		light(pos + n * 0.5, ENERGY_COLOR.lerp(HOT_WHITE, 0.5), LIGHT_ENERGY * size, LIGHT_RANGE * size, 0.22)
+		flash(pos, IMPACT_FLASH * size, energy_color, 0.16, 6.0)
+		flash(pos, IMPACT_HALO * size, energy_color, 0.32, 0.0)
+		ring(pos, n, RING_SIZE * size, 0.3, energy_color)
+		light(pos + n * 0.5, energy_color.lerp(HOT_WHITE, 0.5), LIGHT_ENERGY * size, LIGHT_RANGE * size, 0.22)
 	if metal:
 		sparks(pos, n, roundi(METAL_SPARKS * size), METAL_SPEED * sqrt(size), METAL_COLOR, 0.55, 70.0, 14.0, 0.05, 0.55)
-	sparks(pos, n, roundi(ENERGY_MOTES * size), ENERGY_SPEED * sqrt(size), ENERGY_COLOR, 0.38, 90.0, 0.0, 0.04, 0.3, 5.0)
+	sparks(pos, n, roundi(ENERGY_MOTES * size), ENERGY_SPEED * sqrt(size), energy_color, 0.38, 90.0, 0.0, 0.04, 0.3, 5.0)
 	smoke(pos, roundi(SMOKE_PUFFS * size * (0.5 if merged else 1.0)), SMOKE_SIZE * size, 1.2)
 
 

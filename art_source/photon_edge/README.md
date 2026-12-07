@@ -1,6 +1,7 @@
 # PHOTON EDGE（高エネルギーソード）
 
 EXモードの人型メカ MECH_Vanguard（`art_source/mecha_vanguard/`）が持つ近接武器です。
+ゲームでは、これを刀身の平らな面で縦に2枚へ割れるようにした **PHOTON EDGE TWIN**（`photon_edge_twin.*`）を使います（下の「PHOTON EDGE TWIN」）。
 参考画像（`reference/photon_edge_ref.png`）の輪郭と発光の模様を測り、Blender のスクリプトで硬い面のモデルとして組みました。
 ゲームでは `assets/models/mecha/photon_edge.glb` を使います。EXモードの人型メカは元の剣 `WEAPON_EnergyBlade` を隠し、これを右手に持ちます。
 
@@ -67,3 +68,14 @@ EXモードの人型メカ MECH_Vanguard（`art_source/mecha_vanguard/`）が持
 - 参考画像は斜めから見た 1 枚なので、平らな面の模様は両面同じにしてあります
 - ゲームの試走場（映り込む空がない）では、金属らしさを抑えて表示します（`view/arena3d/mech3d_view.gd`）。そのため Blender の画像より白っぽく見えます
 - ゲームでは剣を体の前に構えて持ちます（構えと攻撃の動きは `art_source/mecha_vanguard/README.md` の「ゲームでの動き」）
+
+## PHOTON EDGE TWIN（縦に割れて双剣になる）
+
+暴走モードで、剣が縦に割れて左右の手の双剣になります。`scripts/twin_split.py` で PHOTON EDGE から作ります。
+
+- どの部品も刀身の平らな面（厚みの真ん中、x = 0）で切り、切り口をふさいで発光の材質 `M_Energy_Seam` を付けた。割れた2枚はどちらも元と同じ輪郭の、厚みが半分の剣になる
+- 2枚の間に 4 mm のすき間があり、合わせているときも輪郭に沿って切り口の光が細い線で見える（割れる剣だとわかる）
+- 部品：`PHOTON_EDGE_TWIN` → `Grip_Point`（握る位置）、`Half_A`（右手。`Blade_Root_A` の下に刀身、`Hilt_Root_A` の下に柄）、`Half_B`（暴走で左手へ移る。同じく `_B`）
+- 原点・向きは PHOTON EDGE と同じ（刀身の先が -Z、刃の上側が +Y、原点が握る位置）
+- 作り直す：`blender -b photon_edge.blend --python scripts/twin_split.py -- <出力先> [render]`。書き出した `photon_edge_twin.glb` を `assets/models/mecha/` にコピーする
+- 確認用の画像：`renders/twin_combined.png`（合わせた姿）、`renders/twin_split.png`・`renders/twin_split_edge.png`（割れた姿）

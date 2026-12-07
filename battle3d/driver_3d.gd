@@ -46,8 +46,9 @@ func reset() -> void:
 	_unstuck_t = 0.0
 
 
-## 今の方針から、この刻みのハンドルとアクセルを決める。返す辞書：{ "steer": -1〜1, "throttle": -1〜1 }
-func drive(delta: float) -> Dictionary:
+## 今の方針から、この刻みのハンドルとアクセルを決める。返す辞書：{ "steer": -1〜1, "throttle": -1〜1 }。
+## intent_override を渡すと、その方針で走る（手動運転の機体を自動で走らせるとき。試走場の EXモードの暴走）
+func drive(delta: float, intent_override: String = "") -> Dictionary:
 	var me = world.robots[index]
 	var en = world.robots[1 - index]
 	if me.disabled or me.tilt() > 0.5:
@@ -72,7 +73,7 @@ func drive(delta: float) -> Dictionary:
 	var aim: bool = false  # 向きだけを相手に合わせる（その場で）
 	var throttle: float = 1.0
 	var direct: bool = d < 4.0  # 相手が近いときは道を引かずにまっすぐ
-	var intent: String = world.rules[index].intent
+	var intent: String = intent_override if intent_override != "" else world.rules[index].intent
 	match intent:
 		"charge":
 			pass

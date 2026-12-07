@@ -90,6 +90,10 @@ const BIT_HIT_SHAKE: float = 0.12
 ## 剣が届いたときの画面の揺れ（段ごと）と、CPU の EX 機体が剣を振り始める相手までの距離（m）
 const SWORD_HIT_SHAKE: Array[float] = [0.2, 0.2, 0.4]
 const SWORD_AUTO_RANGE: float = 4.2
+## EXモードの暴走：画面の揺れ（咆哮・剣が割れる・双剣が当たる・オーバーヒート）と、自動で双剣を振り始める距離（m）
+const BERSERK_SHAKE: Dictionary = {"roar": 0.25, "split": 0.45, "overheat": 0.2}
+const TWIN_HIT_SHAKE: Array[float] = [0.14, 0.14, 0.16, 0.16, 0.5]
+const RAGE_ATTACK_RANGE: float = 4.6
 var world: BattleWorld
 var robot_views: Array[Robot3DView] = []
 ## 運転している機体の見た目（カメラが追う）
@@ -212,10 +216,17 @@ func _process(delta: float) -> void:
 		_launch_bits(_followed)
 	if _pressed(KEY_J):
 		_attack(_followed)
+	# 暴走のコマンド（4→5→4→5）
+	var key_4: bool = _pressed(KEY_4)
+	var key_5: bool = _pressed(KEY_5)
+	if _ex[_followed] and mech_views[_followed] != null and not world.over:
+		if key_4:
+			mech_views[_followed].berserk_key(4)
+		if key_5:
+			mech_views[_followed].berserk_key(5)
 	_auto_bits()
 	_auto_sword()
-	# 3段目の後のスキの間は、手で運転している機体を止める
-	input.hold = input.robot_index >= 0 and _ex[input.robot_index] and mech_views[input.robot_index] != null 		and mech_views[input.robot_index].locked()
+	_rage_control()
 	if _pressed(KEY_V):
 		_cam_mode = (_cam_mode + 1) % CAM_MODE_TEXT.size()
 		_apply_cam_mode()
@@ -305,6 +316,7 @@ func _set_ex(i: int, on: bool) -> void:
 		if m.bits != null:
 			m.bits.beam_hit.connect(_on_beam_hit)
 		m.swing_hit.connect(_on_swing_hit.bind(i))
+		m.berserk_event.connect(_on_berserk_event)
 	_ex[i] = on
 	if not on and mech_views[i] != null and mech_views[i].bits != null:
 		mech_views[i].bits.dock_now()
@@ -351,6 +363,29 @@ func _auto_sword() -> void:
 			mech_views[i].attack()
 
 
+## 暴走：手で運転している EX 機体は操縦を奪われ、CPUの実行役が相手へ突撃させる（壁は回り込み、落ちる縁では止まる。咆哮・オーバーヒートの間とスキの間は止まる）。
+## 暴走している EX 機体は、相手に届けば双剣を振り続ける
+func _rage_control() -> void:
+	var r: int = input.robot_index
+	var m: Mech3DView = mech_views[r] if r >= 0 and _ex[r] else null
+	input.hold = m != null and m.locked()
+	input.auto_intent = "charge" if m != null and m.berserk.raging() and not world.over else ""
+	if world.over:
+		return
+	for i: int in world.robots.size():
+		var mv: Mech3DView = mech_views[i]
+		if not _ex[i] or mv == null or not mv.berserk.raging():
+			continue
+		var target: Vector3 = world.robots[1 - i].global_position
+		if world.robots[i].global_position.distance_to(target) < RAGE_ATTACK_RANGE and mv.reaches(0, target):
+			mv.attack()
+
+
+## 暴走の咆哮・剣が割れる・オーバーヒートで画面を揺らす
+func _on_berserk_event(ev: String) -> void:
+	_shake = maxf(_shake, float(BERSERK_SHAKE.get(ev, 0.0)))
+
+
 ## EX 機体 i の剣が相手のいる向きを通った：届いていれば、当たりの演出（振りを一瞬止める・光・画面の揺れ）を出す
 func _on_swing_hit(step: int, i: int) -> void:
 	var other: Node3D = robot_views[1 - i]
@@ -358,7 +393,8 @@ func _on_swing_hit(step: int, i: int) -> void:
 	if not mech_views[i].reaches(step, pos):
 		return
 	mech_views[i].confirm_hit(step, pos)
-	_shake = maxf(_shake, SWORD_HIT_SHAKE[clampi(step, 0, SWORD_HIT_SHAKE.size() - 1)])
+	var shakes: Array[float] = TWIN_HIT_SHAKE if mech_views[i].berserk.raging() else SWORD_HIT_SHAKE
+	_shake = maxf(_shake, shakes[clampi(step, 0, shakes.size() - 1)])
 
 
 ## キーが押された瞬間だけ true
@@ -427,7 +463,12 @@ func _update_hud() -> void:
 	if _ex[_followed] and mech_views[_followed] != null and mech_views[_followed].bits != null:
 		lines.append("F 背中のビットを飛ばす（%s）" % mech_views[_followed].bits.status_text())
 	if _ex[_followed] and mech_views[_followed] != null:
-		lines.append("J／左クリック 剣で3段攻撃（%s）" % mech_views[_followed].combo.status_text())
+		var mv: Mech3DView = mech_views[_followed]
+		if mv.berserk.raging():
+			lines.append("双剣で連撃（%s）　制御不能！" % mv.twin.status_text())
+		else:
+			lines.append("J／左クリック 剣で3段攻撃（%s）" % mv.combo.status_text())
+		lines.append("4→5→4→5 暴走モード（%s）" % mv.berserk.status_text())
 	lines.append("")
 	for i: int in world.robots.size():
 		var rr: RobotRules = world.rules[i]

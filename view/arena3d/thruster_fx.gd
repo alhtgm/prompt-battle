@@ -111,6 +111,20 @@ func setup(flame_length: float, nozzle_radius: float, light_on: bool = true, spa
 	_apply(0.0)
 
 
+## 炎の色を変える（暴走モードの赤など）。color は外の炎の色、k は元の色からの変わり具合（0〜1）
+func set_color(color: Color, k: float) -> void:
+	var glow: Color = COLOR.lerp(color, k)
+	_mat_plume.set_shader_parameter("glow_color", glow)
+	_mat_plume.set_shader_parameter("tail_color", Color(0.1, 0.25, 1.0).lerp(color.darkened(0.5), k))
+	_mat_core.set_shader_parameter("glow_color", Color(0.55, 0.9, 1.0).lerp(color.lightened(0.35), k))
+	_mat_core.set_shader_parameter("tail_color", Color(0.1, 0.25, 1.0).lerp(color.darkened(0.5), k))
+	(_glow.material_override as ShaderMaterial).set_shader_parameter("tint", glow)
+	if _light != null:
+		_light.light_color = glow
+	if _sparks != null:
+		_sparks.color_ramp.colors = PackedColorArray([Color(1, 1, 1, 1), glow, Color(glow.r * 0.3, glow.g * 0.3, glow.b * 0.6, 0.0)])
+
+
 ## 点火：炎を一瞬長く伸ばし、噴射口に閃光と輪を出す
 func ignite() -> void:
 	_kick = IGNITE_KICK

@@ -19,6 +19,10 @@ var view_forward: Vector3 = Vector3.FORWARD
 var tank_controls: bool = false
 ## 止めておくか（画面の演出で動けない間。試走場の EXモードで、剣の3段目の後のスキに使う）。止めている間は操縦を 0 にし、スキルも使わない
 var hold: bool = false
+## 自動で走らせる方針（空でなければキーを読まず、CPUの実行役 driver_3d.gd がこの方針で走らせる。壁は回り込み、落ちる縁では止まる）。
+## 試走場の EXモードの暴走で "charge"（相手へ突撃）に使う。自動の間はスキルも使わない
+var auto_intent: String = ""
+var _auto_was: String = ""
 var _reset_was_down: bool = false
 var _skill_was_down: bool = false
 
@@ -28,18 +32,25 @@ func setup(target: BattleWorld, index: int = 0) -> void:
 	robot_index = index
 
 
-func _physics_process(_delta: float) -> void:
+func _physics_process(delta: float) -> void:
 	if world == null or robot_index < 0 or robot_index >= world.robots.size():
 		return
 	var ahead: float = _axis(KEY_W, KEY_S)
 	var right: float = _axis(KEY_D, KEY_A)
 	var robot_fwd: Vector3 = world.robots[robot_index].global_transform.basis.x
 	var c: Vector2 = tank_control(ahead, right) if tank_controls else control_for(robot_fwd, view_forward, ahead, right)
+	var charging: bool = auto_intent != ""
+	if charging:
+		if _auto_was == "":
+			world.drivers[robot_index].reset()  # 前に引いた道を捨てて、今の位置から道を引き直す
+		var d: Dictionary = world.drivers[robot_index].drive(delta, auto_intent)
+		c = Vector2(float(d["steer"]), float(d["throttle"]))
+	_auto_was = auto_intent
 	if hold:
 		c = Vector2.ZERO
 	world.set_control(robot_index, c.x, c.y)
 	var skill_down: bool = Input.is_physical_key_pressed(KEY_SPACE)
-	if skill_down and not _skill_was_down and not hold:
+	if skill_down and not _skill_was_down and not hold and not charging:
 		world.use_skill(robot_index)
 	_skill_was_down = skill_down
 	var reset_down: bool = Input.is_physical_key_pressed(KEY_R)

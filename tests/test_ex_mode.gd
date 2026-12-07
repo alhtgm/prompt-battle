@@ -1,6 +1,7 @@
 # 3D試走場の EXモード（Shift+1 で見た目を人型メカに替える）のテスト。
 # 人型メカが読めて体に付いていくこと、元の見た目が隠れること、剣 PHOTON EDGE を右手に持つこと、歩くと骨が動き数値が壊れないこと、
 # 背中の羽根（ビット）が飛び立ってビームを撃ち、翼に戻ることを確かめる。
+# 暴走モード（4→5→4→5）で剣が双剣に割れて左手に移り、赤く光り、操縦を奪って相手へ突撃し、オーバーヒートで剣を戻して止まることも確かめる。
 extends "res://tests/support/test_case.gd"
 
 const Mech3DView := preload("res://view/arena3d/mech3d_view.gd")
@@ -28,7 +29,8 @@ func test_ex_mode_swaps_to_mech_and_walks() -> void:
 		var hand: Vector3 = (mech.skeleton.global_transform * mech.skeleton.get_bone_global_pose(socket)).origin
 		var grip: Vector3 = (mech.weapon.find_child("Grip_Point", true, false) as Node3D).global_position
 		check(grip.distance_to(hand) < 0.05, "剣の握る位置が右手にある（%.3f m）" % grip.distance_to(hand))
-		check(mech.weapon.find_child("Blade_Energy", true, false) != null, "刀身の発光部分が別の部品になっている")
+		check(mech.weapon.find_child("Blade_Energy*", true, false) != null, "刀身の発光部分が別の部品になっている")
+		check(mech.half_a != null and mech.half_b != null, "剣が縦に2枚（右手の Half_A・左手へ移る Half_B）に分かれている")
 	check(not sandbox.robot_views[0].is_visible_in_tree(), "EXモードでは元の見た目を隠す")
 	check(not sandbox.robot_views[0].legs.is_visible_in_tree(), "蟻型の脚も隠れる")
 	check(mech.is_visible_in_tree(), "人型メカが見える")
@@ -207,5 +209,85 @@ func test_sword_combo_in_sandbox() -> void:
 	# やり直すと最初に戻る
 	mech.reset_combo()
 	check(mech.combo.playing == -1 and not mech.locked() and mech.combo.next_step == 0, "やり直すと1段目に戻る")
+	sandbox._set_ex(0, false)
+	sandbox.queue_free()
+
+
+func test_berserk_mode_in_sandbox() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var sandbox: Node3D = (load("res://view/arena3d/sandbox_3d.tscn") as PackedScene).instantiate()
+	tree.root.add_child(sandbox)
+	sandbox._set_ex(0, true)
+	var mech: Mech3DView = sandbox.mech_views[0]
+	if mech == null or not mech.uses_model or mech.half_b == null:
+		check(false, "人型メカと割れる剣が読める")
+		sandbox.queue_free()
+		return
+	sandbox.world.set_brain(1, null)
+	await tree.process_frame
+	check(sandbox.hud.text.contains("4→5→4→5"), "計器に暴走のコマンドが出る")
+	var red0: float = mech.heat_shown()
+	for key: int in [4, 5, 4, 5]:
+		mech.berserk_key(key)
+	check_eq(mech.berserk.state, Mech3DView.MechBerserk.ROAR, "4→5→4→5 で暴走し、咆哮する")
+	var robots: Array = sandbox.world.robots
+	var hand_l: int = mech.skeleton.find_bone("hand_L")
+	var ok: bool = true
+	var hold_seen: bool = false
+	for k: int in 70:
+		await tree.physics_frame
+		await tree.process_frame
+		hold_seen = hold_seen or sandbox.input.hold
+	check(hold_seen, "咆哮の間は運転を止める")
+	check(mech.berserk.raging(), "咆哮の後は突撃する")
+	check(mech.heat_shown() > 0.95 and red0 < 0.05, "体の光が赤くなる（%.2f）" % mech.heat_shown())
+	var red_ok: bool = false
+	for e: Array in mech._tint:
+		var c: Color = (e[0] as BaseMaterial3D).emission
+		red_ok = red_ok or c.r > c.b * 3.0
+	check(red_ok, "発光の材質の色が赤い")
+	var lh: Vector3 = mech.skeleton.global_transform * mech.skeleton.get_bone_global_pose(hand_l).origin
+	check(mech.half_b.global_position.distance_to(lh) < 0.6, "割れた剣の片方を左手に持つ（%.2f m）" % mech.half_b.global_position.distance_to(lh))
+	check(mech.half_a.global_position.distance_to(mech.half_b.global_position) > 0.6, "2本の剣が離れている")
+	check(sandbox.input.auto_intent == "charge", "操縦を奪って相手へ突撃させる")
+	var d0: float = robots[0].global_position.distance_to(robots[1].global_position)
+	var twin_steps: Dictionary = {}
+	var left_trail: bool = false
+	var dmin: float = d0
+	for k: int in 420:
+		await tree.physics_frame
+		await tree.process_frame
+		dmin = minf(dmin, robots[0].global_position.distance_to(robots[1].global_position))
+		if mech.twin.playing >= 0:
+			twin_steps[mech.twin.playing] = true
+		left_trail = left_trail or mech.trail_b.emitting
+		for i: int in mech.bone_count():
+			var q: Quaternion = mech.skeleton.get_bone_pose_rotation(i)
+			if not (is_finite(q.x) and is_finite(q.y) and is_finite(q.z) and is_finite(q.w)):
+				ok = false
+		if not mech.berserk.raging():
+			break
+	check(dmin < d0 - 2.0, "相手へ近づく（%.1f m → %.1f m）" % [d0, dmin])
+	check(twin_steps.size() >= 3, "相手に届くと双剣で連撃する（%d 種類の段）" % twin_steps.size())
+	check(left_trail, "左手の剣にも刃の軌跡が出る")
+	check(ok, "暴走中も骨の回転の値が壊れない")
+	check(sandbox.hud.text.contains("暴走"), "計器に暴走の様子が出る")
+	# 時間切れまで早送り：オーバーヒートで止まり、剣を1本に戻す
+	mech.berserk.rage_t = Mech3DView.MechBerserk.RAGE_SEC - 0.05
+	for k: int in 10:
+		await tree.process_frame
+	check_eq(mech.berserk.state, Mech3DView.MechBerserk.OVERHEAT, "時間切れでオーバーヒートする")
+	await tree.process_frame
+	check(sandbox.input.hold and sandbox.input.auto_intent == "", "オーバーヒートの間は止まる")
+	for k: int in 60:
+		await tree.process_frame
+	check(mech.half_a.global_position.distance_to(mech.half_b.global_position) < 0.05, "双剣を1本に戻す")
+	for k: int in 90:
+		await tree.process_frame
+	check_eq(mech.berserk.state, Mech3DView.MechBerserk.COOLDOWN, "オーバーヒートの後は待ち")
+	check(mech.heat_shown() < 0.05, "赤い光が冷める")
+	check(not sandbox.input.hold, "また操縦できる")
+	mech.reset_combo()
+	check_eq(mech.berserk.state, Mech3DView.MechBerserk.IDLE, "やり直すと暴走も最初に戻る")
 	sandbox._set_ex(0, false)
 	sandbox.queue_free()

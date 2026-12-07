@@ -18,6 +18,13 @@ const BLADE_GLOW_MAX: float = 2.6
 const BLADE_GLOW_RATE: float = 14.0
 ## 当たったときの、当たりの演出の大きさ（段ごと：縦切り・横切り・回転切り）
 const IMPACT_SIZE: Array[float] = [1.0, 1.0, 1.4]
+## 軌跡の色：ふだん（芯・光・奥）と、暴走モード（赤）
+const CORE_COLOR := Color(0.9, 0.98, 1.0)
+const GLOW_COLOR := Color(0.2, 0.78, 1.0)
+const DEEP_COLOR := Color(0.05, 0.18, 0.85)
+const RAGE_CORE := Color(1.0, 0.92, 0.85)
+const RAGE_GLOW := Color(1.0, 0.16, 0.06)
+const RAGE_DEEP := Color(0.55, 0.0, 0.04)
 
 ## 刀身の根元と先（剣のモデルの座標）。測れなければ跡を出さない
 var blade_base: Vector3 = Vector3.ZERO
@@ -28,6 +35,7 @@ var emitting: bool = false
 ## 跡の強さ（段ごとに変える。回転切りは強く）
 var strength: float = 1.0
 var kit: VfxKit
+var _mat: ShaderMaterial
 ## 跡：[根元, 先, 経った時間]
 var _samples: Array = []
 var _mesh: ImmediateMesh
@@ -46,6 +54,7 @@ func setup(w: Node3D) -> void:
 	add_child(kit)
 	var mat := ShaderMaterial.new()
 	mat.shader = TRAIL_SHADER
+	_mat = mat
 	_mesh = ImmediateMesh.new()
 	_trail = MeshInstance3D.new()
 	_trail.mesh = _mesh
@@ -56,7 +65,7 @@ func setup(w: Node3D) -> void:
 	add_child(_trail)
 	if w == null:
 		return
-	var root: Node = w.find_child("Blade_Root", true, false)
+	var root: Node = w.find_child("Blade_Root*", true, false)
 	if not root is Node3D:
 		return
 	var base_xf: Transform3D = _relative_to(w, root as Node3D)
@@ -76,7 +85,7 @@ func collect_blade_glow() -> void:
 	_blade_base_energy.clear()
 	if weapon == null:
 		return
-	var energy: Node = weapon.find_child("Blade_Energy", true, false)
+	var energy: Node = weapon.find_child("Blade_Energy*", true, false)
 	if energy == null:
 		return
 	var meshes: Array[Node] = energy.find_children("*", "MeshInstance3D", true, false)
@@ -91,6 +100,16 @@ func collect_blade_glow() -> void:
 			if m is BaseMaterial3D and (m as BaseMaterial3D).emission_enabled and not _blade_mats.has(m):
 				_blade_mats.append(m as BaseMaterial3D)
 				_blade_base_energy.append((m as BaseMaterial3D).emission_energy_multiplier)
+
+
+## 暴走の赤さ k（0〜1）に合わせて、軌跡と当たりの光の色を変える
+func set_heat(k: float) -> void:
+	if _mat != null:
+		_mat.set_shader_parameter("core_color", CORE_COLOR.lerp(RAGE_CORE, k))
+		_mat.set_shader_parameter("glow_color", GLOW_COLOR.lerp(RAGE_GLOW, k))
+		_mat.set_shader_parameter("deep_color", DEEP_COLOR.lerp(RAGE_DEEP, k))
+	if kit != null:
+		kit.energy_color = VfxKit.ENERGY_COLOR.lerp(RAGE_GLOW.lerp(Color(1.0, 0.5, 0.3), 0.25), k)
 
 
 ## 刀身の今の根元と先（世界の座標）
