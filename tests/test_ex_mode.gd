@@ -93,9 +93,15 @@ func test_wing_bits_launch_attack_and_return() -> void:
 	var target: Node3D = sandbox.robot_views[1]
 	var ok: bool = true
 	var near: int = 0
+	var hits: Array[int] = [0]
+	var max_fx: int = 0
+	var flames_on: bool = false
+	bits.beam_hit.connect(func(_p: Vector3) -> void: hits[0] += 1)
 	for k: int in 210:
 		await tree.physics_frame
 		await tree.process_frame
+		max_fx = maxi(max_fx, bits.kit.active_count())
+		flames_on = flames_on or bits.bits[0].flame._plume.visible
 		for b in bits.bits:
 			var p: Vector3 = b.node.global_position
 			if not (is_finite(p.x) and is_finite(p.y) and is_finite(p.z)):
@@ -107,6 +113,9 @@ func test_wing_bits_launch_attack_and_return() -> void:
 	check(bits.bits_away() == 6, "攻撃中は羽根が翼から離れている（%d 枚）" % bits.bits_away())
 	check(near == 6, "羽根が相手のまわりにいる（%d 枚）" % near)
 	check(bits.beams_fired > 0, "ビームを撃つ（%d 発）" % bits.beams_fired)
+	check(hits[0] > 0, "ビームが相手まで伸びて当たる（%d 回）" % hits[0])
+	check(max_fx >= 5, "当たった所に閃光・火花・輪・煙・照明を出す（最大 %d）" % max_fx)
+	check(flames_on, "飛んでいる羽根は後ろへ噴射する")
 	check(sandbox.hud.text.contains("攻撃中"), "計器に攻撃中と出る")
 	# 攻撃が終わると翼に戻る
 	for k: int in 900:
@@ -167,10 +176,29 @@ func test_sword_combo_in_sandbox() -> void:
 	check(hand_moved > 0.3, "剣を振ると右手が大きく動く（%.2f）" % hand_moved)
 	check(ok, "骨の回転が NaN にならない")
 	# 当たりの演出：振りが一瞬止まり、光が出る
-	var fx_before: int = mech.trail.get_child_count()
+	var fx_before: int = mech.trail.kit.active_count()
 	mech.confirm_hit(0, mech.global_position + Vector3.UP * 2.0)
 	check(mech.combo.stop_left > 0.0, "当たると振りを一瞬止める")
-	check(mech.trail.get_child_count() > fx_before, "当たった所に光を出す")
+	check(mech.trail.kit.active_count() >= fx_before + 5, "当たった所に閃光・火花・輪・煙・照明を出す（%d）" % (mech.trail.kit.active_count() - fx_before))
+	# ブースト：噴射の炎が2つあり、ブーストすると出力が上がって炎が見え、やめると消える
+	check(mech._thrusters.size() == 2, "背中に噴射の炎が2つある")
+	sandbox.world.use_skill(0)
+	for k: int in 20:
+		await tree.process_frame
+	var on: bool = true
+	for t in mech._thrusters:
+		on = on and t.level > 0.8 and t._plume.visible
+	check(on, "ブーストすると噴射の炎が出る")
+	for k: int in 400:
+		await tree.process_frame
+		if not mech.boosting:
+			break
+	for k: int in 60:
+		await tree.process_frame
+	var off: bool = true
+	for t in mech._thrusters:
+		off = off and not t._plume.visible
+	check(off, "ブーストをやめると噴射の炎が消える")
 	# やり直すと最初に戻る
 	mech.reset_combo()
 	check(mech.combo.playing == -1 and not mech.locked() and mech.combo.next_step == 0, "やり直すと1段目に戻る")

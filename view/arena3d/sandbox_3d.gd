@@ -81,6 +81,9 @@ const CLASSIC_WALL_MARGIN: float = 0.6
 const CLASSIC_OVERVIEW_POS := Vector3(0, 26, 24)
 ## EXモード（Shift+1）：機体ごとに、見た目を人型メカにしているか。ステージを替えても残す
 static var _ex: Array[bool] = [false, false]
+## 光のにじみ（グロー）：にじみ始める明るさと、にじみの強さ
+const GLOW_THRESHOLD: float = 0.95
+const GLOW_INTENSITY: float = 0.7
 ## CPU の EX 機体が背中の羽根を自動で飛ばす、相手までの距離（m）。羽根のビームが当たったときの画面の揺れ
 const BIT_AUTO_RANGE: float = 16.0
 const BIT_HIT_SHAKE: float = 0.12
@@ -508,6 +511,14 @@ func _add_lights() -> void:
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.55, 0.58, 0.65)
 	env.ambient_light_energy = 0.6
+	# 光のにじみ（グロー）：明るさが GLOW_THRESHOLD を超えた所（剣やビームや噴射の光）だけをにじませる
+	env.glow_enabled = true
+	env.glow_hdr_threshold = GLOW_THRESHOLD
+	env.glow_intensity = GLOW_INTENSITY
+	env.glow_strength = 1.0
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
+	for lv: int in 7:
+		env.set_glow_level(lv, lv >= 1 and lv <= 5)
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)

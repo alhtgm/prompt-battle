@@ -11,6 +11,7 @@ const WingBits := preload("res://view/arena3d/wing_bits.gd")
 const MechCombo := preload("res://view/arena3d/mech_combo.gd")
 const MechMoves := preload("res://view/arena3d/mech_moves.gd")
 const BladeTrail := preload("res://view/arena3d/blade_trail.gd")
+const ThrusterFx := preload("res://view/arena3d/thruster_fx.gd")
 const Pose := MechMoves.Pose
 
 ## 人型メカのモデル。前は +z、上は +y、機体の左は +x、身長約 3 m、足の裏が原点の高さ（art_source/mecha_vanguard）
@@ -117,6 +118,8 @@ const FOOT_ADJUST_RATE: float = 16.0
 const RETURN_RATE: float = 9.0
 ## 当たったときに振りを止める長さ（秒。段ごと）
 const HITSTOP_SEC: Array[float] = [0.08, 0.08, 0.13]
+## 刃の軌跡の強さ（段ごと）
+const TRAIL_STRENGTH: Array[float] = [1.0, 1.0, 1.25]
 ## 当たりの届く距離（m、体の中心どうし）と、縦切り・横切りで相手が前にいるとみなす向きの内積（回転切りは全周）
 const REACH: float = 4.6
 const REACH_FRONT_DOT: float = 0.2
@@ -124,8 +127,11 @@ const REACH_FRONT_DOT: float = 0.2
 ## 材質：金属らしさの上限と粗さの下限（試走場には映り込む空がないので、金属のままだと白銀の装甲が黒く見える）
 const METALLIC_MAX: float = 0.25
 const ROUGHNESS_MIN: float = 0.4
-## ブーストの噴射炎の色
-const FLAME_COLOR := Color(0.45, 0.85, 1.0)
+## ブーストの噴射炎：噴射口の位置（モデルの座標、右側。左は x を反転）、炎の長さと噴射口の半径（モデルの m）、下へ向ける角度（度）
+const THRUSTER_POS := Vector3(0.22, -0.1, -0.5)
+const THRUSTER_LENGTH: float = 1.5
+const THRUSTER_RADIUS: float = 0.13
+const THRUSTER_DOWN_DEG: float = 12.0
 
 ## 剣が相手のいる向きを通った（段の番号）。画面が届くかを確かめて、当たりの演出を返す
 signal swing_hit(step: int)
@@ -181,7 +187,8 @@ var _foot_ready: bool = false
 var _foot_adj: Array[float] = [0.0, 0.0]
 var _foot_adj_want: Array[float] = [0.0, 0.0]
 var _time: float = 0.0
-var _flames: Array[MeshInstance3D] = []
+var _thrusters: Array[ThrusterFx] = []
+var _was_boosting: bool = false
 ## 剣を持つ向き（骨の休みの姿勢での、握りの向き。モデルの座標）
 var _grip_rest: Basis = Basis.IDENTITY
 ## いま見せている上半身の姿勢、攻撃の段を振り始めたときの姿勢、前の刻みで振っていた段
@@ -227,6 +234,9 @@ func setup(target: RobotBody, follow_view: Node3D = null) -> void:
 	trail.name = "BladeTrail"
 	add_child(trail)
 	trail.setup(weapon)
+	trail.collect_blade_glow()
+	for t: ThrusterFx in _thrusters:
+		t.kit = trail.kit
 	_cur = MechMoves.stance().copy()
 	_from = _cur.copy()
 	uses_model = true
@@ -246,8 +256,10 @@ func locked() -> bool:
 ## 剣が相手に届いたとき（画面が swing_hit を受けて、届くと決めたら呼ぶ）。振りを一瞬止め、当たった所を光らせる
 func confirm_hit(step: int, pos: Vector3) -> void:
 	combo.hitstop(HITSTOP_SEC[clampi(step, 0, HITSTOP_SEC.size() - 1)])
-	if trail != null and weapon != null:
-		trail.impact(pos, weapon.global_transform.basis.x)
+	if trail != null:
+		var out: Vector3 = pos - body.global_position if is_instance_valid(body) else Vector3.UP
+		out.y = 0.0
+		trail.impact(pos, (out.normalized() + Vector3.UP * 0.35).normalized(), step)
 
 
 ## 段 step の剣が、この位置の相手に届くか（体の中心どうしの距離と向き）
@@ -324,10 +336,12 @@ func _process(delta: float) -> void:
 	_apply(upper)
 	if trail != null:
 		trail.emitting = combo.playing >= 0 and MechMoves.is_active(combo.playing, combo.progress())
-	for fl: MeshInstance3D in _flames:
-		fl.visible = boosting
-		if boosting:
-			fl.scale = Vector3.ONE * (0.85 + 0.3 * absf(sin(_time * 40.0)))
+		trail.strength = TRAIL_STRENGTH[combo.playing] if combo.playing >= 0 else trail.strength
+	for t: ThrusterFx in _thrusters:
+		t.throttle = 1.0 if boosting and visible else 0.0
+		if boosting and not _was_boosting and visible:
+			t.ignite()
+	_was_boosting = boosting
 
 
 ## 攻撃していないときの姿勢：構え → 速く走ると剣を腰へ下げる → ブーストで後ろへ引く
@@ -690,7 +704,7 @@ func _tone_materials(node: Node, done: Dictionary) -> void:
 		_tone_materials(c, done)
 
 
-## ブースターの噴射炎：背中のユニットの後ろに2つ（骨に付けて、体と一緒に動く）
+## ブースターの噴射炎：背中のユニットの後ろに2つ（骨に付けて、体と一緒に動く。thruster_fx.gd）
 func _add_flames() -> void:
 	var i: int = _bones.get("backpack", -1)
 	if i < 0:
@@ -698,24 +712,12 @@ func _add_flames() -> void:
 	var att := BoneAttachment3D.new()
 	att.bone_name = "backpack"
 	skeleton.add_child(att)
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = FLAME_COLOR
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.albedo_color.a = 0.75
 	var inv: Basis = skeleton.get_bone_global_rest(i).basis.orthonormalized().inverse()
 	for side: float in [-1.0, 1.0]:
-		var cone := CylinderMesh.new()
-		cone.top_radius = 0.0
-		cone.bottom_radius = 0.13
-		cone.height = 0.9
-		var mi := MeshInstance3D.new()
-		mi.mesh = cone
-		mi.material_override = mat
-		# モデルの座標で、背中の後ろ（-z）・少し下へ、後ろ向きに
-		var p_model := Vector3(side * 0.22, -0.1, -0.55)
-		mi.position = inv * p_model
-		mi.basis = inv * Basis(Vector3.RIGHT, deg_to_rad(-90.0))
-		mi.visible = false
-		att.add_child(mi)
-		_flames.append(mi)
+		var t := ThrusterFx.new()
+		# モデルの座標で、背中の後ろ（-z）・少し下に、後ろ（-z）へ噴くように置く
+		t.position = inv * (THRUSTER_POS * Vector3(side, 1.0, 1.0))
+		t.basis = inv * Basis(Vector3.UP, PI) * Basis(Vector3.RIGHT, deg_to_rad(THRUSTER_DOWN_DEG))
+		att.add_child(t)
+		t.setup(THRUSTER_LENGTH, THRUSTER_RADIUS, true, true, side * 1.7)
+		_thrusters.append(t)
