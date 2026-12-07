@@ -1,7 +1,7 @@
 # EXモードの機体の見た目（人型メカ MECH_Vanguard）。物理の体（箱）はそのままで、見た目だけを人型に替える。
 # 体の位置と向きを読んで写し、骨を動かす：剣を構えて歩く・走る・ブーストで前へのめる・着地で沈む・その場で向きを変えるときに足踏みする。
-# 通常攻撃は3段（両刃の剣を体の右横で車輪のように回す：斬り上げ・後ろの刃の振り下ろし・風車回転。mech_combo.gd と mech_moves.gd）。
-# 右手と脚は目標の位置へ骨を合わせる（2本の骨の逆運動学）。前後どちらの刃にも軌跡を出し、風車回転では光の円盤と風を出す。
+# 弱攻撃は3段（ダークソウル2のツインブレードにならい、体の右横で剣を回し続けて1回転ごとに当てる：回転斬り・回転連撃・水平斬り）、強攻撃は竜巻・突き払い。構えは両手持ち。mech_combo.gd と mech_moves.gd）。
+# 右手と脚は目標の位置へ骨を合わせる（2本の骨の逆運動学）。前後どちらの刃にも軌跡を出し、剣が速く回る間は光の円盤、竜巻では足元から風を出す。
 # 右手には両刃の剣 PHOTON TWINBLADE（真ん中に持ち手、前後に刃）を持たせ、背中の翼は飛ばせる羽根（ビット、wing_bits.gd）と取り付け台に替える。
 # 暴走モード（mech_berserk.gd）：咆哮して剣を持ち手の真ん中で外し、片刃の剣2本（双剣）にする。刃先から赤い光の刃が伸びる。
 # 獣のように前のめりで走り、双剣の5連撃を振る。体の光・剣・軌跡・当たりの光・噴射は赤くなり、羽根は背中で大きく広がる。
@@ -18,6 +18,7 @@ const BladeTrail := preload("res://view/arena3d/blade_trail.gd")
 const ThrusterFx := preload("res://view/arena3d/thruster_fx.gd")
 const BEAM_SHADER := preload("res://view/shaders/fx/fx_beam.gdshader")
 const DISC_SHADER := preload("res://view/shaders/fx/fx_disc.gdshader")
+const EnergyBladeFx := preload("res://view/arena3d/energy_blade_fx.gd")
 const MechBerserk := preload("res://view/arena3d/mech_berserk.gd")
 const Pose := MechMoves.Pose
 
@@ -33,7 +34,7 @@ const GRIP_A: String = "Grip_Point_A"
 const EXT_A: String = "Energy_Ext_A"
 const EXT_B: String = "Energy_Ext_B"
 ## 光の刃の長さ（剣の m）と、伸び始める所（剣の外れ具合 0〜1 のうち）
-const EXT_LEN: float = 0.62
+const EXT_LEN: float = 0.85
 const EXT_FROM: float = 0.7
 ## 人型メカのモデルに付いている元の剣（剣を持ち替えたら隠す）
 const BUILTIN_WEAPON: String = "WEAPON_EnergyBlade"
@@ -134,9 +135,9 @@ const FOOT_ADJUST_RATE: float = 16.0
 ## 攻撃をやめたあと構えへ戻る速さ（1秒あたり）
 const RETURN_RATE: float = 9.0
 ## 当たったときに振りを止める長さ（秒。段ごと）
-const HITSTOP_SEC: Array[float] = [0.08, 0.08, 0.13]
+const HITSTOP_SEC: Array[float] = [0.05, 0.05, 0.12, 0.09, 0.1]
 ## 刃の軌跡の強さ（段ごと）
-const TRAIL_STRENGTH: Array[float] = [1.0, 1.0, 1.25]
+const TRAIL_STRENGTH: Array[float] = [1.0, 1.05, 1.2, 1.25, 1.15]
 ## 当たりの届く距離（m、体の中心どうし）と、縦切り・横切りで相手が前にいるとみなす向きの内積（回転切りは全周）
 const REACH: float = 4.6
 const REACH_FRONT_DOT: float = 0.2
@@ -276,6 +277,8 @@ var _tether_mat: ShaderMaterial
 var _disc: MeshInstance3D
 var _disc_mat: ShaderMaterial
 var _dust_t: float = 0.0
+## 暴走の光の刃のエフェクト（前の刃・後ろの刃）
+var blade_fx: Array = []
 ## いま見せている上半身の姿勢、動きの区切りを始めたときの姿勢、いま再生している区切りの名前
 var _cur: Pose
 var _from: Pose
@@ -341,6 +344,12 @@ func setup(target: RobotBody, follow_view: Node3D = null) -> void:
 	_collect_glow(toned)
 	_collect_tint()
 	_make_spin_fx()
+	for pair: Array in [[ext_a, trail, 0.0], [ext_b, trail_b, 7.0]]:
+		if pair[0] != null and pair[1] != null:
+			var fx := EnergyBladeFx.new()
+			add_child(fx)
+			fx.setup(pair[0], pair[1], pair[2])
+			blade_fx.append(fx)
 	for t: ThrusterFx in _thrusters:
 		t.kit = trail.kit
 	_cur = MechMoves.stance().copy()
@@ -356,6 +365,16 @@ func attack() -> bool:
 	if berserk.raging():
 		return twin.press()
 	return combo.press()
+
+
+## 強攻撃のボタンを押した（受け付けたら true）。走っていれば突き払い、止まっていれば竜巻。弱攻撃の回転の途中でも打ち切って出す。
+## 暴走中は双剣の連撃を振る
+func heavy_attack() -> bool:
+	if not uses_model or berserk.locked():
+		return false
+	if berserk.raging():
+		return twin.press()
+	return combo.press_heavy(MechCombo.THRUST if _run > 0.5 else MechCombo.TORNADO)
 
 
 ## 3段目の後のスキ・暴走の咆哮・オーバーヒートで動けないか
@@ -402,8 +421,10 @@ func reaches(step: int, pos: Vector3) -> bool:
 	fwd.y = 0.0
 	if berserk.raging():
 		return to.normalized().dot(fwd.normalized()) > TWIN_REACH_FRONT_DOT
-	if step == MechCombo.SPIN:
+	if step == MechCombo.TORNADO:
 		return true
+	if step == MechCombo.SPIN:
+		return to.normalized().dot(fwd.normalized()) > -0.2
 	return to.normalized().dot(fwd.normalized()) > REACH_FRONT_DOT
 
 
@@ -574,7 +595,7 @@ func _upper_pose(loco: Pose, delta: float) -> Pose:
 			_from = _cur.copy()
 			_from.root = wrapf(_from.root, -180.0, 180.0)
 			# 通常攻撃の段どうしは剣の回しを続ける。それ以外（暴走）に入るときは、回しを一番近い向きに直す
-			if not seg.begins_with("m"):
+			if not seg.begins_with("m") or seg == "m%d" % MechCombo.TORNADO or seg == "m%d" % MechCombo.THRUST:
 				_from.twirl = wrapf(_from.twirl, -180.0, 180.0)
 			_seg = seg
 		match seg:
@@ -592,7 +613,7 @@ func _upper_pose(loco: Pose, delta: float) -> Pose:
 	if berserk.raging() and twin.locked():
 		_cur = MechMoves.recover(MechMoves.twin_end_pose(MechCombo.TWIN_CROSS), loco, twin.recover_progress())
 	elif combo.locked():
-		_cur = MechMoves.recover(MechMoves.end_pose(MechCombo.SPIN), loco, combo.recover_progress())
+		_cur = MechMoves.recover(MechMoves.end_pose(combo.recover_step), loco, combo.recover_progress())
 	else:
 		_cur.root = wrapf(_cur.root, -180.0, 180.0)
 		_cur.twirl = loco.twirl + wrapf(_cur.twirl - loco.twirl, -180.0, 180.0)
@@ -729,6 +750,7 @@ func _apply(p: Pose) -> void:
 		rp.hand.z += RUN_HAND_SWING * swing * _run * a * (1.0 - _boost)
 		rp.hand.y += RUN_HAND_SWING * 0.3 * absf(swing) * _run * a * (1.0 - _boost)
 	_right_arm(rp)
+	_left_grip(p.lgrip * (1.0 - berserk.split()))
 	_legs(p, fl, fr, ground)
 	# 翼：ブースト中は広げる
 	# 暴走中は、獣が毛を逆立てるように大きく広げて持ち上げる
@@ -795,6 +817,30 @@ func _left_arm(p: Pose) -> void:
 			skeleton.set_bone_pose_rotation(bones[i], fk[i].slerp(skeleton.get_bone_pose_rotation(bones[i]), k))
 
 
+## 左手で両刃の剣の後ろ側の持ち手（Grip_Point_B）を握る（構えの両手持ち）。右手で置いた剣の後ろの半分の置き場所から、
+## 左手に持つときの握り（_left_offset）を逆にたどって左手の位置と向きを決め、腕を伸ばして合わせる。k は握る度合い
+func _left_grip(k: float) -> void:
+	if k <= 0.001 or half_b == null or weapon == null:
+		return
+	var socket: int = _bones.get("weapon_socket", -1)
+	var upper: int = _bones.get("upper_arm_L", -1)
+	var lower: int = _bones.get("forearm_L", -1)
+	var hand: int = _bones.get("hand_L", -1)
+	var chest: int = _bones.get("chest", -1)
+	if socket < 0 or upper < 0 or lower < 0 or hand < 0 or chest < 0:
+		return
+	var before: Array[Quaternion] = [skeleton.get_bone_pose_rotation(upper), skeleton.get_bone_pose_rotation(lower), skeleton.get_bone_pose_rotation(hand)]
+	var b_joined: Transform3D = skeleton.get_bone_global_pose(socket) * weapon.transform * _half_b_rest
+	var want: Transform3D = b_joined * _left_offset.affine_inverse()
+	var cb: Basis = (skeleton.get_bone_global_pose(chest) * skeleton.get_bone_global_rest(chest).affine_inverse()).basis.orthonormalized()
+	var fore: Basis = _two_bone(upper, lower, hand, want.origin, cb * Vector3(1.0, -0.8, -0.2))
+	skeleton.set_bone_pose_rotation(hand, (fore.inverse() * want.basis.orthonormalized()).get_rotation_quaternion())
+	if k < 0.999:
+		var bones: Array[int] = [upper, lower, hand]
+		for i: int in 3:
+			skeleton.set_bone_pose_rotation(bones[i], before[i].slerp(skeleton.get_bone_pose_rotation(bones[i]), k))
+
+
 ## 両刃の剣を外す・戻す：Half_A は右手の中で自分の握る位置へ滑り、Half_B は回って刃を前へ向け、外へ弧を描いて左手の握りへ飛ぶ。
 ## 外れる間は外れた口どうしを光の糸がつなぎ、外れ終わると刃先から光の刃が伸びる
 func _place_half_b() -> void:
@@ -831,6 +877,9 @@ func _place_half_b() -> void:
 	for tr: BladeTrail in [trail, trail_b]:
 		if tr != null:
 			tr.tip_extra = EXT_LEN * _ext
+	for fx in blade_fx:
+		fx.level = _ext
+		fx.color = RAGE_COLOR
 	# 光の糸（外れた口どうし。どちらの半分も、原点が持ち手の真ん中の口）
 	if _tether != null:
 		var k: float = sin(PI * clampf(s, 0.0, 1.0))
@@ -881,10 +930,11 @@ func _update_spin_fx(delta: float) -> void:
 	if _disc == null or weapon == null:
 		return
 	var on: float = 0.0
-	if not berserk.raging() and combo.playing == MechCombo.SPIN:
+	if not berserk.raging() and combo.playing >= 0:
 		var u: float = combo.progress()
-		var a: float = MechMoves.SPIN_DISC[0]
-		var b: float = MechMoves.SPIN_DISC[1]
+		var win: Array = MechMoves.DISC_WINDOWS[combo.playing]
+		var a: float = win[0]
+		var b: float = win[1]
 		on = smoothstep(a, a + 0.06, u) * (1.0 - smoothstep(b - 0.08, b, u))
 	_disc.visible = on > 0.01 and visible
 	if not _disc.visible:
@@ -900,7 +950,7 @@ func _update_spin_fx(delta: float) -> void:
 	_disc_mat.set_shader_parameter("alpha", on * DISC_ALPHA)
 	_disc_mat.set_shader_parameter("tint", trail.kit.energy_color if trail != null else Color(0.3, 0.82, 1.0))
 	_dust_t -= delta
-	if _dust_t <= 0.0 and trail != null:
+	if _dust_t <= 0.0 and trail != null and combo.playing == MechCombo.TORNADO:
 		_dust_t = DUST_EVERY
 		trail.kit.dust_ring(Vector3(global_position.x, _foot_y + 0.1, global_position.z), DUST_RADIUS, 10)
 

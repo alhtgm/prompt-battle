@@ -4,6 +4,7 @@ blender -b --python twinblade_build.py -- <out_dir> [render]
 PHOTON EDGE（art_source/photon_edge）と同じ作り（白銀の重ね装甲・ガンメタルの装甲帯・シアンの発光の溝とリブ・先端の結晶・
 鍔のエネルギーコア・段の付いた黒いグリップ）で、真ん中に持ち手、前後に刃がある。後ろの刃は前の刃を 180 度回した点対称の形。
 暴走モードでは持ち手の真ん中の継ぎ目（Coupling）で前後に外れて、片刃の剣 2 本（Half_A・Half_B）になり、刃先から赤い光の刃（Energy_Ext）が伸びる。
+光の刃は白く熱い芯（Ext_Core）と外の光の殻（Ext_Aura）の 2 枚で、ゲームが光るシェーダー（fx_energy_blade.gdshader）を付ける。
 
 座標（Blender）：前の刃の先が +Y、刃の上側が +Z、刀身の平らな面が ±X。原点は持ち手の真ん中（Grip_Point）。
 glTF（Godot）では前の刃の先が -Z、刃の上側が +Y になる。
@@ -36,7 +37,8 @@ BLADE_BASE = 0.54      # 刀身の根元
 LANE_TO = 1.30         # 発光の溝の先
 CRYSTAL_FROM = 1.22    # 先端の結晶の根元
 TIP = 1.52             # 刃の先（全長は 2 × TIP）
-EXT_LEN = 0.62         # 暴走で伸びる光の刃の長さ
+EXT_LEN = 0.85         # 暴走で伸びる光の刃の長さ（刃先から）
+EXT_BACK = 0.16        # 光の刃が刃先の結晶へ差し込む長さ
 
 # 厚み（片側）
 H_FLOOR, H_INLAY, H_RIB, H_BAND, H_PLATE, H_GUARD, H_SPIKE, H_CRYSTAL = 0.015, 0.0175, 0.0195, 0.026, 0.031, 0.042, 0.028, 0.018
@@ -312,17 +314,38 @@ def build_handle():
     return bd
 
 
-def build_ext():
-    """暴走で伸びる光の刃（刃先から先へ。原点は刃先で、ゲームが Y 方向に伸ばす）"""
+def energy_blade(width, thick, sides=12, rings=22):
+    """暴走で伸びる光の刃の形（刃先から先へ伸びる、細く尖った断面のレンズ形）。UV の u は周り、v は根元 0 → 先 1"""
     bd = Builder()
-    slab(bd, [(TIP - 0.1, 0.03), (TIP + EXT_LEN * 0.55, 0.02), (TIP + EXT_LEN, 0.0), (TIP + EXT_LEN * 0.55, -0.022), (TIP - 0.1, -0.032)],
-         0.006, 0.0008, 0.008, "ext", "ext", "ext")
+    uv_layer = bd.bm.loops.layers.uv.new("UVMap")
+    grid = []
+    for r in range(rings + 1):
+        t = r / rings
+        y = TIP - EXT_BACK + (EXT_LEN + EXT_BACK) * t
+        # 根元は結晶に差し込んで細く、少し先で一番太く、先へ向かって鋭く尖る
+        h = width * (min(1.0, t / 0.12) ** 0.5) * ((1.0 - t) ** 0.85) + 0.0015
+        ring = []
+        for k in range(sides):
+            a = 2 * math.pi * k / sides
+            # レンズ形：刃の幅（Z）は広く、厚み（X）は薄い。刃の縁を少し尖らせる
+            z = math.cos(a) * h
+            x = math.sin(a) * h * thick * (0.6 + 0.4 * abs(math.sin(a)))
+            ring.append(bd.bm.verts.new((x, y, z)))
+        grid.append(ring)
+    for r in range(rings):
+        for k in range(sides):
+            m = (k + 1) % sides
+            f = bd.face([grid[r][k], grid[r][m], grid[r + 1][m], grid[r + 1][k]], "ext")
+            for loop, (u, v) in zip(f.loops, [(k / sides, r / rings), ((k + 1) / sides, r / rings), ((k + 1) / sides, (r + 1) / rings), (k / sides, (r + 1) / rings)]):
+                loop[uv_layer].uv = (u, v)
+    bd.smooth = True
     return bd
 
 
 # ---- 組み立て ----
 def to_object(bd, name, origin, parent, rot_z=False, bevel=0.001):
-    bmesh.ops.remove_doubles(bd.bm, verts=bd.bm.verts, dist=1e-6)
+    if not getattr(bd, "smooth", False):
+        bmesh.ops.remove_doubles(bd.bm, verts=bd.bm.verts, dist=1e-6)
     bmesh.ops.recalc_face_normals(bd.bm, faces=bd.bm.faces)
     me = bpy.data.meshes.new(name)
     o = Vector(origin)
@@ -331,7 +354,7 @@ def to_object(bd, name, origin, parent, rot_z=False, bevel=0.001):
     for k in bd.mats:
         me.materials.append(MAT[k])
     for p in me.polygons:
-        p.use_smooth = False
+        p.use_smooth = getattr(bd, "smooth", False)
     ob = bpy.data.objects.new(name, me)
     scene.collection.objects.link(ob)
     ob.location = o
@@ -380,12 +403,15 @@ for side, sgn in (("A", 1.0), ("B", -1.0)):
     for bd, nm, oy, parent, bevel in builders:
         bd.bm.transform(rot)
         parts.append(to_object(bd, f"{nm}_{side}", rot @ Vector((0, oy, 0)), parent, bevel=bevel))
-    ext = build_ext()
-    ext.bm.transform(rot)
-    parts.append(to_object(ext, f"Energy_Ext_{side}", rot @ Vector((0, TIP, 0)), half, bevel=0.0))
+    # 暴走で伸びる光の刃：白く熱い芯と、外の光の殻。親の空（原点が刃先）をゲームが刃の向きに伸ばす
+    ext_root = empty(f"Energy_Ext_{side}", rot @ Vector((0, TIP, 0)), half, 0.1)
+    for nm, w, th in (("Ext_Core", 0.026, 0.45), ("Ext_Aura", 0.075, 0.6)):
+        eb = energy_blade(w, th)
+        eb.bm.transform(rot)
+        parts.append(to_object(eb, f"{nm}_{side}", rot @ Vector((0, TIP, 0)), ext_root, bevel=0.0))
 
 bpy.context.view_layer.update()
-pts = [o.matrix_world @ v.co for o in parts if not o.name.startswith("Energy_Ext") for v in o.data.vertices]
+pts = [o.matrix_world @ v.co for o in parts if not o.name.startswith("Ext_") for v in o.data.vertices]
 print("BOUNDS", [round(min(p[i] for p in pts), 3) for i in range(3)], [round(max(p[i] for p in pts), 3) for i in range(3)])
 for o in parts:
     print("PART", o.name, len(o.data.polygons), o.parent.name, [m.name for m in o.data.materials])
@@ -425,7 +451,7 @@ if DO_RENDER:
     scene.cycles.use_denoising = True
     scene.render.resolution_x, scene.render.resolution_y = 1400, 640
     scene.view_settings.view_transform = "AgX"
-    exts = [o for o in parts if o.name.startswith("Energy_Ext")]
+    exts = [o for o in parts if o.name.startswith("Ext_")]
 
     def shoot(name, loc, target, lens=50):
         cam.location = loc

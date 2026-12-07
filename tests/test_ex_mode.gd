@@ -178,9 +178,9 @@ func test_sword_combo_in_sandbox() -> void:
 			var q: Quaternion = mech.skeleton.get_bone_pose_rotation(i)
 			if not (is_finite(q.x) and is_finite(q.y) and is_finite(q.z) and is_finite(q.w)):
 				ok = false
-	check(steps.size() == 3, "斬り上げ・後ろの刃の振り下ろし・風車回転の3段が出る（%s）" % str(steps.keys()))
+	check(steps.size() == 3, "回転斬り・回転連撃・水平斬りの3段が出る（%s）" % str(steps.keys()))
 	check(both_trails, "両刃の剣は前後どちらの刃にも軌跡が出る")
-	check(disc_seen, "風車回転で剣の回る面に光の円盤が出る")
+	check(disc_seen, "剣を回している間、剣の回る面に光の円盤が出る")
 	check(held, "3段目の後のスキの間は、手の運転を止める")
 	check(held_speed < 1.0, "スキの間は機体がほとんど動かない（%.2f m/s）" % held_speed)
 	check(hand_moved > 0.3, "剣を振ると右手が大きく動く（%.2f）" % hand_moved)
@@ -217,6 +217,8 @@ func test_sword_combo_in_sandbox() -> void:
 	# やり直すと最初に戻る
 	mech.reset_combo()
 	check(mech.combo.playing == -1 and not mech.locked() and mech.combo.next_step == 0, "やり直すと1段目に戻る")
+	check(sandbox._heavy_attack(0) and mech.combo.playing == Mech3DView.MechCombo.TORNADO, "止まっていれば強攻撃は竜巻")
+	mech.reset_combo()
 	sandbox._set_ex(0, false)
 	sandbox.queue_free()
 

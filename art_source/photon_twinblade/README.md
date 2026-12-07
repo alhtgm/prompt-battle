@@ -31,7 +31,7 @@ PHOTON EDGE（`art_source/photon_edge/`）と同じ作り（白銀の重ね装�
     - `Grip_Point_A`（片刃の剣として持つときの握る位置。真ん中から 0.17 m）
     - `Blade_Root_A` → `Blade_Core_A`（芯・装甲帯・重ね装甲・リブ・ボルト）、`Blade_Energy_A`（結晶・発光の筋・発光口）、`Blade_Edge_A`（外周の刃）
     - `Hilt_Root_A` → `Guard_A`（鍔・角・ピストン・排気口）、`Energy_Core_A`（鍔のコア）、`Handle_A`（継ぎ目・グリップ・首輪）
-    - `Energy_Ext_A`（暴走で伸びる光の刃。原点が刃先で、ゲームが刃の向きに伸ばす。長さ 0.62 m）
+    - `Energy_Ext_A`（暴走で伸びる光の刃の親の空。原点が刃先で、ゲームが刃の向きに伸ばす。長さ 0.85 m）→ `Ext_Core_A`（白く熱い芯）、`Ext_Aura_A`（外の光の殻）。どちらも UV 付きのなめらかなレンズ形で、ゲームが `fx_energy_blade.gdshader` を付ける
   - `Half_B`（後ろの半分。同じく `_B`）
 
 継ぎ目の真ん中の面（外れたときに見える面）には発光の材質 `M_Energy_Seam` を付けてあります。

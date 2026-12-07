@@ -5,7 +5,8 @@
 # R：運転中の機体を出る位置に戻す、Enter：やり直す、C：カメラ。武器は前の扇に相手が入ると自動で使う。
 # Shift+1：EXモード（見ている機体の見た目を人型メカ MECH_Vanguard に替える。物理の体と性能は同じ）。
 # F：EXモードで運転中なら、背中の羽根（ビット）を飛ばして相手をビームで攻撃する（見た目だけ。CPUの EX 機体は射程に入ると自動）。
-# J／左クリック：EXモードで運転中なら、剣で通常攻撃（縦切り → 横切り → 回転切りの3段。見た目だけで、3段目の後のスキの間は動けない。
+# J／左クリック：EXモードで運転中なら、剣で弱攻撃（回転斬り → 回転連撃 → 水平斬りの3段）。U／右クリック：強攻撃（竜巻、走りながらなら突き払い。
+# 弱攻撃の途中でも回転を打ち切って出る）。見た目だけで、水平斬りと竜巻の後のスキの間は動けない。
 # CPUの EX 機体は相手が近いと自動で振る）。
 extends Node3D
 
@@ -88,7 +89,7 @@ const GLOW_INTENSITY: float = 0.7
 const BIT_AUTO_RANGE: float = 16.0
 const BIT_HIT_SHAKE: float = 0.12
 ## 剣が届いたときの画面の揺れ（段ごと）と、CPU の EX 機体が剣を振り始める相手までの距離（m）
-const SWORD_HIT_SHAKE: Array[float] = [0.2, 0.2, 0.4]
+const SWORD_HIT_SHAKE: Array[float] = [0.12, 0.12, 0.35, 0.3, 0.3]
 const SWORD_AUTO_RANGE: float = 4.2
 ## EXモードの暴走：画面の揺れ（咆哮・剣が割れる・双剣が当たる・オーバーヒート）と、自動で双剣を振り始める距離（m）
 const BERSERK_SHAKE: Dictionary = {"roar": 0.25, "split": 0.45, "overheat": 0.2}
@@ -216,6 +217,8 @@ func _process(delta: float) -> void:
 		_launch_bits(_followed)
 	if _pressed(KEY_J):
 		_attack(_followed)
+	if _pressed(KEY_U):
+		_heavy_attack(_followed)
 	# 暴走のコマンド（4→5→4→5）
 	var key_4: bool = _pressed(KEY_4)
 	var key_5: bool = _pressed(KEY_5)
@@ -250,6 +253,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	# 左クリックで剣を振る（マウスのモードでカーソルを閉じ込める最初のクリックは除く）
 	if event is InputEventMouseButton and (event as InputEventMouseButton).pressed 			and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT 			and (_cam_mode != CAM_MOUSE or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED):
 		_attack(_followed)
+		return
+	# 右クリックで強攻撃
+	if event is InputEventMouseButton and (event as InputEventMouseButton).pressed and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_RIGHT:
+		_heavy_attack(_followed)
 		return
 	if _cam_mode != CAM_MOUSE:
 		return
@@ -352,6 +359,13 @@ func _attack(i: int) -> bool:
 	if world.over or i != input.robot_index or not _ex[i] or mech_views[i] == null:
 		return false
 	return mech_views[i].attack()
+
+
+## 手で運転している EX 機体 i に、剣の強攻撃を出させる。出せたら true
+func _heavy_attack(i: int) -> bool:
+	if world.over or i != input.robot_index or not _ex[i] or mech_views[i] == null:
+		return false
+	return mech_views[i].heavy_attack()
 
 
 ## CPU が動かしている EX 機体は、相手が近くて前にいれば剣を振り続ける（3段つながる）
@@ -467,7 +481,7 @@ func _update_hud() -> void:
 		if mv.berserk.raging():
 			lines.append("双剣で連撃（%s）　制御不能！" % mv.twin.status_text())
 		else:
-			lines.append("J／左クリック 剣で3段攻撃（%s）" % mv.combo.status_text())
+			lines.append("J／左クリック 回転連撃　U／右クリック 強攻撃（竜巻・走りながら突き払い）（%s）" % mv.combo.status_text())
 		lines.append("4→5→4→5 暴走モード（%s）" % mv.berserk.status_text())
 	lines.append("")
 	for i: int in world.robots.size():
