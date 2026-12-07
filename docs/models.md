@@ -82,3 +82,23 @@ assets/models/parts/weapon_spike.glb
 
 - 自動テスト：`tests/test_part_models.gd`（テストの中で小さな `.glb` を作って、読み込み・目印・大きさ・材質・箱への戻りを確かめる）
 - 見た目：ゲームを起動してバトルを見る。モデルが使われないときは、出力に「モデルを読めない」と出ていないか、`parts.json` の名前と合っているかを見る
+
+## 人型でない機体：胴体と足回り（assets/models/chassis/）
+
+胴体と足回り（移動の仕方）を別々のモデルにして、自由に組み合わせられるようにしたもの。まだゲームのデータ（`data/parts.json`）にもコードにも組み込んでいない（見た目のモデルだけ）。組み合わせの見本は `art_source/chassis/preview_combinations.png`。
+
+- 胴体：`body_brick`（箱型の装甲）、`body_disc`（円盤）、`body_wedge`（三角の楔）、`body_dome`（ドーム）
+- 足回り：`loco_wheel`（タイヤ）、`loco_track`（キャタピラー）、`loco_leg`（4本脚。蟻型の脚の部品を流用）、`loco_hover`（ホバー）
+
+胴体のモデル（前は +x、上は +y、右は +z。底が y=0）：
+- `body`：胴体の形
+- `weapon_0`〜`weapon_2`：武器の付け根（前の左右と、上の前寄り）。`skill_0`〜`skill_1`：スキルの付け根（上の後ろ寄り）。`lamp_0`〜`lamp_1`：前のライト
+- `drive_0`〜`drive_3`：足回りの付け根（後ろ左、後ろ右、前左、前右）。底の横の縁にある
+
+足回りのモデル：
+- `ride`：その足回りに載せたときの胴体の底の高さ（`ride.position.y`）。胴体をこの高さに置く
+- `unit_corner`：`drive_N` のそれぞれに1つずつ置く（タイヤ、脚、ホバー）
+- `unit_side`：左右に1つずつ置く（キャタピラー）。長さ 1（x）で作ってあるので、後ろと前の `drive_N` の間の長さ＋0.9 に x だけ伸ばし、その真ん中に置く
+- どちらも右側（+z）向けに作ってあり、左側（drive_0 と drive_2）には y 軸で 180° 回して置く。部品の位置は付け根の目印からの相対
+
+作り方：Spark の Hunyuan3D で形と色（`paint_hq.py`）→ Blender で法線を焼く（`bake_blender.py`）→ `art_source/chassis/chassis_build_blender.py` で向き・大きさ・目印をそろえ、色を蟻型の平均に寄せ、金属らしさを 0.2 にする（Compatibility で黒くつぶれないように）。確かめるテストは `tests/test_chassis_models.gd`。
