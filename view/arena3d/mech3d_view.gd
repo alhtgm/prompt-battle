@@ -132,6 +132,13 @@ const THRUSTER_POS := Vector3(0.22, -0.1, -0.5)
 const THRUSTER_LENGTH: float = 1.5
 const THRUSTER_RADIUS: float = 0.13
 const THRUSTER_DOWN_DEG: float = 12.0
+## 装甲・関節・羽根のシアンの発光：ゆっくり脈打つ（周期 秒、明るさの揺れ幅）。ブーストと攻撃の間は強く光り、当たった瞬間はもう一段光る
+const GLOW_PERIOD: float = 2.4
+const GLOW_PULSE: float = 0.22
+const GLOW_SURGE: float = 0.9
+const GLOW_HIT: float = 1.2
+const GLOW_RISE: float = 10.0
+const GLOW_FALL: float = 3.0
 
 ## 剣が相手のいる向きを通った（段の番号）。画面が届くかを確かめて、当たりの演出を返す
 signal swing_hit(step: int)
@@ -189,6 +196,11 @@ var _foot_adj_want: Array[float] = [0.0, 0.0]
 var _time: float = 0.0
 var _thrusters: Array[ThrusterFx] = []
 var _was_boosting: bool = false
+## 発光の材質ともとの強さ（刀身は blade_trail.gd が受け持つので入れない）
+var _glow_mats: Array[BaseMaterial3D] = []
+var _glow_base: Array[float] = []
+var _surge: float = 0.0
+var _hit_flash: float = 0.0
 ## 剣を持つ向き（骨の休みの姿勢での、握りの向き。モデルの座標）
 var _grip_rest: Basis = Basis.IDENTITY
 ## いま見せている上半身の姿勢、攻撃の段を振り始めたときの姿勢、前の刻みで振っていた段
@@ -235,6 +247,7 @@ func setup(target: RobotBody, follow_view: Node3D = null) -> void:
 	add_child(trail)
 	trail.setup(weapon)
 	trail.collect_blade_glow()
+	_collect_glow(toned)
 	for t: ThrusterFx in _thrusters:
 		t.kit = trail.kit
 	_cur = MechMoves.stance().copy()
@@ -256,6 +269,7 @@ func locked() -> bool:
 ## 剣が相手に届いたとき（画面が swing_hit を受けて、届くと決めたら呼ぶ）。振りを一瞬止め、当たった所を光らせる
 func confirm_hit(step: int, pos: Vector3) -> void:
 	combo.hitstop(HITSTOP_SEC[clampi(step, 0, HITSTOP_SEC.size() - 1)])
+	_hit_flash = 1.0
 	if trail != null:
 		var out: Vector3 = pos - body.global_position if is_instance_valid(body) else Vector3.UP
 		out.y = 0.0
@@ -342,6 +356,37 @@ func _process(delta: float) -> void:
 		if boosting and not _was_boosting and visible:
 			t.ignite()
 	_was_boosting = boosting
+	_update_glow(delta)
+
+
+## 写した材質のうち発光するもの（刀身を除く）を集める
+func _collect_glow(toned: Dictionary) -> void:
+	_glow_mats.clear()
+	_glow_base.clear()
+	for m: Variant in toned.values():
+		var bm := m as BaseMaterial3D
+		if bm == null or not bm.emission_enabled or trail._blade_mats.has(bm):
+			continue
+		_glow_mats.append(bm)
+		_glow_base.append(bm.emission_energy_multiplier)
+
+
+## 発光を脈打たせ、ブースト・攻撃の間と当たった瞬間は強める
+func _update_glow(delta: float) -> void:
+	var want: float = 1.0 if boosting or combo.playing >= 0 else 0.0
+	_surge = lerpf(_surge, want, 1.0 - exp(-(GLOW_RISE if want > _surge else GLOW_FALL) * delta))
+	_hit_flash = maxf(0.0, _hit_flash - delta * 4.0)
+	var pulse: float = 1.0 + GLOW_PULSE * sin(_time * TAU / GLOW_PERIOD)
+	var k: float = pulse + GLOW_SURGE * _surge + GLOW_HIT * _hit_flash
+	for i: int in _glow_mats.size():
+		_glow_mats[i].emission_energy_multiplier = _glow_base[i] * k
+
+
+## 今の発光の倍率（テスト用）
+func glow_level() -> float:
+	if _glow_mats.is_empty() or _glow_base[0] <= 0.0:
+		return 0.0
+	return _glow_mats[0].emission_energy_multiplier / _glow_base[0]
 
 
 ## 攻撃していないときの姿勢：構え → 速く走ると剣を腰へ下げる → ブーストで後ろへ引く

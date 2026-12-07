@@ -189,12 +189,17 @@ func test_sword_combo_in_sandbox() -> void:
 	for t in mech._thrusters:
 		on = on and t.level > 0.8 and t._plume.visible
 	check(on, "ブーストすると噴射の炎が出る")
+	check(not mech._glow_mats.is_empty(), "装甲・関節の発光の材質を集める（刀身は除く）")
+	var glow_boost: float = mech.glow_level()
 	for k: int in 400:
 		await tree.process_frame
 		if not mech.boosting:
 			break
 	for k: int in 60:
 		await tree.process_frame
+	var glow_rest: float = mech.glow_level()
+	check(glow_boost > glow_rest + 0.3, "ブースト中は発光が強まる（%.2f → %.2f）" % [glow_rest, glow_boost])
+	check(glow_rest > 0.5 and glow_rest < 1.5, "ふだんの発光は脈打つ程度（%.2f）" % glow_rest)
 	var off: bool = true
 	for t in mech._thrusters:
 		off = off and not t._plume.visible
