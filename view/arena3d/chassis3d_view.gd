@@ -14,6 +14,8 @@ var _phase: float = 0.0
 var _time: float = 0.0
 ## 車輪の半径（モデルの大きさから測る。回す角度＝進んだ距離÷半径）
 var _wheel_radius: float = 0.4
+## 胴体のスキルの付け根（このノードから見た位置。ブースターを載せる）
+var skill_marks: Array[Vector3] = []
 
 
 ## data/chassis3d.json を読む。読めなければ空
@@ -48,6 +50,7 @@ func build(data: Dictionary, body_id: String, loco_id: String, length: float, gr
 			loco.free()
 		return false
 	var drives: Array[Transform3D] = PartModels.mounts(body, "drive_")
+	var skills: Array[Transform3D] = PartModels.mounts(body, PartModels.MOUNT_SKILL)
 	var ride_node: Node = loco.find_child("ride", true, false)
 	var unit: Node3D = null
 	for c: Node in loco.get_children():
@@ -70,6 +73,8 @@ func build(data: Dictionary, body_id: String, loco_id: String, length: float, gr
 	body.position = Vector3(0, ride, 0)
 	rig.add_child(body)
 	PartModels.roughen(body, color)
+	for m: Transform3D in skills:
+		skill_marks.append(rig.transform * (body.transform * m.origin))
 
 	var places: Array = []  # [付け根の位置, 左側か, x の伸ばし]
 	if side:

@@ -7,6 +7,13 @@ const RobotBody := preload("res://battle3d/robot_body.gd")
 const AntLegs := preload("res://view/arena3d/ant_legs.gd")
 const PartModels := preload("res://view/arena/part_models.gd")
 const Chassis3DView := preload("res://view/arena3d/chassis3d_view.gd")
+const BoostFlameView := preload("res://view/arena3d/boost_flame_view.gd")
+
+## ブースターのモデル（後ろ向きの噴射口 nozzle_N の目印つき。前は +x）。なければ円柱で仮に組む
+const BOOSTER_MODEL: String = "res://assets/models/chassis/booster.glb"
+## ブースターの長さ（機体の当たり判定の箱の長さに対する割合）と、噴射口の半径（ブースターの長さに対する割合）
+const BOOSTER_LENGTH_RATIO: float = 0.5
+const NOZZLE_RADIUS_RATIO: float = 0.16
 
 ## 蟻型の胴体のモデル。前は +x、上は +y。"body" が胴体、leg_N が脚の付け根の目印、weapon_N が銃の付け根の目印
 const MODEL_PATH: String = "res://assets/models/parts/frame_spider.glb"
@@ -24,7 +31,6 @@ const LAMP := Color(0.85, 0.12, 0.1)
 const LIFTER_COLOR := Color(0.75, 0.6, 0.15)
 const LAUNCHER_COLOR := Color(0.35, 0.37, 0.4)
 const BOOSTER_COLOR := Color(0.25, 0.25, 0.27)
-const BOOST_FLAME_COLOR := Color(1.0, 0.6, 0.2)
 
 var body: RobotBody
 var legs: AntLegs
@@ -34,7 +40,7 @@ var chassis: Chassis3DView
 var _weapon_marks: Node3D
 ## スキルの印を入れる入れ物と、ブースターの炎（使っている間だけ見せる）
 var _skill_marks: Node3D
-var _boost_flames: Array[MeshInstance3D] = []
+var _boost_flames: Array[BoostFlameView] = []
 ## ブースターが効いているか（画面が毎フレーム入れる）
 var boosting: bool = false
 var _prev: Transform3D
@@ -167,32 +173,54 @@ func set_weapons(ids: Array) -> void:
 				mt.reparent(_weapon_marks, false)
 
 
-## 付けているスキル（parts.json のスキルのID）の印を作り直す。ブースターは後ろの噴射口2つと、使っている間の炎
+## 付けているスキル（parts.json のスキルのID）の印を作り直す。ブースターは後ろ向きのジェット（モデル）と、使っている間の噴射
 func set_skills(ids: Array) -> void:
 	for c: Node in _skill_marks.get_children():
 		c.queue_free()
 	_boost_flames.clear()
-	var size: Vector3 = body.size
 	if not ids.has("skill_booster"):
 		return
-	for sz: float in [-1.0, 1.0]:
-		var nozzle := CylinderMesh.new()
-		nozzle.top_radius = 0.14
-		nozzle.bottom_radius = 0.18
-		nozzle.height = 0.35
-		var mn := _add(nozzle, Vector3(-size.x * 0.5 - 0.12, size.y * 0.1, sz * size.z * 0.25), BOOSTER_COLOR)
-		mn.rotation = Vector3(0, 0, PI * 0.5)  # 後ろ（-x）へ向ける
-		mn.reparent(_skill_marks, false)
-		var flame := SphereMesh.new()
-		flame.radius = 0.22
-		flame.height = 0.6
-		var mf := _add(flame, Vector3(-size.x * 0.5 - 0.5, size.y * 0.1, sz * size.z * 0.25), BOOST_FLAME_COLOR)
-		mf.rotation = Vector3(0, 0, PI * 0.5)
-		var m := mf.material_override as StandardMaterial3D
-		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mf.visible = false
-		mf.reparent(_skill_marks, false)
-		_boost_flames.append(mf)
+	var size: Vector3 = body.size
+	# 置く場所：人型でない機体は胴体のスキルの付け根（上の後ろ寄り）、蟻型は腹の上の後ろ
+	var base: Vector3 = Vector3(-size.x * 0.32, size.y * 0.5, 0)
+	if chassis != null and not chassis.skill_marks.is_empty():
+		base = chassis.skill_marks[0]
+	var length: float = size.x * BOOSTER_LENGTH_RATIO
+	var holder := Node3D.new()
+	holder.position = base
+	_skill_marks.add_child(holder)
+	var nozzles: Array[Vector3] = []
+	var model: Node3D = PartModels.instantiate(BOOSTER_MODEL)
+	if model != null:
+		var box: AABB = PartModels.bounds(model)
+		var s: float = length / maxf(box.size.x, 0.001)
+		var marks: Array[Transform3D] = PartModels.mounts(model, "nozzle_")
+		# 底を付け根に合わせ、前後の真ん中を付け根に置く
+		var off := Vector3(-box.get_center().x, -box.position.y, -box.get_center().z)
+		model.scale = Vector3.ONE * s
+		model.position = off * s
+		PartModels.roughen(model, Color(0, 0, 0, 0))
+		holder.add_child(model)
+		for m: Transform3D in marks:
+			nozzles.append((m.origin + off) * s)
+	if nozzles.is_empty():
+		# モデルがないとき：後ろ向きの噴射口2つを円柱で仮に組む
+		for sz: float in [-1.0, 1.0]:
+			var nozzle := CylinderMesh.new()
+			nozzle.top_radius = length * NOZZLE_RADIUS_RATIO * 0.8
+			nozzle.bottom_radius = length * NOZZLE_RADIUS_RATIO
+			nozzle.height = length * 0.6
+			var mn := _add(nozzle, base + Vector3(-length * 0.2, length * 0.18, sz * length * 0.25), BOOSTER_COLOR)
+			mn.rotation = Vector3(0, 0, PI * 0.5)
+			mn.reparent(holder, false)
+			mn.position = Vector3(-length * 0.2, length * 0.18, sz * length * 0.25)
+			nozzles.append(Vector3(-length * 0.5, length * 0.18, sz * length * 0.25))
+	for k: int in nozzles.size():
+		var fl := BoostFlameView.new()
+		fl.position = nozzles[k]
+		holder.add_child(fl)
+		fl.setup(length * NOZZLE_RADIUS_RATIO, float(k) * 1.7)
+		_boost_flames.append(fl)
 
 
 func _physics_process(_delta: float) -> void:
@@ -211,10 +239,8 @@ func _process(delta: float) -> void:
 	global_transform = _prev.interpolate_with(_curr, t)
 	if chassis != null:
 		chassis.animate(body.linear_velocity.dot(body.global_transform.basis.x), delta)
-	for fl: MeshInstance3D in _boost_flames:
-		fl.visible = boosting
-		if boosting:
-			fl.scale = Vector3.ONE * (0.8 + 0.4 * absf(sin(float(Time.get_ticks_msec()) * 0.05)))
+	for fl: BoostFlameView in _boost_flames:
+		fl.active = boosting
 
 
 func _box(size: Vector3, pos: Vector3, color: Color) -> MeshInstance3D:

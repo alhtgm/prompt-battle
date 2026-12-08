@@ -14,6 +14,7 @@ const StageView := preload("res://view/arena3d/stage_view.gd")
 const Robot3DView := preload("res://view/arena3d/robot3d_view.gd")
 const RobotRules := preload("res://battle3d/robot_rules.gd")
 const Weapon3DFxView := preload("res://view/arena3d/weapon3d_fx_view.gd")
+const SpeedLinesView := preload("res://view/arena3d/speed_lines_view.gd")
 const MockBrain := preload("res://agent/mock_brain.gd")
 const Rng := preload("res://core/rng.gd")
 
@@ -36,6 +37,10 @@ const INTENT_TEXT: Dictionary = {
 	"charge": "突撃", "flank": "回り込み", "keep_distance": "距離をとる", "retreat": "下がる", "push_to_pit": "穴へ押し込む",
 	"go_repair": "回復へ", "circle": "周回", "hold": "待つ", "take_high": "高台を取る",
 }
+## カメラの視野角（度）と、見ている機体がブーストしている間に広げる分、広がる・戻る速さ（1秒あたりの割合）
+const FOV_BASE: float = 60.0
+const FOV_BOOST_ADD: float = 9.0
+const FOV_FOLLOW: float = 6.0
 ## 体当たりの画面の揺れ（強さ 1 のときの幅 m）と、収まる速さ（1秒あたり）
 const SHAKE_MAX: float = 0.35
 const SHAKE_DECAY: float = 4.0
@@ -86,6 +91,8 @@ var robot_views: Array[Robot3DView] = []
 var robot_view: Robot3DView
 var camera: Camera3D
 var hud: Label
+## ブースト中に画面の縁へ流れる風の線
+var speed_lines: SpeedLinesView
 var input: ManualInput
 var _chase: bool = true
 var _keys_down: Dictionary = {}
@@ -139,14 +146,17 @@ func _ready() -> void:
 
 	_add_lights()
 	camera = Camera3D.new()
-	camera.fov = 60.0
+	camera.fov = FOV_BASE
 	add_child(camera)
 	_face_camera_to(_followed)
 	camera.global_position = _overview_pos()
 	camera.look_at(Vector3.ZERO)
 	_apply_cam_mode()
 
+	speed_lines = SpeedLinesView.new()
+	add_child(speed_lines)
 	var layer := CanvasLayer.new()
+	layer.layer = 1  # 風の線より上に計器の文字を出す
 	add_child(layer)
 	hud = Label.new()
 	hud.position = Vector2(12, 8)
@@ -203,6 +213,11 @@ func _process(delta: float) -> void:
 	_read_log()
 	for i: int in robot_views.size():
 		robot_views[i].boosting = world.skills.boosting(i)
+	# 見ている機体がブースト中なら、風の線を出し、視野を少し広げて速さを感じさせる
+	var boost_now: bool = world.skills.boosting(_followed)
+	speed_lines.active = boost_now
+	var want_fov: float = FOV_BASE + (FOV_BOOST_ADD if boost_now else 0.0)
+	camera.fov = lerpf(camera.fov, want_fov, minf(1.0, FOV_FOLLOW * delta))
 	_shake = maxf(0.0, _shake - SHAKE_DECAY * delta)
 	_update_camera(delta)
 	_update_hud()
