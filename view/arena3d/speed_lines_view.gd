@@ -1,4 +1,5 @@
 # 3D試走場の、風を切る演出（画面全体）。ブースト中だけ、画面の縁から外へ向かって白い線が流れ、縁が少し暗くなる。
+# 縁ほど景色が中心から外へ流れるようにぶれ（放射状のぼかし）、赤と青が少しずれる（色ずれ）。
 # 試合の状態は読まず、試走場が毎フレーム active を入れるだけ。線は画面のシェーダーで描く（Compatibility でも動く）。
 extends CanvasLayer
 
@@ -8,6 +9,7 @@ const RAMP_OFF: float = 3.0
 
 const SHADER_CODE: String = """
 shader_type canvas_item;
+uniform sampler2D screen : hint_screen_texture, filter_linear;
 uniform float intensity : hint_range(0.0, 1.0) = 0.0;
 uniform float time_s = 0.0;
 uniform float aspect = 1.777;
@@ -15,12 +17,28 @@ uniform float aspect = 1.777;
 uniform float lines = 110.0;
 uniform float speed = 2.4;
 uniform float inner = 0.32;
+// 縁でのぶれの長さ（中心へ向かって何割まで引きのばすか）と、色ずれの幅
+uniform float blur = 0.06;
+uniform float aberration = 0.008;
 
 float hash(float n) { return fract(sin(n * 91.345) * 47453.5453); }
 
 void fragment() {
-	vec2 p = (UV - 0.5) * vec2(aspect, 1.0);
+	vec2 c = SCREEN_UV - 0.5;
+	vec2 p = c * vec2(aspect, 1.0);
 	float r = length(p);
+	// 放射状のぼかしと色ずれ：中心から離れるほど強く。赤は外寄り、青は内寄りから取る
+	float k = smoothstep(0.12, 0.85, r) * intensity;
+	vec3 col = vec3(0.0);
+	const int N = 6;
+	for (int i = 0; i < N; i++) {
+		float s = 1.0 - blur * k * float(i) / float(N - 1);
+		float ab = aberration * k;
+		col.r += texture(screen, 0.5 + c * (s + ab)).r;
+		col.g += texture(screen, 0.5 + c * s).g;
+		col.b += texture(screen, 0.5 + c * (s - ab)).b;
+	}
+	col /= float(N);
 	float a = atan(p.y, p.x) / 6.28318 + 0.5;
 	float cell = floor(a * lines);
 	float h = hash(cell);
@@ -36,9 +54,8 @@ void fragment() {
 	float line_a = thin * streak * on * edge * intensity * 0.55;
 	// 縁を少し暗くして、中心に目を寄せる
 	float vig = smoothstep(0.45, 1.0, r) * intensity * 0.35;
-	// 白い線と黒い縁を1枚に重ねる（色は線の割合だけ白、濃さは両方の合計）
-	float white = line_a / max(line_a + vig, 0.0001);
-	COLOR = vec4(vec3(white), clamp(line_a + vig, 0.0, 1.0));
+	col = mix(col, vec3(1.0), line_a) * (1.0 - vig);
+	COLOR = vec4(col, 1.0);
 }
 """
 

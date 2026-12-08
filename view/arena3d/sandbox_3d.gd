@@ -44,6 +44,13 @@ const FOV_FOLLOW: float = 6.0
 ## 体当たりの画面の揺れ（強さ 1 のときの幅 m）と、収まる速さ（1秒あたり）
 const SHAKE_MAX: float = 0.35
 const SHAKE_DECAY: float = 4.0
+## ブーストの始まりの画面の揺れ（強さ）と、噴射中ずっと続く細かい揺れ
+const SHAKE_IGNITE: float = 0.35
+const SHAKE_BOOST: float = 0.06
+## 光のにじみ：強さ、にじみ始める明るさ、使うぼかしの段（大きいほど広くにじむ）
+const GLOW_INTENSITY: float = 0.9
+const GLOW_THRESHOLD: float = 0.92
+const GLOW_LEVELS: Array[int] = [1, 2, 3, 4]
 ## 画面に出す出来事の行数
 const LOG_LINES: int = 5
 ## 追いかけるカメラ：機体の後ろ・上への距離と、追いつく速さ（1秒あたり）。カメラの向きは機体に合わせて回さず、Q/E で回す
@@ -97,6 +104,8 @@ var input: ManualInput
 var _chase: bool = true
 var _keys_down: Dictionary = {}
 var _shake: float = 0.0
+## 前のフレームに、見ている機体がブースト中だったか（点火の瞬間を見分ける）
+var _was_boosting: bool = false
 var _log_read: int = 0
 var _lines: Array[String] = []
 ## 2体ともCPUにして見ているか。カメラが追う機体の番号
@@ -215,6 +224,10 @@ func _process(delta: float) -> void:
 		robot_views[i].boosting = world.skills.boosting(i)
 	# 見ている機体がブースト中なら、風の線を出し、視野を少し広げて速さを感じさせる
 	var boost_now: bool = world.skills.boosting(_followed)
+	if boost_now:
+		# 点火の瞬間に大きく、噴射中は細かく揺らす
+		_shake = maxf(_shake, SHAKE_BOOST if _was_boosting else SHAKE_IGNITE)
+	_was_boosting = boost_now
 	speed_lines.active = boost_now
 	var want_fov: float = FOV_BASE + (FOV_BOOST_ADD if boost_now else 0.0)
 	camera.fov = lerpf(camera.fov, want_fov, minf(1.0, FOV_FOLLOW * delta))
@@ -454,6 +467,15 @@ func _add_lights() -> void:
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.55, 0.58, 0.65)
 	env.ambient_light_energy = 0.6
+	# 光のにじみ：とても明るい所（ブーストの炎・火花）だけが周りに光を漏らす。Compatibility でも使える
+	env.glow_enabled = true
+	env.glow_intensity = GLOW_INTENSITY
+	env.glow_strength = 1.0
+	env.glow_bloom = 0.0
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
+	env.glow_hdr_threshold = GLOW_THRESHOLD
+	for lv: int in 7:
+		env.set_glow_level(lv, 1.0 if lv in GLOW_LEVELS else 0.0)
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)

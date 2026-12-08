@@ -19,6 +19,10 @@ func test_flame_turns_on_and_off() -> void:
 	f.setup(0.2)
 	check(f.power == 0.0, "はじめは消えている")
 	f.active = true
+	# process_frame はノードの _process より先に来るので、2回待つと1回分進んでいる
+	await _tree().process_frame
+	await _tree().process_frame
+	check(f.flash > 0.8, "点火した瞬間は強く光る（%.2f）" % f.flash)
 	for k: int in 20:
 		await _tree().process_frame
 	check(f.power > 0.99, "ブースト中はすぐ全開になる（%.2f）" % f.power)
@@ -28,11 +32,18 @@ func test_flame_turns_on_and_off() -> void:
 			visible_meshes += 1
 			check((c as MeshInstance3D).transform.basis.determinant() != 0.0 and (c as Node3D).position.is_finite(),
 				"炎の形の数値が壊れない")
-	check(visible_meshes >= 3, "芯・外側の炎と噴射口の光が見える（%d）" % visible_meshes)
+	check(visible_meshes >= 4, "芯・外側の炎、陽炎、噴射口の光が見える（%d）" % visible_meshes)
+	check(f._light.visible and f._light.light_energy > 0.0, "噴射中は炎が周りを照らす")
+	for mi: MeshInstance3D in [f._core, f._outer, f._haze]:
+		var sm := mi.material_override as ShaderMaterial
+		check(sm != null and sm.shader != null and float(sm.get_shader_parameter("power")) > 0.99,
+			"炎・陽炎のシェーダーに今の強さが渡る")
+	check(f.flash < 0.8, "点火の光はすぐ弱まる（%.2f）" % f.flash)
 	f.active = false
 	for k: int in 60:
 		await _tree().process_frame
 	check(f.power < 0.01, "止めると消える（%.2f）" % f.power)
+	check(not f._light.visible, "止めると光も消える")
 	f.queue_free()
 
 

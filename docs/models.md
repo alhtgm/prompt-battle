@@ -105,4 +105,4 @@ assets/models/parts/weapon_spike.glb
 
 ### ブースター（assets/models/chassis/booster.glb）
 
-2本のジェットを並べたブースター。前は +x、底が y=0、長さ 1。`nozzle_0`（左）・`nozzle_1`（右）が後ろ向きの噴射口の中心。3D試走場ではスキルの付け根（`skill_0`、蟻型は腹の上の後ろ）に、機体の長さの半分の大きさで載せる（`view/arena3d/robot3d_view.gd`）。噴射の見た目は `view/arena3d/boost_flame_view.gd`（芯と外側の炎・衝撃波の節・噴射口の光・熱気・火の粉）、ブースト中の画面の風の線は `view/arena3d/speed_lines_view.gd`。作り方は `art_source/chassis/booster_build_blender.py`（プロンプトは `booster_prompts.json` の booster、4枚目の種 s3 を使用）。
+2本のジェットを並べたブースター。前は +x、底が y=0、長さ 1。`nozzle_0`（左）・`nozzle_1`（右）が後ろ向きの噴射口の中心。3D試走場ではスキルの付け根（`skill_0`、蟻型は腹の上の後ろ）に、機体の長さの半分の大きさで載せる（`view/arena3d/robot3d_view.gd`）。噴射の見た目は `view/arena3d/boost_flame_view.gd`（雑音を流すシェーダーの炎＝青白い芯と衝撃波の節・橙から赤へ透ける外側、後ろの景色が揺れる陽炎、噴射口の光、周りを照らす光と点火の瞬間の閃光、熱気、火の粉）、ブースト中の画面の風の線・放射状のぶれ・色ずれは `view/arena3d/speed_lines_view.gd`。炎の芯は明るさが 1 を超える色で、試走場の環境の光のにじみ（glow。Compatibility でも使える）で光が溢れる。作り方は `art_source/chassis/booster_build_blender.py`（プロンプトは `booster_prompts.json` の booster、4枚目の種 s3 を使用）。
