@@ -61,3 +61,25 @@ func _check_metallic(n: Node, id: String) -> void:
 					"%s の金属らしさが %.2f 以下（%.2f）" % [id, METALLIC_MAX, (mat as BaseMaterial3D).metallic])
 	for c: Node in n.get_children():
 		_check_metallic(c, id)
+
+
+## data/chassis3d.json の胴体×足回りを全部組めて、下の端が地面に届き、動かしても数値が壊れない
+func test_all_combinations_build() -> void:
+	var Chassis3DView: GDScript = load("res://view/arena3d/chassis3d_view.gd")
+	var data: Dictionary = Chassis3DView.load_data()
+	var bodies: Array = data.get("bodies", [])
+	var locos: Array = data.get("locos", [])
+	check_eq(bodies.size(), BODIES.size(), "chassis3d.json の胴体が %d 種" % BODIES.size())
+	check_eq(locos.size(), LOCOS.size(), "chassis3d.json の足回りが %d 種" % LOCOS.size())
+	for b: Dictionary in bodies:
+		for l: Dictionary in locos:
+			var v: Node3D = Chassis3DView.new()
+			var tag: String = "%s＋%s" % [b["id"], l["id"]]
+			check(v.build(data, str(b["id"]), str(l["id"]), 2.5, -0.9, Color.RED), "%s を組める" % tag)
+			var box: AABB = PartModels.bounds(v)
+			check(absf(box.position.y + 0.9) < 0.15, "%s の下の端が地面の近く（%.3f）" % [tag, box.position.y])
+			for k: int in 30:
+				v.animate(3.0, 1.0 / 60.0)
+			var after: AABB = PartModels.bounds(v)
+			check(after.size.is_finite() and after.size.length() < 10.0, "%s を動かしても大きさが壊れない" % tag)
+			v.free()

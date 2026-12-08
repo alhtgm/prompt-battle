@@ -169,6 +169,9 @@ func test_ant_legs_walk_with_tripod_gait() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	var sandbox: Node3D = (load("res://view/arena3d/sandbox_3d.tscn") as PackedScene).instantiate()
 	tree.root.add_child(sandbox)
+	# 赤を蟻型にする（試走場は人型でない機体で始まることがある）
+	sandbox._body_pick[0] = -1
+	sandbox._build_view(0)
 	# ふつうに歩くときの脚を見るので、武器とブースターは外す（ブーストの速さでは脚が置き直しになる）
 	for i: int in 2:
 		sandbox._booster[i] = false
@@ -197,6 +200,7 @@ func test_ant_legs_walk_with_tripod_gait() -> void:
 	for i: int in 6:
 		var f: Vector3 = legs._foot[i]
 		check(f.distance_to(body.global_position) < 3.5 and is_finite(f.y), "脚先が体の近くにある（脚 %d）" % i)
+	sandbox._body_pick[0] = 0  # 選んだ胴体は static で残るので、はじめの値に戻す
 	sandbox.queue_free()
 
 

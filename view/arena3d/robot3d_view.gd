@@ -1,11 +1,12 @@
 # 3D物理の実験の機体の見た目（蟻型の6本脚の戦車）。胴体は frame_spider.glb の "body" を使い、なければ箱や円柱で仮に組む。
-# 物理の体の位置と向きを読んで写すだけ。
+# 物理の体の位置と向きを読んで写すだけ。胴体と足回りの ID を渡すと、蟻型の代わりに chassis3d_view.gd で組む（見た目だけ）。
 # 物理は1秒に60回、描画はそれより速いことがあるので、前後2回の刻みの間をなめらかにつなぐ。脚は ant_legs.gd が歩かせる。
 extends Node3D
 
 const RobotBody := preload("res://battle3d/robot_body.gd")
 const AntLegs := preload("res://view/arena3d/ant_legs.gd")
 const PartModels := preload("res://view/arena/part_models.gd")
+const Chassis3DView := preload("res://view/arena3d/chassis3d_view.gd")
 
 ## 蟻型の胴体のモデル。前は +x、上は +y。"body" が胴体、leg_N が脚の付け根の目印、weapon_N が銃の付け根の目印
 const MODEL_PATH: String = "res://assets/models/parts/frame_spider.glb"
@@ -27,6 +28,8 @@ const BOOST_FLAME_COLOR := Color(1.0, 0.6, 0.2)
 
 var body: RobotBody
 var legs: AntLegs
+## 人型でない機体の見た目（胴体と足回りを選んだときだけ。蟻型のときは null）
+var chassis: Chassis3DView
 ## 武器の印を入れる入れ物（付け替えたら作り直す）
 var _weapon_marks: Node3D
 ## スキルの印を入れる入れ物と、ブースターの炎（使っている間だけ見せる）
@@ -38,11 +41,24 @@ var _prev: Transform3D
 var _curr: Transform3D
 
 
-func setup(target: RobotBody, color: Color) -> void:
+## body_id・loco_id（data/chassis3d.json の ID）を両方渡すと、その組み合わせで組む。空か組めなければ蟻型
+func setup(target: RobotBody, color: Color, body_id: String = "", loco_id: String = "") -> void:
 	body = target
-	var hips: Array[Vector3] = _build_from_model(color)
-	if hips.is_empty():
-		_build_body(color)
+	var hips: Array[Vector3] = []
+	var use_chassis: bool = false
+	if not body_id.is_empty() and not loco_id.is_empty():
+		var data: Dictionary = Chassis3DView.load_data()
+		chassis = Chassis3DView.new()
+		add_child(chassis)
+		var length: float = body.size.x * float(data.get("length_ratio", 1.0))
+		use_chassis = chassis.build(data, body_id, loco_id, length, -body.rest_height(), color)
+		if not use_chassis:
+			chassis.queue_free()
+			chassis = null
+	if not use_chassis:
+		hips = _build_from_model(color)
+		if hips.is_empty():
+			_build_body(color)
 	_weapon_marks = Node3D.new()
 	add_child(_weapon_marks)
 	_skill_marks = Node3D.new()
@@ -50,9 +66,10 @@ func setup(target: RobotBody, color: Color) -> void:
 	_curr = body.global_transform
 	_prev = _curr
 	global_transform = _curr
-	legs = AntLegs.new()
-	add_child(legs)
-	legs.setup(body, self, METAL, DARK, color, hips)
+	if chassis == null:
+		legs = AntLegs.new()
+		add_child(legs)
+		legs.setup(body, self, METAL, DARK, color, hips)
 
 
 ## モデルの胴体を置き、脚の付け根（機体から見た位置）を返す。モデルがなければ空を返す
@@ -187,11 +204,13 @@ func _physics_process(_delta: float) -> void:
 	_curr = now
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if not is_instance_valid(body):
 		return
 	var t: float = Engine.get_physics_interpolation_fraction()
 	global_transform = _prev.interpolate_with(_curr, t)
+	if chassis != null:
+		chassis.animate(body.linear_velocity.dot(body.global_transform.basis.x), delta)
 	for fl: MeshInstance3D in _boost_flames:
 		fl.visible = boosting
 		if boosting:

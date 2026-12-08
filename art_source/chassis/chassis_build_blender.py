@@ -32,6 +32,7 @@ os.makedirs(out_dir, exist_ok=True)
 BODY_LEN = {"body_brick": 2.4, "body_disc": 2.3, "body_wedge": 2.7, "body_dome": 2.2}
 METALLIC = 0.2       # Compatibility では反射がないので、金属らしさが高いと黒くつぶれる
 TEX = 1024
+LEG_THICK = 1.8      # 脚の節の太さの倍率（蟻型の脚の部品を太くして使う）
 ANT_RGB = None         # 蟻型の胴体の平均の色（config の "_ant_tex" から）
 
 LOCO = {
@@ -39,7 +40,7 @@ LOCO = {
     "loco_wheel": {"mode": "corner", "size": 0.95, "ride": 0.38},
     "loco_track": {"mode": "side", "size": 0.62, "ride": 0.42},
     "loco_leg": {"mode": "corner", "size": 0.0, "ride": 0.7},
-    "loco_hover": {"mode": "corner", "size": 0.72, "ride": 0.55, "crop_radius": 0.7},
+    "loco_hover": {"mode": "corner", "size": 0.95, "ride": 0.55},
 }
 
 
@@ -128,6 +129,21 @@ def crop_round(o, frac):
     bm.free()
 
 
+def cut_bottom(o, frac):
+    """底から高さの frac までにある面を消す（胴体の下に垂れた余計なかけら。胴体の底は足回りに隠れる）"""
+    import bmesh
+    lo, hi = bounds(o)
+    y = lo.z + (hi.z - lo.z) * frac
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    bad = [f for f in bm.faces if f.calc_center_median().z < y]
+    print("CUT_BOTTOM", o.name, len(bad))
+    bmesh.ops.delete(bm, geom=bad, context="FACES")
+    bm.to_mesh(o.data)
+    o.data.update()
+    bm.free()
+
+
 def bounds(o):
     co = np.empty(len(o.data.vertices) * 3)
     o.data.vertices.foreach_get("co", co)
@@ -157,7 +173,7 @@ def pixels(img):
     return px.reshape(-1, img.channels)
 
 
-def fix_material(o, tint_to):
+def fix_material(o, tint_to, desat=0.0):
     """色を蟻型の平均に寄せ、金属らしさを抑え、画像を TEX に縮める"""
     for slot in o.material_slots:
         nt = slot.material.node_tree
@@ -178,6 +194,9 @@ def fix_material(o, tint_to):
                 mean = px[mask, :3].mean(axis=0)
                 gain = (np.asarray(tint_to) / np.maximum(mean, 1e-3)) ** 0.7
                 px[:, :3] = np.clip(px[:, :3] * gain, 0, 1)
+            if kind == "col" and desat > 0.0:
+                lum = px[:, :3] @ np.array([0.299, 0.587, 0.114])
+                px[:, :3] = px[:, :3] * (1.0 - desat) + lum[:, None] * desat
             if kind == "met":
                 continue
             img.pixels.foreach_set(px.ravel())
@@ -231,6 +250,8 @@ def build_body(bid, c):
     o.name = "body"
     if "crop_radius" in c:
         crop_round(o, c["crop_radius"])
+    if "cut_bottom" in c:
+        cut_bottom(o, c["cut_bottom"])
     orient(o, c.get("yaw", 0.0), c.get("roll", 0.0), c.get("pitch", 0.0))
     lo, hi = bounds(o)
     tf(o, Matrix.Scale(BODY_LEN.get(bid, 2.4) / (hi.x - lo.x), 4))
@@ -287,7 +308,7 @@ def build_leg(lid, c):
     knee = g2b((0.0, 0.45, 0.55))
     foot = g2b((0.0, -ride + 0.04, 0.95))
     parts = []
-    for seg, a, b, sc in (("coxa", None, None, 0.2), ("femur", hip, knee, 0), ("tibia", knee, foot, 0)):
+    for seg, a, b, sc in (("coxa", None, None, 0.34), ("femur", hip, knee, 0), ("tibia", knee, foot, 0)):
         o = import_one(c[seg], "leg_" + seg)
         fix_material(o, None)
         if a is None:
@@ -298,7 +319,9 @@ def build_leg(lid, c):
         else:
             v = b - a
             q = Vector((1, 0, 0)).rotation_difference(v.normalized())
-            tf(o, Matrix.Translation(a) @ q.to_matrix().to_4x4() @ Matrix.Scale(v.length, 4))
+            # 太さは長さの LEG_THICK 倍（ごつい脚にする）
+            tf(o, Matrix.Translation(a) @ q.to_matrix().to_4x4()
+               @ Matrix.Diagonal((v.length, v.length * LEG_THICK, v.length * LEG_THICK, 1.0)))
         center_origin(o)
         parts.append(o)
     unit = empty("unit_corner", Vector((0, 0, 0)))  # import_one が空のノードを消すので最後に作る
@@ -319,7 +342,7 @@ def build_loco(lid, c):
     if "crop_radius" in spec:
         crop_round(o, spec["crop_radius"])
     orient(o, c.get("yaw", 0.0), c.get("roll", 0.0), c.get("pitch", 0.0))
-    fix_material(o, ANT_RGB)
+    fix_material(o, None if c.get("no_tint") else ANT_RGB, float(c.get("desat", 0.0)))  # タイヤのゴムは色を寄せると青くなるので寄せない
     lo, hi = bounds(o)
     ext = hi - lo
     s = spec["size"]

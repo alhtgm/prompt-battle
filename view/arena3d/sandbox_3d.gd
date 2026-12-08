@@ -3,6 +3,8 @@
 # Space：ブースト（ブースターを付けているとき）、
 # Tab：運転する機体を替える、P：2体ともCPUにして見る、L：見ている機体の武器を替える、K：ブースターを付け外し、G：ステージを替える、
 # R：運転中の機体を出る位置に戻す、Enter：やり直す、C：カメラ。武器は前の扇に相手が入ると自動で使う。
+# B：見ている機体の胴体を替える（蟻型・箱型・円盤・楔・ドーム）、N：足回りを替える（タイヤ・キャタピラー・4本脚・ホバー）。
+# 替えると性能（data/chassis3d.json の stats）も変わり、その機体は出る位置に戻る
 extends Node3D
 
 const Data3D := preload("res://battle3d/data3d.gd")
@@ -61,6 +63,11 @@ const CAM_MOUSE: int = 1
 const CAM_CLASSIC: int = 2
 const CAM_MODE_TEXT: Array[String] = ["今の設定（Q/E で回す）", "マウス", "前の設定（機体の後ろを追う）"]
 static var _cam_mode: int = CAM_KEYS
+## 機体ごとの見た目（赤、青）：胴体の番号（-1 は蟻型、0〜 は chassis3d.json の bodies）と、足回りの番号（locos）。
+## ステージを替えても残す
+static var _body_pick: Array[int] = [0, 1]
+static var _loco_pick: Array[int] = [0, 3]
+var _chassis_data: Dictionary = {}
 ## マウス：1ピクセル動かしたときに回る角度、見下ろす角度の範囲（度）、寄る・引く距離の範囲と、ホイール1段の倍率
 const MOUSE_DEG_PER_PIXEL: float = 0.15
 const PITCH_MIN_DEG: float = 8.0
@@ -113,14 +120,12 @@ func _ready() -> void:
 	add_child(stage_view)
 	stage_view.setup(world.stage, float(data.cfg["fall_y"]))
 	stage_view.follow(world)
+	_chassis_data = data.chassis
 	for i: int in world.robots.size():
-		var v := Robot3DView.new()
-		add_child(v)
-		v.setup(world.robots[i], ROBOT_COLORS[i])
-		robot_views.append(v)
+		robot_views.append(null)
 		_loadout.append(FIRST_LOADOUTS[i])
 		_booster.append(FIRST_BOOSTER[i])
-		_apply_loadout(i)
+		_build_view(i)
 	robot_view = robot_views[0]
 	var fx := Weapon3DFxView.new()
 	add_child(fx)
@@ -169,6 +174,16 @@ func _process(delta: float) -> void:
 	if _pressed(KEY_K):
 		_booster[_followed] = not _booster[_followed]
 		_apply_loadout(_followed)
+	if _pressed(KEY_B):
+		var nb: int = (_chassis_data.get("bodies", []) as Array).size()
+		_body_pick[_followed] = (_body_pick[_followed] + 2) % (nb + 1) - 1  # -1（蟻型）→ 0 → … → nb-1 → -1
+		_build_view(_followed)
+	if _pressed(KEY_N):
+		var nl: int = (_chassis_data.get("locos", []) as Array).size()
+		_loco_pick[_followed] = (_loco_pick[_followed] + 1) % maxi(nl, 1)
+		if _body_pick[_followed] < 0:
+			_body_pick[_followed] = 0  # 蟻型には足回りを付けられないので、胴体を箱型にする
+		_build_view(_followed)
 	if _pressed(KEY_L):
 		_loadout[_followed] = (_loadout[_followed] + 1) % LOADOUTS.size()
 		_apply_loadout(_followed)
@@ -236,6 +251,38 @@ func _apply_pilots() -> void:
 			_seed += 1
 			world.set_brain(i, MockBrain.new(Rng.new(_seed)), CPU_PROMPTS[i])
 	robot_view = robot_views[_followed]
+
+
+## i 番の機体の見た目を、選んでいる胴体と足回りで作り直す
+func _build_view(i: int) -> void:
+	if robot_views[i] != null:
+		robot_views[i].queue_free()
+	var body_id: String = _pick_id("bodies", _body_pick[i])
+	var loco_id: String = _pick_id("locos", _loco_pick[i])
+	world.set_chassis(i, body_id, loco_id)  # 当たり判定と性能を作り直す（出る位置に戻る）
+	var v := Robot3DView.new()
+	add_child(v)
+	v.setup(world.robots[i], ROBOT_COLORS[i], body_id, loco_id)
+	robot_views[i] = v
+	robot_view = robot_views[_followed]
+	_apply_loadout(i)
+
+
+## chassis3d.json の list の n 番の ID（範囲の外なら空）
+func _pick_id(list: String, n: int) -> String:
+	var a: Array = _chassis_data.get(list, [])
+	return str((a[n] as Dictionary).get("id", "")) if n >= 0 and n < a.size() else ""
+
+
+## 機体の見た目の呼び名（画面に出す）
+func _look_text(i: int) -> String:
+	var a: Array = _chassis_data.get("bodies", [])
+	var l: Array = _chassis_data.get("locos", [])
+	var b: int = _body_pick[i]
+	if b < 0 or b >= a.size() or l.is_empty():
+		return "蟻型"
+	var lo: Dictionary = l[_loco_pick[i] % l.size()]
+	return "%s＋%s：%s／%s" % [str(a[b]["name"]), str(lo["name"]), str(a[b].get("feature", "")), str(lo.get("feature", ""))]
 
 
 func _apply_loadout(i: int) -> void:
@@ -307,7 +354,8 @@ func _update_hud() -> void:
 			lines.append("WASD 画面の向きへ進む　Q/E カメラを回す")
 	lines.append("V カメラの操作：%s　Space ブースト　Tab 機体を替える　P 2体ともCPU（%s）　L 武器　K ブースター" % [
 		CAM_MODE_TEXT[_cam_mode], "オン" if _watch else "オフ"])
-	lines.append("G ステージ　R 戻す　Enter やり直す　C カメラ（%s）" % ["追いかける" if _chase else "見下ろす"])
+	lines.append("G ステージ　R 戻す　Enter やり直す　C カメラ（%s）　B 胴体　N 足回り" % ["追いかける" if _chase else "見下ろす"])
+	lines.append("機体：%s" % _look_text(_followed))
 	lines.append("")
 	for i: int in world.robots.size():
 		var rr: RobotRules = world.rules[i]

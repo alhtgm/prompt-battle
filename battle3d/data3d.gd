@@ -5,6 +5,7 @@ extends RefCounted
 ## 登る向きに使える角度（坂の模様と経路探索をそろえるため、4方向だけにする）
 const RAMP_DIRS: Array[int] = [0, 90, 180, 270]
 const GameData := preload("res://core/game_data.gd")
+const Chassis3D := preload("res://battle3d/chassis3d.gd")
 
 ## battle3d.robot に必要な数値と、その下限
 const ROBOT_NUMBERS: Dictionary = {
@@ -72,6 +73,8 @@ var cfg: Dictionary = {}
 ## ステージ（stages3d.json の順）と、ID からの引き当て
 var stages: Array[Dictionary] = []
 var stages_by_id: Dictionary = {}
+## 人型でない機体の胴体と足回り（chassis3d.json。_notes を除く。ファイルがなければ空で、機体はみな蟻型）
+var chassis: Dictionary = {}
 
 
 func load_dir(dir: String = "res://data") -> bool:
@@ -82,6 +85,18 @@ func load_dir(dir: String = "res://data") -> bool:
 	var b3: Variant = (rules as Dictionary).get("battle3d") if rules is Dictionary else null
 	var ok: bool = load_from_values(b3, stages_json)
 	rules_all = (rules as Dictionary).duplicate(true) if rules is Dictionary else {}
+	var ch_path: String = dir.path_join("chassis3d.json")
+	if FileAccess.file_exists(ch_path):
+		var ch: Variant = _read_json(ch_path)
+		if ch is Dictionary:
+			chassis = (ch as Dictionary).duplicate(true)
+			chassis.erase("_notes")
+			var ch_errs: PackedStringArray = Chassis3D.validate(chassis)
+			if not ch_errs.is_empty():
+				errors.append_array(ch_errs)
+				ok = false
+		else:
+			ok = false
 	game_data = GameData.new()
 	if not game_data.load_dir(dir):
 		errors.append_array(game_data.errors)

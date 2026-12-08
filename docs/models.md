@@ -85,10 +85,10 @@ assets/models/parts/weapon_spike.glb
 
 ## 人型でない機体：胴体と足回り（assets/models/chassis/）
 
-胴体と足回り（移動の仕方）を別々のモデルにして、自由に組み合わせられるようにしたもの。まだゲームのデータ（`data/parts.json`）にもコードにも組み込んでいない（見た目のモデルだけ）。組み合わせの見本は `art_source/chassis/preview_combinations.png`。
+胴体と足回り（移動の仕方）を別々のモデルにして、自由に組み合わせられるようにしたもの。3D試走場（`view/arena3d/sandbox_3d.tscn`）で B（胴体）と N（足回り）で選べる。性能の違い（重さ・HP・速さ・曲がりやすさ・滑りやすさ・車高など）と全体の大きさ（基本の 1.3 倍）は `data/chassis3d.json` にあり、`battle3d/chassis3d.gd` が rules.json の battle3d.robot にかける。通常の試合（`data/parts.json`）にはまだ入れていない。組み合わせの見本は `art_source/chassis/preview_combinations.png`。
 
 - 胴体：`body_brick`（箱型の装甲）、`body_disc`（円盤）、`body_wedge`（三角の楔）、`body_dome`（ドーム）
-- 足回り：`loco_wheel`（タイヤ）、`loco_track`（キャタピラー）、`loco_leg`（4本脚。蟻型の脚の部品を流用）、`loco_hover`（ホバー）
+- 足回り：`loco_wheel`（タイヤ）、`loco_track`（キャタピラー）、`loco_leg`（4本脚。蟻型の脚の部品を太くして流用。AI に脚だけを描かせると機体全体を描いてしまうため）、`loco_hover`（ホバー）
 
 胴体のモデル（前は +x、上は +y、右は +z。底が y=0）：
 - `body`：胴体の形

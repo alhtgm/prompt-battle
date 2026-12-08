@@ -11,6 +11,7 @@ const Observation3D := preload("res://battle3d/observation_3d.gd")
 const Weapons3D := preload("res://battle3d/weapons_3d.gd")
 const Skills3D := preload("res://battle3d/skills_3d.gd")
 const SuddenDeath3D := preload("res://battle3d/sudden_death_3d.gd")
+const Chassis3D := preload("res://battle3d/chassis3d.gd")
 
 const REASON_FALL: String = "fall"
 const REASON_DESTROYED: String = "destroyed"
@@ -22,6 +23,8 @@ var data: Data3D
 var stage: Dictionary = {}
 var robots: Array[RobotBody] = []
 var rules: Array[RobotRules] = []
+## 機体ごとの胴体と足回りの ID（[胴体, 足回り]。空なら蟻型）
+var chassis_ids: Array = []
 var stage_bodies: Array[StaticBody3D] = []
 var nav_region: NavigationRegion3D
 ## 機体ごとの操縦士（agent/agent_brain.gd の形。null なら手動か何もしない）、そのプロンプト、実行役
@@ -67,6 +70,7 @@ func setup(game_data: Data3D, stage_id: String, robot_count: int = 2) -> void:
 		var r := RobotBody.new()
 		r.name = "Robot%d" % i
 		r.setup(data.robot_cfg(), float(data.cfg["gravity"]))
+		chassis_ids.append(["", ""])
 		add_child(r)
 		robots.append(r)
 		rules.append(RobotRules.new())
@@ -117,9 +121,26 @@ func use_skill(i: int, index: int = -1) -> void:
 		skills.request(i, index)
 
 
+## i 番の機体の今の性能（battle3d.robot に胴体と足回りの倍率をかけたもの）
+func robot_cfg(i: int) -> Dictionary:
+	return robots[i].cfg() if i >= 0 and i < robots.size() else data.robot_cfg()
+
+
+## i 番の機体の胴体と足回りを替える（chassis3d.json の ID。どちらか空なら蟻型）。当たり判定と性能を作り直し、
+## HP を満タンにして出る位置へ戻す
+func set_chassis(i: int, body_id: String, loco_id: String) -> void:
+	if i < 0 or i >= robots.size():
+		return
+	chassis_ids[i] = [body_id, loco_id]
+	robots[i].setup(Chassis3D.make_cfg(data.robot_cfg(), data.chassis, body_id, loco_id), float(data.cfg["gravity"]))
+	rules[i].reset(float(robot_cfg(i)["max_hp"]))
+	robots[i].disabled = false
+	reset_robot(i)
+
+
 ## 操縦士に渡す機体の説明（今のバトルの BattleSim.build_summary と同じ形。フレームはまだ共通の試作機）
 func build_summary(i: int) -> Dictionary:
-	var rc: Dictionary = data.robot_cfg()
+	var rc: Dictionary = robot_cfg(i)
 	return {
 		"frame": {"name": "試作機", "hp": float(rc["max_hp"]), "speed_penalty": 0.0, "mass": float(rc["mass"])},
 		"weapons": weapons.summary(i) if weapons != null else [],
@@ -136,7 +157,7 @@ func restart() -> void:
 	log.clear()
 	_stuck_t = 0.0
 	for i: int in robots.size():
-		rules[i].reset(float(data.robot_cfg()["max_hp"]))
+		rules[i].reset(float(robot_cfg(i)["max_hp"]))
 		robots[i].disabled = false
 		reset_robot(i)
 	if weapons != null:
@@ -499,8 +520,10 @@ func _on_robot_contact(other: Node, i: int) -> void:
 	var by_a: float = clampf(_pre_vel[0].dot(n) / speed, 0.0, 1.0)
 	var by_b: float = clampf(-_pre_vel[1].dot(n) / speed, 0.0, 1.0)
 	var self_share: float = float(ram["self_share"])
-	var to_b: float = damage(1, 0, base * (a.mass / tot) * 2.0 * (by_a + self_share * by_b), a.global_position, "体当たり")
-	var to_a: float = damage(0, 1, base * (b.mass / tot) * 2.0 * (by_b + self_share * by_a), b.global_position, "体当たり")
+	var ram_a: float = float(robot_cfg(0).get("ram_mult", 1.0))  # 胴体による体当たりの強さ（楔・箱型）
+	var ram_b: float = float(robot_cfg(1).get("ram_mult", 1.0))
+	var to_b: float = damage(1, 0, base * ram_a * (a.mass / tot) * 2.0 * (by_a + self_share * by_b), a.global_position, "体当たり")
+	var to_a: float = damage(0, 1, base * ram_b * (b.mass / tot) * 2.0 * (by_b + self_share * by_a), b.global_position, "体当たり")
 	var power: float = clampf(speed / float(ram["impact_full_speed"]), 0.0, 1.0)
 	_chaos(n, speed, power)
 	log.append({"type": "ram", "t": time, "pos": (a.global_position + b.global_position) * 0.5, "speed": speed,

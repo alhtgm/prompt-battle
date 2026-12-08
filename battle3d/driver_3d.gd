@@ -219,7 +219,7 @@ func _corner_throttle(me: Node3D, p: Vector3) -> float:
 	if inn.length_squared() < 1e-6 or out.length_squared() < 1e-6:
 		return 1.0
 	var turn: float = inn.angle_to(out)
-	var max_speed: float = float(world.data.robot_cfg()["max_speed"])
+	var max_speed: float = float(world.robot_cfg(index)["max_speed"])
 	var corner_speed: float = maxf(float(_cfg["corner_min_speed"]), max_speed * cos(minf(turn, PI * 0.5)))
 	var speed: float = _flat(me.linear_velocity).length()
 	if speed <= corner_speed or inn.length() > speed * float(_cfg["corner_brake_sec"]):
@@ -232,7 +232,7 @@ func _corner_throttle(me: Node3D, p: Vector3) -> float:
 ## 加速板やブーストで速いときも、縁の手前で止まれるように
 ## 跳ね板：進む先に跳ね板があれば、そこから跳んだ先（今の速さで入ったときの着地点）にも床があるかを確かめる
 func _lethal_ahead(me: Node3D, p: Vector3, fwd: Vector3, speed: float) -> bool:
-	var brake: float = speed * speed / (2.0 * maxf(0.1, float(world.data.robot_cfg()["max_accel"])))
+	var brake: float = speed * speed / (2.0 * maxf(0.1, float(world.robot_cfg(index)["max_accel"])))
 	var reach: float = float(_cfg["lookahead"]) + speed * float(_cfg["lookahead_per_speed"]) + brake
 	var q: Vector3 = p + fwd * reach
 	if _no_floor(me, q):

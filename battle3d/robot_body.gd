@@ -35,8 +35,14 @@ var _spring_c: float = 0.0
 
 
 ## cfg は rules.json の battle3d.robot、gravity は battle3d.gravity
+## 試走場で胴体と足回りを替えたときは、もう一度呼んで作り直す（前の当たり判定と光線は捨てる）
 func setup(cfg: Dictionary, gravity: float) -> void:
 	_cfg = cfg
+	for c: Node in get_children():
+		if c is CollisionShape3D:
+			remove_child(c)
+			c.free()
+	_ray_origins.clear()
 	var s: Array = cfg["size"]
 	size = Vector3(float(s[0]), float(s[1]), float(s[2]))
 	mass = float(cfg["mass"])
@@ -111,6 +117,11 @@ func _update_jump(hits: int) -> void:
 		jump_gravity_mult = 1.0
 		gravity_scale = _base_gravity_scale
 		_jump_airborne = false
+
+
+## 今の性能の値（battle3d.robot に胴体と足回りの倍率をかけたもの）
+func cfg() -> Dictionary:
+	return _cfg
 
 
 ## 地面に置いたときの、機体の中心の高さ（地面からの）
