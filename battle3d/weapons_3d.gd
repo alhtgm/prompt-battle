@@ -277,7 +277,8 @@ func shoot_kind(def: GameData.PartDef) -> String:
 	return k if world.data.cfg["weapons"].has(k) else "rocket"
 
 
-## 撃つ武器：相手に届く打ち出しの角度（低い方）を求めて撃つ。届かなければ撃たない。spread_deg の範囲で左右にばらつく
+## 撃つ武器：前の扇（arc_deg）の中にいる相手の方へ向けて、届く打ち出しの角度（低い方）を求めて撃つ。届かなければ撃たない。
+## spread_deg の範囲で左右にばらつく（前は機体の真正面へ撃っていたので、斜めの相手の横を弾が抜けていた）
 func _try_shoot(i: int, s: Slot) -> void:
 	var kind: String = shoot_kind(s.def)
 	var cfg: Dictionary = world.data.cfg["weapons"][kind]
@@ -287,7 +288,9 @@ func _try_shoot(i: int, s: Slot) -> void:
 	var muzzle: Vector3 = me.global_position + fwd * (me.size.x * 0.5 + float(cfg["muzzle_forward"])) \
 		+ Vector3.UP * float(cfg["muzzle_up"])
 	var to_en: Vector3 = en.global_position - muzzle
-	var x: float = _flat(to_en).dot(fwd)  # 前に向けて撃つので、前の向きの距離で狙う
+	var aim: Vector3 = _flat(to_en)
+	aim = aim.normalized() if aim.length_squared() > 1e-4 else fwd
+	var x: float = _flat(to_en).dot(aim)
 	var speed: float = s.def.get_fixed("projectile_speed")
 	var g: float = gravity(kind)
 	var elev: Variant = launch_angle(x, to_en.y, speed, g)
@@ -296,9 +299,9 @@ func _try_shoot(i: int, s: Slot) -> void:
 	s.cd = s.def.get_fixed("cooldown_sec")
 	s.ammo -= 1
 	var spread: float = deg_to_rad(s.def.get_fixed("spread_deg"))
-	var dir: Vector3 = fwd
+	var dir: Vector3 = aim
 	if spread > 0.0:
-		dir = fwd.rotated(Vector3.UP, world.rng.randf_range(-spread * 0.5, spread * 0.5))
+		dir = aim.rotated(Vector3.UP, world.rng.randf_range(-spread * 0.5, spread * 0.5))
 	var r := Rocket.new()
 	r.id = _next_id
 	_next_id += 1
@@ -351,15 +354,20 @@ func _update_rockets(delta: float) -> void:
 		var target = world.robots[1 - r.owner] if world.robots.size() > 1 else null
 		var at: Variant = null
 		var direct: bool = false
-		if target != null:
-			var c: Vector3 = Geometry3D.get_closest_point_to_segment(target.global_position, prev, r.pos)
+		# この刻みに進んだ線を、ステージと機体の本当の当たり判定（自分は除く）に当てる。先に当たった方で止まる
+		var q := PhysicsRayQueryParameters3D.create(prev, r.pos, StageBuilder.LAYER_STAGE | StageBuilder.LAYER_ROBOT,
+			[world.robots[r.owner].get_rid()])
+		var hit: Dictionary = space.intersect_ray(q)
+		if not hit.is_empty():
+			at = hit["position"]
+			direct = target != null and hit["collider"] == target
+		# 爆発する弾（ロケット）は、機体のすぐ脇をかすめても直撃にする（hit_radius）
+		if not direct and target != null and float(cfg["splash_radius"]) > 0.0:
+			var end: Vector3 = at if at != null else r.pos
+			var c: Vector3 = Geometry3D.get_closest_point_to_segment(target.global_position, prev, end)
 			if c.distance_to(target.global_position) <= float(cfg["hit_radius"]):
 				at = c
 				direct = true
-		if at == null:
-			var hit: Dictionary = space.intersect_ray(PhysicsRayQueryParameters3D.create(prev, r.pos, StageBuilder.LAYER_STAGE))
-			if not hit.is_empty():
-				at = hit["position"]
 		if at != null:
 			if float(cfg["splash_radius"]) > 0.0:
 				_explode(r, at, direct)

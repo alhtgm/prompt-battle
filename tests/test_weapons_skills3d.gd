@@ -132,6 +132,30 @@ func test_machine_gun_fires_and_hits() -> void:
 	w.queue_free()
 
 
+func test_machine_gun_aims_at_target_off_axis_and_hits_its_body() -> void:
+	# 相手が真正面から 8° ずれた所（前の扇 ±10° の中）にいても、弾は相手の方へ飛んで機体に当たる
+	var w := _world()
+	w.set_weapons(0, ["weapon_mg"])
+	w.place_robot(0, A, 0)
+	var dist: float = 10.0
+	var ang: float = deg_to_rad(8.0)
+	w.place_robot(1, A + Vector3(cos(ang), 0, sin(ang)) * dist, 90)
+	await _wait_physics(150)
+	var shots: int = _count(w, "shot")
+	var hits: Array = w.log.filter(func(e: Dictionary) -> bool: return e["type"] == "bullet_hit" and e["direct"])
+	check(shots >= 5, "撃つ（%d 発）" % shots)
+	check(hits.size() >= shots * 0.6, "斜めの相手にもほとんど当たる（%d / %d 発）" % [hits.size(), shots])
+	# 当たった所は相手の当たり判定の箱の表面（中心から離れた球ではない）
+	var en = w.robots[1]
+	for e: Dictionary in hits:
+		var local: Vector3 = en.global_transform.affine_inverse() * (e["pos"] as Vector3)
+		var half: Vector3 = en.size * 0.5 + Vector3.ONE * 0.15
+		check(absf(local.x) <= half.x and absf(local.y) <= half.y and absf(local.z) <= half.z,
+			"当たった所が機体の形の上にある（%s）" % [local])
+		break
+	w.queue_free()
+
+
 func test_flamethrower_burns_fuel_and_refills() -> void:
 	var w := _world()
 	w.set_weapons(0, ["weapon_flamethrower"])
