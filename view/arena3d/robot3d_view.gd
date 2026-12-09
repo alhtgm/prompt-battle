@@ -55,6 +55,9 @@ const ROCKET_PATH: String = "res://assets/models/parts/weapon_rocket.glb"
 const LIFTER_PATH: String = "res://assets/models/parts/weapon_lifter.glb"
 const BOOSTER_PATH: String = "res://assets/models/parts/skill_booster.glb"
 const HOOK_PATH: String = "res://assets/models/parts/weapon_harpoon.glb"
+## ジェットパックの片側のモデル（tools/blender/make_parts.py で作る）。大きさはそのまま m、タンクの真ん中が原点、
+## 腕は -z へ伸び、噴射口の出口に exit_0 の目印
+const JETPACK_PATH: String = "res://assets/models/parts/jetpack.glb"
 ## モデルの一番長い辺をこの長さ（m）にそろえる
 const ROCKET_SIZE: float = 1.1
 const LIFTER_SIZE: float = 0.9
@@ -402,8 +405,8 @@ func set_skills(ids: Array) -> void:
 		_boost_flames.append(th)
 
 
-## ジェットパック：胴の左右に張り出した腕の先に、縦のタンク（上は丸く、機体の色の帯）と下向きの噴射口を1つずつ。
-## 噴射口の出口を jet_exits に入れる。外しているときは _process が隠す
+## ジェットパック：胴の左右に張り出した腕の先に、縦のタンク（上は丸い）と下向きの噴射口を1つずつ。
+## モデル（JETPACK_PATH）があればそれを置き、なければ筒と球で仮に組む。噴射口の出口を jet_exits に入れる。外しているときは _process が隠す
 func _build_jetpack(color: Color) -> void:
 	_jetpack = Node3D.new()
 	add_child(_jetpack)
@@ -414,6 +417,16 @@ func _build_jetpack(color: Color) -> void:
 	var y: float = size.y * 0.5 + _mount_dy - 0.05  # タンクの真ん中の高さ
 	for sz: float in [-1.0, 1.0]:
 		var z: float = sz * (half_w + JET_POD_OUT)
+		var pod: Node3D = PartModels.instantiate(JETPACK_PATH)
+		if pod != null:
+			# モデルの腕は -z（右の胴）へ伸びる。左は y のまわりに半回りさせて胴へ向ける
+			pod.transform = Transform3D(Basis(Vector3.UP, PI) if sz < 0.0 else Basis.IDENTITY, Vector3(x, y, z))
+			_jetpack.add_child(pod)
+			PartModels.roughen(pod, color)
+			var ends: Array[Transform3D] = PartModels.mounts(pod, "exit_")
+			var exit: Vector3 = ends[0].origin if not ends.is_empty() else Vector3(0, -JET_TANK_H * 0.5 - JET_NOZZLE_H, 0)
+			jet_exits.append(pod.transform * exit)
+			continue
 		var parts: Array[MeshInstance3D] = []
 		parts.append(_box(Vector3(0.16, 0.08, JET_POD_OUT + 0.2), Vector3(x, y + 0.1, sz * (half_w + JET_POD_OUT * 0.5 - 0.1)), DARK))
 		parts.append(_cyl(JET_TANK_R, JET_TANK_H, Vector3(x, y, z), METAL))

@@ -195,6 +195,11 @@ func test_robot_view_uses_part_models() -> void:
 		check(v.jet_exits.size() == 2 and v.jet_exits.all(func(e: Vector3) -> bool: return absf(e.z) > size.z * 0.5),
 			"%s：ジェットパックの噴射口は胴の左右の外" % id)
 		check(v._hook_launcher != null and v._hook_launcher.get_child_count() == 1, "%s：フックの発射機がある" % id)
+		var pods: Array = v._jetpack.get_children().filter(func(c: Node) -> bool: return c.find_child("tank", true, false) != null)
+		check_eq(pods.size(), 2, "%s：ジェットパックは左右ともモデルで描く" % id)
+		if id == "frame_spider":
+			var core: Node = v.find_child("body", true, false)
+			check(core != null and core.find_child("head", true, false) != null, "多脚の胴体はモデルの body（頭も子に入る）")
 	var v0 = sandbox.robot_views[0]
 	check(v0._jetpack.visible, "ジェットパックを付けていれば見える")
 	sandbox.settings.jetpack[0] = false
