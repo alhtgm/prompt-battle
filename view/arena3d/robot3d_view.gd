@@ -27,10 +27,33 @@ const DARK := Color(0.17, 0.18, 0.19)
 const BRASS := Color(0.85, 0.55, 0.15)
 const LAMP := Color(0.85, 0.12, 0.1)
 
-## 武器の印の色
+## 武器の印の色（モデルがないときの仮の形）
 const LIFTER_COLOR := Color(0.75, 0.6, 0.15)
 const LAUNCHER_COLOR := Color(0.35, 0.37, 0.4)
 const BOOSTER_COLOR := Color(0.25, 0.25, 0.27)
+const STEEL := Color(0.62, 0.62, 0.6)
+
+## 武器のモデル（assets/models/chassis/weapon_*.glb。前は +x、後ろの面が x=0、底が y=0。tip が先、spin は回る部分）。
+## place：front（前の左右か真ん中）、low（前の真ん中の下。すくう・押す武器）、top（上。撃つ武器）。
+## size：機体の長さに対する武器の長さ（bumper は機体の幅に対する武器の幅）
+const WEAPON_LOOKS: Dictionary = {
+	"weapon_drill": {"place": "front", "size": 0.6},
+	"weapon_saw": {"place": "front", "size": 0.55},
+	"weapon_spike": {"place": "front", "size": 0.55},
+	"weapon_flamethrower": {"place": "front", "size": 0.5},
+	"weapon_lifter": {"place": "low", "size": 0.5},
+	"weapon_bumper": {"place": "low", "size": 1.05, "by_width": true},
+	"weapon_mg": {"place": "top", "size": 0.5},
+	"weapon_rocket": {"place": "top", "size": 0.42},
+}
+const WEAPON_MODEL_DIR: String = "res://assets/models/chassis/"
+## 武器の動き方（parts.json の behavior）ごとの、先の位置を探す武器の ID の順
+const TIP_IDS: Dictionary = {
+	"grind": ["weapon_drill", "weapon_saw"], "flame": ["weapon_flamethrower"], "strike": ["weapon_spike"],
+	"ram": ["weapon_bumper"], "lift": ["weapon_lifter"], "shoot": ["weapon_mg", "weapon_rocket"],
+}
+## 回る部分（ドリルの刃）の回る速さ（ラジアン/秒）
+const SPIN_SPEED: float = 30.0
 
 var body: RobotBody
 var legs: AntLegs
@@ -38,6 +61,15 @@ var legs: AntLegs
 var chassis: Chassis3DView
 ## 武器の印を入れる入れ物（付け替えたら作り直す）
 var _weapon_marks: Node3D
+## 武器の ID ごとの先の位置（この見た目から見た位置。炎・火花・弾が出る所）
+var _tips: Dictionary = {}
+## 回る部分（ドリルの刃）。spinning が true の間だけ回す
+var _spin_parts: Array[Node3D] = []
+var spinning: bool = false
+## 見た目の本体（爆発で部品をばらすもの）。人型でない機体は chassis、蟻型は胴体のモデル
+var look: Node3D
+## 蟻型の前の武器の付け根（モデルの weapon_N。なければ空）
+var _ant_front: Array[Vector3] = []
 ## スキルの印を入れる入れ物と、ブースターの炎（使っている間だけ見せる）
 var _skill_marks: Node3D
 var _boost_flames: Array[BoostFlameView] = []
@@ -65,6 +97,8 @@ func setup(target: RobotBody, color: Color, body_id: String = "", loco_id: Strin
 		hips = _build_from_model(color)
 		if hips.is_empty():
 			_build_body(color)
+	if look == null:
+		look = chassis if chassis != null else self
 	_weapon_marks = Node3D.new()
 	add_child(_weapon_marks)
 	_skill_marks = Node3D.new()
@@ -102,12 +136,14 @@ func _build_from_model(color: Color) -> Array[Vector3]:
 	model.scale = Vector3.ONE * s
 	model.position = -center * s
 	add_child(model)
+	look = model
 	var hips: Array[Vector3] = []
 	for m: Transform3D in leg_marks:
 		hips.append((m.origin - center) * s)
 	# 頭の前の銃の付け根に、2本の銃身（真鍮の締め具つき）を付ける
 	for m: Transform3D in gun_marks:
 		var p: Vector3 = (m.origin - center) * s
+		_ant_front.append(p)
 		var barrel := _cyl(0.05, 0.9, p + Vector3(0.45, 0, 0), DARK)
 		barrel.rotation = Vector3(0, 0, PI * 0.5)
 		var collar := _cyl(0.09, 0.16, p + Vector3(0.12, 0, 0), BRASS)
@@ -150,27 +186,134 @@ func _build_body(color: Color) -> void:
 		lamp.rotation = Vector3(0, 0, PI * 0.5)
 
 
-## 付けている武器（parts.json の武器のID）の印を作り直す。リフターは前の下の板、ロケットは上の筒
+## 付けている武器（parts.json の武器のID）の見た目を作り直す。前の武器は胴体の前の左右（1つなら真ん中）、
+## すくう・押す武器は前の真ん中の下、撃つ武器は上に付ける。モデルがなければ箱や円柱で仮に組む
 func set_weapons(ids: Array) -> void:
 	for c: Node in _weapon_marks.get_children():
 		c.queue_free()
+	_tips.clear()
+	_spin_parts.clear()
 	var size: Vector3 = body.size
+	var fronts: Array = []
+	var tops: Array = []
 	for id: Variant in ids:
-		match str(id):
-			"weapon_lifter":
-				var plate := BoxMesh.new()
-				plate.size = Vector3(0.7, 0.08, size.z * 0.8)
-				var mi := _add(plate, Vector3(size.x * 0.5 + 0.3, -size.y * 0.35, 0), LIFTER_COLOR)
-				mi.rotation = Vector3(0, 0, deg_to_rad(12.0))  # 先を少し下げた、すくい上げる板
-				mi.reparent(_weapon_marks, false)
-			"weapon_rocket":
-				var tube := CylinderMesh.new()
-				tube.top_radius = 0.16
-				tube.bottom_radius = 0.16
-				tube.height = 1.1
-				var mt := _add(tube, Vector3(size.x * 0.1, size.y * 0.5 + 0.2, size.z * 0.3), LAUNCHER_COLOR)
-				mt.rotation = Vector3(0, 0, PI * 0.5 - deg_to_rad(15.0))  # 前（+x）へ、少し上向き
-				mt.reparent(_weapon_marks, false)
+		var look: Dictionary = WEAPON_LOOKS.get(str(id), {})
+		if look.is_empty():
+			continue
+		match str(look["place"]):
+			"front":
+				fronts.append(str(id))
+			"top":
+				tops.append(str(id))
+			_:
+				_place_weapon(str(id), look, _low_mount())
+	var front_marks: Array[Vector3] = _front_mounts()
+	for k: int in fronts.size():
+		var at: Vector3 = (front_marks[0] + front_marks[1]) * 0.5 if fronts.size() == 1 else front_marks[k % 2]
+		_place_weapon(fronts[k], WEAPON_LOOKS[fronts[k]], at)
+	var top: Vector3 = _top_mount()
+	for k: int in tops.size():
+		var dz: float = 0.0 if tops.size() == 1 else (-1.0 if k == 0 else 1.0) * size.z * 0.22
+		_place_weapon(tops[k], WEAPON_LOOKS[tops[k]], top + Vector3(0, 0, dz))
+
+
+## 壊れて爆発したとき：胴体以外の見た目（脚・武器・スキルの部品）を消す（胴体の部品は爆発がばらす）
+func on_destroyed() -> void:
+	_weapon_marks.visible = false
+	_skill_marks.visible = false
+	if legs != null:
+		legs.visible = false
+
+
+## その動き方（parts.json の behavior）の武器の先の位置（この見た目から見た位置）。付けていなければ機体の前の真ん中
+func weapon_tip(behavior: String) -> Vector3:
+	for id: Variant in TIP_IDS.get(behavior, []):
+		if _tips.has(id):
+			return _tips[id]
+	return Vector3(body.size.x * 0.5, 0, 0)
+
+
+## 前の武器の付け根2つ（左・右）。人型でない機体は胴体の weapon_0・1、蟻型は頭の前、なければ箱の前の面
+func _front_mounts() -> Array[Vector3]:
+	var size: Vector3 = body.size
+	if chassis != null and chassis.weapon_marks.size() >= 2:
+		return [chassis.weapon_marks[0], chassis.weapon_marks[1]]
+	if _ant_front.size() >= 2:
+		return [_ant_front[0], _ant_front[1]]
+	return [Vector3(size.x * 0.5, 0, -size.z * 0.25), Vector3(size.x * 0.5, 0, size.z * 0.25)]
+
+
+## すくう・押す武器の付け根（前の真ん中の、地面に近い所）
+func _low_mount() -> Vector3:
+	var f: Array[Vector3] = _front_mounts()
+	return Vector3(maxf(f[0].x, f[1].x), -body.rest_height() + body.size.y * 0.12, 0)
+
+
+## 撃つ武器の付け根（上）。人型でない機体は胴体の weapon_2
+func _top_mount() -> Vector3:
+	if chassis != null and chassis.weapon_marks.size() >= 3:
+		return chassis.weapon_marks[2]
+	return Vector3(body.size.x * 0.05, body.size.y * 0.5, 0)
+
+
+## 武器を1つ置く。front・top は付け根に後ろの面を合わせ（front は高さの真ん中、top は底）、low は底を付け根に
+func _place_weapon(id: String, look: Dictionary, at: Vector3) -> void:
+	var size: Vector3 = body.size
+	var holder := Node3D.new()
+	holder.position = at
+	_weapon_marks.add_child(holder)
+	var model: Node3D = PartModels.instantiate(WEAPON_MODEL_DIR + id + ".glb")
+	if model == null:
+		_tips[id] = at + _fallback_weapon(id, holder)
+		return
+	var box: AABB = PartModels.bounds(model)
+	var want: float = float(look["size"]) * (size.z if bool(look.get("by_width", false)) else size.x)
+	var s: float = want / maxf(box.size.z if bool(look.get("by_width", false)) else box.size.x, 0.001)
+	var lift: float = 0.0 if str(look["place"]) != "front" else -box.get_center().y
+	model.scale = Vector3.ONE * s
+	model.position = Vector3(-box.position.x, lift - (box.position.y if str(look["place"]) != "front" else 0.0), -box.get_center().z) * s
+	PartModels.roughen(model, Color(0, 0, 0, 0))
+	holder.add_child(model)
+	var tip_node: Node = model.find_child("tip", true, false)
+	var tip: Vector3 = (tip_node as Node3D).position if tip_node is Node3D else Vector3(box.end.x, box.get_center().y, 0)
+	_tips[id] = at + model.position + tip * s
+	var spin: Node = model.find_child("spin", true, false)
+	if spin is Node3D:
+		_spin_parts.append(spin)
+
+
+## モデルがないときの仮の形を holder に組み、先の位置（holder から見た位置）を返す
+func _fallback_weapon(id: String, holder: Node3D) -> Vector3:
+	var size: Vector3 = body.size
+	var l: float = float(WEAPON_LOOKS[id]["size"]) * size.x
+	var mi: MeshInstance3D
+	match id:
+		"weapon_lifter":
+			var plate := BoxMesh.new()
+			plate.size = Vector3(l, 0.08, size.z * 0.8)
+			mi = _add(plate, Vector3(l * 0.5, 0.05, 0), LIFTER_COLOR)
+			mi.rotation = Vector3(0, 0, deg_to_rad(-8.0))  # 先を少し下げた、すくい上げる板
+		"weapon_bumper":
+			var plate := BoxMesh.new()
+			plate.size = Vector3(0.25, size.y * 0.5, size.z * 1.05)
+			mi = _add(plate, Vector3(0.12, size.y * 0.25, 0), STEEL)
+			l = 0.25
+		"weapon_rocket", "weapon_mg":
+			var tube := CylinderMesh.new()
+			tube.top_radius = 0.16 if id == "weapon_rocket" else 0.08
+			tube.bottom_radius = tube.top_radius
+			tube.height = l
+			mi = _add(tube, Vector3(l * 0.5, 0.2, 0), LAUNCHER_COLOR)
+			mi.rotation = Vector3(0, 0, PI * 0.5)
+		_:
+			var cone := CylinderMesh.new()
+			cone.top_radius = 0.0 if id != "weapon_saw" else size.y * 0.3
+			cone.bottom_radius = size.y * (0.15 if id != "weapon_saw" else 0.3)
+			cone.height = l if id != "weapon_saw" else 0.06
+			mi = _add(cone, Vector3(l * 0.5, 0, 0), STEEL if id != "weapon_flamethrower" else DARK)
+			mi.rotation = Vector3(0, 0, -PI * 0.5) if id != "weapon_saw" else Vector3(PI * 0.5, 0, 0)
+	mi.reparent(holder, false)
+	return Vector3(l, 0, 0)
 
 
 ## 付けているスキル（parts.json のスキルのID）の印を作り直す。ブースターは後ろ向きのジェット（モデル）と、使っている間の噴射
@@ -241,6 +384,9 @@ func _process(delta: float) -> void:
 		chassis.animate(body.linear_velocity.dot(body.global_transform.basis.x), delta)
 	for fl: BoostFlameView in _boost_flames:
 		fl.active = boosting
+	if spinning:
+		for sp: Node3D in _spin_parts:
+			sp.rotate_object_local(Vector3.RIGHT, SPIN_SPEED * delta)
 
 
 func _box(size: Vector3, pos: Vector3, color: Color) -> MeshInstance3D:

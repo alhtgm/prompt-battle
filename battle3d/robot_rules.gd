@@ -1,4 +1,5 @@
-# 3Dのバトルの機体1体のルールの状態（HP・体当たりの待ち時間・与えたダメージ・ひっくり返っている時間・今の方針と考えるための記録）。
+# 3Dのバトルの機体1体のルールの状態（HP・体当たりの待ち時間・与えたダメージ・ひっくり返っている時間・止められている時間・火傷・
+# 自爆の導火線・今の方針と考えるための記録）。
 # 位置や速さは物理の体（robot_body.gd）が持つ。BattleWorld が書き換え、画面とテストは読むだけにする。
 extends RefCounted
 
@@ -18,6 +19,16 @@ var boost_lock: bool = false
 ## 最後に相手と触れていた試合時間と、最後にダメージを受けた試合時間（自分で落ちたかを見分けるため。まだなら -INF）
 var last_touch_t: float = -INF
 var last_hit_t: float = -INF
+## EMP で止められている残りの秒数（操縦・武器・スキルが効かない）
+var stun_t: float = 0.0
+## 火傷：残りの秒数、1秒あたりのダメージ、火傷にした機体の番号
+var burn_t: float = 0.0
+var burn_dps: float = 0.0
+var burn_by: int = -1
+## 自爆装置の導火線の残りの秒数（-1 は火がついていない）と、はじめの長さ。自爆し終えたか
+var fuse_t: float = -1.0
+var fuse_total: float = 0.0
+var self_destructed: bool = false
 
 # ---- 操縦士（CPU）----
 ## 今の方針と一言
@@ -48,6 +59,13 @@ func reset(hp_max: float) -> void:
 	boost_lock = false
 	last_touch_t = -INF
 	last_hit_t = -INF
+	stun_t = 0.0
+	burn_t = 0.0
+	burn_dps = 0.0
+	burn_by = -1
+	fuse_t = -1.0
+	fuse_total = 0.0
+	self_destructed = false
 	intent = "hold"
 	say = ""
 	last_think_t = -INF

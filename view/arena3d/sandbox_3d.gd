@@ -1,7 +1,7 @@
 # 3D物理の実験の試走場（開発用。製品には出さない）。段丘ステージで、1体を手で運転し、もう1体はCPU（今の仮の頭脳）が動かす。
 # WASD：画面の向きへ進む（W 奥・A 左・W+A 左奥）、Q/E：カメラを回す、V：カメラの操作を替える（Q/E・マウス・前の設定）、
-# Space：ブースト（ブースターを付けているとき）、
-# Tab：運転する機体を替える、P：2体ともCPUにして見る、L：見ている機体の武器を替える、K：ブースターを付け外し、G：ステージを替える、
+# Space：スキルを使う（自爆装置は HP が 0 になると自動で動く）、
+# Tab：運転する機体を替える、P：2体ともCPUにして見る、L：見ている機体の武器を替える、K：スキルを替える、G：ステージを替える、
 # R：運転中の機体を出る位置に戻す、Enter：やり直す、C：カメラ。武器は前の扇に相手が入ると自動で使う。
 # B：見ている機体の胴体を替える（蟻型・箱型・円盤・楔・ドーム）、N：足回りを替える（タイヤ・キャタピラー・4本脚・ホバー）。
 # 替えると性能（data/chassis3d.json の stats）も変わり、その機体は出る位置に戻る
@@ -12,6 +12,7 @@ const BattleWorld := preload("res://battle3d/battle_world.gd")
 const ManualInput := preload("res://battle3d/manual_input.gd")
 const StageView := preload("res://view/arena3d/stage_view.gd")
 const Robot3DView := preload("res://view/arena3d/robot3d_view.gd")
+const Robot3DFxView := preload("res://view/arena3d/robot3d_fx_view.gd")
 const RobotRules := preload("res://battle3d/robot_rules.gd")
 const Weapon3DFxView := preload("res://view/arena3d/weapon3d_fx_view.gd")
 const SpeedLinesView := preload("res://view/arena3d/speed_lines_view.gd")
@@ -23,14 +24,27 @@ const STAGE_IDS: Array[String] = ["terrace", "bowl", "boost"]
 static var _stage_index: int = 0
 const ROBOT_COLORS: Array[Color] = [Color(0.85, 0.35, 0.15), Color(0.2, 0.45, 0.85)]
 const ROBOT_NAMES: Array[String] = ["赤", "青"]
-const REASON_TEXT: Dictionary = {"fall": "落下", "destroyed": "破壊", "time": "時間切れ"}
+const REASON_TEXT: Dictionary = {"fall": "落下", "destroyed": "破壊", "time": "時間切れ", "self_destruct": "自爆の道連れ"}
 ## CPUのプロンプト（今の仮の頭脳はキーワードで作風を決める）
 const CPU_PROMPTS: Array[String] = ["相手が穴の近くに来たら穴に押し込め。それ以外は突撃しろ", "ガンガン攻めろ。相手が穴の近くなら押し込め"]
 ## L で順に替える武器の組み合わせ（parts.json の武器のID）と、その呼び名
-const LOADOUTS: Array = [["weapon_lifter"], ["weapon_rocket"], ["weapon_lifter", "weapon_rocket"], []]
-const LOADOUT_TEXT: Array[String] = ["リフター", "ロケット", "リフター＋ロケット", "武器なし"]
-## はじめにブースターを付けておくか（赤、青）
-const FIRST_BOOSTER: Array[bool] = [true, true]
+## （最後はいつも「武器なし」）
+const LOADOUTS: Array = [
+	["weapon_lifter"], ["weapon_rocket"], ["weapon_lifter", "weapon_rocket"], ["weapon_drill"], ["weapon_saw"],
+	["weapon_spike"], ["weapon_bumper"], ["weapon_mg"], ["weapon_flamethrower"], ["weapon_drill", "weapon_mg"],
+	["weapon_saw", "weapon_spike"], ["weapon_bumper", "weapon_rocket"], ["weapon_flamethrower", "weapon_mg"], [],
+]
+const LOADOUT_TEXT: Array[String] = [
+	"リフター", "ロケット", "リフター＋ロケット", "ドリル", "丸ノコ", "スパイク", "バンパー", "機関銃", "火炎放射器",
+	"ドリル＋機関銃", "丸ノコ＋スパイク", "バンパー＋ロケット", "火炎放射器＋機関銃", "武器なし",
+]
+## K で順に替えるスキル（parts.json のスキルのID。最後はいつも「なし」の空）
+const SKILL_CHOICES: Array[String] = [
+	"skill_booster", "skill_shield", "skill_repair", "skill_shockwave", "skill_emp", "skill_overclock",
+	"skill_self_destruct", "",
+]
+## はじめのスキル（赤、青）。SKILL_CHOICES の番号
+const FIRST_SKILLS: Array[int] = [0, 0]
 ## はじめの武器（赤、青）。LOADOUTS の番号
 const FIRST_LOADOUTS: Array[int] = [0, 1]
 const INTENT_TEXT: Dictionary = {
@@ -114,8 +128,10 @@ var _followed: int = 0
 var _seed: int = 0
 ## 機体ごとの今の武器（LOADOUTS の番号）
 var _loadout: Array[int] = []
-## 機体ごとのブースターの有無
-var _booster: Array[bool] = []
+## 機体ごとの今のスキル（SKILL_CHOICES の番号）
+var _skill_pick: Array[int] = []
+## 機体ごとの、武器とスキルの続く見た目
+var fx_views: Array[Robot3DFxView] = []
 ## カメラが向いている水平の向き（+x から +z へ回る角度、ラジアン）
 var _cam_yaw: float = 0.0
 ## マウスのモードの、見下ろす角度（度）と、機体からの距離
@@ -140,7 +156,8 @@ func _ready() -> void:
 	for i: int in world.robots.size():
 		robot_views.append(null)
 		_loadout.append(FIRST_LOADOUTS[i])
-		_booster.append(FIRST_BOOSTER[i])
+		_skill_pick.append(FIRST_SKILLS[i])
+		fx_views.append(null)
 		_build_view(i)
 	robot_view = robot_views[0]
 	var fx := Weapon3DFxView.new()
@@ -151,6 +168,7 @@ func _ready() -> void:
 	add_child(input)
 	input.setup(world, 0)
 	_seed = Time.get_ticks_usec()
+	world.set_seed(_seed)  # 機関銃のばらつき・火傷にするかの乱数
 	_apply_pilots()
 
 	_add_lights()
@@ -191,7 +209,7 @@ func _process(delta: float) -> void:
 		get_tree().reload_current_scene()
 		return
 	if _pressed(KEY_K):
-		_booster[_followed] = not _booster[_followed]
+		_skill_pick[_followed] = (_skill_pick[_followed] + 1) % SKILL_CHOICES.size()
 		_apply_loadout(_followed)
 	if _pressed(KEY_B):
 		var nb: int = (_chassis_data.get("bodies", []) as Array).size()
@@ -208,6 +226,9 @@ func _process(delta: float) -> void:
 		_apply_loadout(_followed)
 	if _pressed(KEY_ENTER):
 		world.restart()
+		for i: int in robot_views.size():
+			if fx_views[i] != null and fx_views[i].explosion != null:
+				_build_view(i)  # 爆発で部品がばらけた見た目を組み直す
 		_log_read = 0
 		_lines.clear()
 		_face_camera_to(_followed)
@@ -222,6 +243,7 @@ func _process(delta: float) -> void:
 	_read_log()
 	for i: int in robot_views.size():
 		robot_views[i].boosting = world.skills.boosting(i)
+		robot_views[i].spinning = world.weapons.grinding[i]
 	# 見ている機体がブースト中なら、風の線を出し、視野を少し広げて速さを感じさせる
 	var boost_now: bool = world.skills.boosting(_followed)
 	if boost_now:
@@ -292,6 +314,10 @@ func _build_view(i: int) -> void:
 	add_child(v)
 	v.setup(world.robots[i], ROBOT_COLORS[i], body_id, loco_id)
 	robot_views[i] = v
+	var fx := Robot3DFxView.new()
+	v.add_child(fx)
+	fx.setup(world, i, v, v.look, world.robots[i].size, -world.robots[i].rest_height())
+	fx_views[i] = fx
 	robot_view = robot_views[_followed]
 	_apply_loadout(i)
 
@@ -316,7 +342,9 @@ func _look_text(i: int) -> String:
 func _apply_loadout(i: int) -> void:
 	world.set_weapons(i, LOADOUTS[_loadout[i]])
 	robot_views[i].set_weapons(LOADOUTS[_loadout[i]])
-	var sk: Array = ["skill_booster"] if _booster[i] else []
+	var flame = world.weapons.flame_slot(i)
+	fx_views[i].set_flame(flame.def.get_fixed("range") if flame != null else 0.0)
+	var sk: Array = [] if SKILL_CHOICES[_skill_pick[i]].is_empty() else [SKILL_CHOICES[_skill_pick[i]]]
 	world.set_skills(i, sk)
 	robot_views[i].set_skills(sk)
 
@@ -352,7 +380,24 @@ func _read_log() -> void:
 						"が直撃" if e["direct"] else "の爆風", e["damage"]])
 				_shake = maxf(_shake, 0.4 if float(e["damage"]) > 0.0 else 0.15)
 			"skill":
-				_lines.append("%5.1fs %s が%sを使った" % [e["t"], ROBOT_NAMES[e["robot"]], e["name"]])
+				var extra: String = ""
+				if e.has("hit"):
+					extra = "（当たった）" if e["hit"] else "（届かない）"
+					_shake = maxf(_shake, 0.5 if e["hit"] else 0.25)
+				elif e.has("heal"):
+					extra = "（+%.0f）" % float(e["heal"])
+				_lines.append("%5.1fs %s が%sを使った%s" % [e["t"], ROBOT_NAMES[e["robot"]], e["name"], extra])
+			"strike", "bumper":
+				_lines.append("%5.1fs %s の%s（%.1f）" % [e["t"], ROBOT_NAMES[e["robot"]], e["weapon"], e["damage"]])
+				_shake = maxf(_shake, 0.45 if e["type"] == "bumper" else 0.3)
+			"burn":
+				_lines.append("%5.1fs %s が火傷した" % [e["t"], ROBOT_NAMES[e["robot"]]])
+			"fuse":
+				_lines.append("%5.1fs %s の自爆装置に火がついた！" % [e["t"], ROBOT_NAMES[e["robot"]]])
+			"self_destruct":
+				_lines.append("%5.1fs %s が自爆した%s" % [e["t"], ROBOT_NAMES[e["robot"]],
+					"（%.0f）" % float(e["damage"]) if e["hit"] else "（届かない）"])
+				_shake = maxf(_shake, 1.0)
 			"collapse_warn":
 				_lines.append("%5.1fs 床が崩れる！（%.0f 秒後）" % [e["t"], float(e["at"]) - float(e["t"])])
 			"collapse":
@@ -380,7 +425,7 @@ func _update_hud() -> void:
 			lines.append("W/S 前後　A/D 曲がる（カメラは機体の後ろを追う）")
 		_:
 			lines.append("WASD 画面の向きへ進む　Q/E カメラを回す")
-	lines.append("V カメラの操作：%s　Space ブースト　Tab 機体を替える　P 2体ともCPU（%s）　L 武器　K ブースター" % [
+	lines.append("V カメラの操作：%s　Space スキル　Tab 機体を替える　P 2体ともCPU（%s）　L 武器　K スキル" % [
 		CAM_MODE_TEXT[_cam_mode], "オン" if _watch else "オフ"])
 	lines.append("G ステージ　R 戻す　Enter やり直す　C カメラ（%s）　B 胴体　N 足回り" % ["追いかける" if _chase else "見下ろす"])
 	lines.append("機体：%s" % _look_text(_followed))
@@ -392,7 +437,20 @@ func _update_hud() -> void:
 		var boost: String = ""
 		var sk: Array = world.skills.observation(i)
 		if not sk.is_empty():
-			boost = "　ブースター%s" % ("（使える）" if sk[0]["ready"] else ("（噴射中）" if world.skills.boosting(i) else "（待ち）"))
+			var state: String = "（待ち）"
+			if rr.fuse_t >= 0.0:
+				state = "（導火線 %.1f 秒）" % rr.fuse_t
+			elif str(sk[0]["behavior"]) == "self_destruct":
+				state = "（HP 0 で動く）"
+			elif world.skills.is_active(i, str(sk[0]["behavior"])):
+				state = "（効果中）"
+			elif sk[0]["ready"]:
+				state = "（使える）"
+			boost = "　%s%s" % [sk[0]["name"], state]
+		if rr.stun_t > 0.0:
+			boost += "　止められている"
+		if rr.burn_t > 0.0:
+			boost += "　火傷"
 		lines.append("%s%s HP %.0f / %.0f　%s%s%s　%s" % ["▶" if i == _followed else "　", ROBOT_NAMES[i], rr.hp, rr.max_hp,
 			LOADOUT_TEXT[_loadout[i]], "" if ammo == null else "（弾 %d）" % int(ammo), boost, who])
 	var r = world.robots[_followed]

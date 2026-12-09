@@ -106,3 +106,16 @@ assets/models/parts/weapon_spike.glb
 ### ブースター（assets/models/chassis/booster.glb）
 
 2本のジェットを並べたブースター。前は +x、底が y=0、長さ 1。`nozzle_0`（左）・`nozzle_1`（右）が後ろ向きの噴射口の中心。3D試走場ではスキルの付け根（`skill_0`、蟻型は腹の上の後ろ）に、機体の長さの半分の大きさで載せる（`view/arena3d/robot3d_view.gd`）。噴射の見た目は `view/arena3d/boost_flame_view.gd`（雑音を流すシェーダーの炎＝青白い芯と衝撃波の節・橙から赤へ透ける外側、後ろの景色が揺れる陽炎、噴射口の光、周りを照らす光と点火の瞬間の閃光、熱気、火の粉）、ブースト中の画面の風の線・放射状のぶれ・色ずれは `view/arena3d/speed_lines_view.gd`。炎の芯は明るさが 1 を超える色で、試走場の環境の光のにじみ（glow。Compatibility でも使える）で光が溢れる。作り方は `art_source/chassis/booster_build_blender.py`（プロンプトは `booster_prompts.json` の booster、4枚目の種 s3 を使用）。
+
+### 武器（assets/models/chassis/weapon_*.glb）
+
+前のバトルの武器8つ（ドリル・丸ノコ・スパイク・バンパー・機関銃・火炎放射器・リフター・ロケット）。ハンマーと銛は別のブランチで作る。どれも前は +x、後ろの面が x=0、底が y=0、左右は真ん中、長さ（x）1 にそろえてある。
+
+- `tip`：武器の先（火花・炎・弾が出る所）。いちばん前の頂点の中心
+- `spin`（ドリルだけ）：削っている間に x 軸のまわりで回る刃。原点が回る軸の上にある。丸ノコの刃は台と前後に重なっていて切り離せないので回らない
+
+付け方（`view/arena3d/robot3d_view.gd` の `WEAPON_LOOKS`）：ドリル・丸ノコ・スパイク・火炎放射器は前の左右の付け根（`weapon_0・1`）に、機体の長さに対する大きさで。リフターとバンパーは前の下に、バンパーは機体の幅に合わせて。機関銃とロケットは上の付け根（`weapon_2`）に。モデルがないときは仮の形で描く。
+
+作り方：プロンプトは `art_source/chassis/weapon_prompts.json`。Spark の Z-Image で4枚ずつ描かせて選び（ドリル s3・丸ノコ s1・スパイク s2・機関銃 s2・火炎放射器 s3・ロケット s2・リフター s7・バンパー s14）、`run_weapons.sh`・`run_weapons_b.sh`・`run_weapons_c.sh` で形と色（40k 面）→ Blender で法線を焼く（`bake_blender.py`）→ `art_source/chassis/weapon_build_blender.py` で向き・大きさ・目印をそろえ、色を蟻型の胴体の平均に寄せ、金属らしさを 0.2 にする。向き（yaw）はドリル・丸ノコ・スパイク・機関銃が 90、ほかは 0。ドリルは刃を 0.58 から前で切り離す。バンパーは傾いた板を起こし（pitch 35）、高さを 0.55 倍に縮める。
+
+バンパーは「bulldozer blade」と書くとブルドーザーごと、リフターは「lifter arm」と書くとクレーンの腕を描くので、板だけ・低いくさびだけを描かせる言葉にしてある。

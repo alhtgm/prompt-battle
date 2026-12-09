@@ -16,6 +16,8 @@ var _time: float = 0.0
 var _wheel_radius: float = 0.4
 ## 胴体のスキルの付け根（このノードから見た位置。ブースターを載せる）
 var skill_marks: Array[Vector3] = []
+## 胴体の武器の付け根（このノードから見た位置）。weapon_0・1 は前の左右、weapon_2 は上
+var weapon_marks: Array[Vector3] = []
 
 
 ## data/chassis3d.json を読む。読めなければ空
@@ -75,6 +77,8 @@ func build(data: Dictionary, body_id: String, loco_id: String, length: float, gr
 	PartModels.roughen(body, color)
 	for m: Transform3D in skills:
 		skill_marks.append(rig.transform * (body.transform * m.origin))
+	for m: Transform3D in PartModels.mounts(body, PartModels.MOUNT_WEAPON):
+		weapon_marks.append(rig.transform * (body.transform * m.origin))
 
 	var places: Array = []  # [付け根の位置, 左側か, x の伸ばし]
 	if side:

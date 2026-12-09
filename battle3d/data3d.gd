@@ -28,9 +28,17 @@ const WEAPON_NUMBERS: Dictionary = {
 	"lift.enemy_radius": 0.0, "lift.max_height_diff": 0.0, "lift.up_speed": 0.0, "lift.spin": 0.0,
 	"rocket.gravity_scale": 0.0, "rocket.max_elevation_deg": 0.0, "rocket.muzzle_forward": 0.0,
 	"rocket.muzzle_up": 0.0, "rocket.hit_radius": 0.01, "rocket.splash_radius": 0.01, "rocket.pop": 0.0,
+	"mg.gravity_scale": 0.0, "mg.max_elevation_deg": 0.0, "mg.muzzle_forward": 0.0, "mg.muzzle_up": 0.0,
+	"mg.hit_radius": 0.01, "mg.splash_radius": 0.0, "mg.pop": 0.0,
+	"melee.enemy_radius": 0.0, "melee.max_height_diff": 0.0, "strike.pop": 0.0, "ram.pop": 0.0,
+	"flame.muzzle_forward": 0.0,
 }
 ## battle3d.skills に必要な数値と、その下限
-const SKILL_NUMBERS: Dictionary = {"booster.kick_speed": 0.0, "booster.accel_mult": 0.0}
+const SKILL_NUMBERS: Dictionary = {
+	"booster.kick_speed": 0.0, "booster.accel_mult": 0.0, "shockwave.enemy_radius": 0.0, "shockwave.pop": 0.0,
+	"emp.enemy_radius": 0.0, "self_destruct.enemy_radius": 0.0, "self_destruct.pop": 0.0,
+	"self_destruct.accel_mult": 0.0,
+}
 ## battle3d.gimmicks に必要な数値と、その下限
 const GIMMICK_NUMBERS: Dictionary = {
 	"boost.jump_height": 0.0, "boost.jump_distance": 0.0, "boost.min_distance": 0.0, "boost.min_entry_speed": 0.0,
