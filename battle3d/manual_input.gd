@@ -46,7 +46,7 @@ func setup(target: BattleWorld, index: int = 0) -> void:
 
 func _physics_process(delta: float) -> void:
 	var current: Node = world.robots[robot_index] if world != null and robot_index >= 0 and robot_index < world.robots.size() else null
-	var want_agile: Node = current if agile and auto_intent == "" else null
+	var want_agile: Node = current if agile else null
 	if _agile_robot != null and _agile_robot != want_agile and is_instance_valid(_agile_robot):
 		_agile_robot.agile = false
 		_agile_robot.move_dir = Vector3.ZERO
@@ -58,7 +58,11 @@ func _physics_process(delta: float) -> void:
 	var robot_fwd: Vector3 = world.robots[robot_index].global_transform.basis.x
 	var c: Vector2 = tank_control(ahead, right) if tank_controls else control_for(robot_fwd, view_forward, ahead, right)
 	var robot = world.robots[robot_index]
-	if agile and auto_intent == "":
+	if agile and auto_intent != "":
+		_agile_auto(robot, delta)
+		return
+	if agile:
+		_auto_was = ""
 		_agile_drive(robot, delta)
 		return
 	robot.agile = false
@@ -114,6 +118,28 @@ func _agile_drive(robot, delta: float) -> void:
 	if reset_down and not _reset_was_down:
 		world.reset_robot(robot_index)
 	_reset_was_down = reset_down
+
+
+
+## 機敏な操作のまま自動で走らせる（暴走の突撃）：CPUの実行役が選んだ向き（壁は回り込み、落ちる縁では止まる）へ、加速なしで rage_speed で動く。
+## 止めている間（咆哮・オーバーヒート・スキ）はすぐ止まる
+func _agile_auto(robot, delta: float) -> void:
+	if agile_drive == null:
+		agile_drive = AgileDrive.new(world.data.cfg["ex_agile"])
+	var cfg: Dictionary = agile_drive.cfg
+	if _auto_was == "":
+		world.drivers[robot_index].reset()  # 前に引いた道を捨てて、今の位置から道を引き直す
+	_auto_was = auto_intent
+	world.drivers[robot_index].drive(delta, auto_intent)
+	var dir: Vector3 = Vector3.ZERO if hold else world.drivers[robot_index].move_dir
+	agile_drive.update(delta, false, robot.ground_ratio > 0.0)
+	robot.agile = true
+	robot.move_dir = dir
+	robot.agile_speed = float(cfg["rage_speed"])
+	robot.agile_turn_rate = deg_to_rad(float(cfg["turn_rate_deg"]))
+	robot.agile_turn_gain = float(cfg["turn_gain"])
+	robot.agile_air_response = float(cfg["air_response"])
+	world.set_control(robot_index, 0.0, 0.0)
 
 
 ## 画面の向きの入力（ahead：奥へ +1、right：右へ +1）を、動きたい水平の向き（長さ 0〜1）に直す

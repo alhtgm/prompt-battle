@@ -53,7 +53,7 @@ const NAV_NUMBERS: Dictionary = {
 ## battle3d.driver に必要な数値と、その下限
 ## 試走場の EXモードの機敏な操作（battle3d.ex_agile）。書いてある数が最小
 const AGILE_NUMBERS: Dictionary = {
-	"move_speed": 0.1, "dash_speed": 0.1, "turn_rate_deg": 1.0, "turn_gain": 0.1, "air_response": 0.0,
+	"move_speed": 0.1, "dash_speed": 0.1, "rage_speed": 0.1, "turn_rate_deg": 1.0, "turn_gain": 0.1, "air_response": 0.0,
 	"jump_speed": 0.0, "air_jump_speed": 0.0, "air_jumps": 0.0, "stamina_max": 1.0, "dash_drain": 0.0, "dash_min": 0.0,
 	"jump_cost": 0.0, "air_jump_cost": 0.0, "regen_rate": 0.0, "regen_delay": 0.0,
 }

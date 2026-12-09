@@ -260,6 +260,9 @@ func test_berserk_mode_in_sandbox() -> void:
 	check(mech.half_b.global_position.distance_to(lh) < 0.6, "割れた剣の片方を左手に持つ（%.2f m）" % mech.half_b.global_position.distance_to(lh))
 	check(mech.half_a.global_position.distance_to(mech.half_b.global_position) > 0.6, "2本の剣が離れている")
 	check(sandbox.input.auto_intent == "charge", "操縦を奪って相手へ突撃させる")
+	var rage_speed: float = float(sandbox.world.data.cfg["ex_agile"]["rage_speed"])
+	var agile_all: bool = true
+	var instant: bool = false
 	var d0: float = robots[0].global_position.distance_to(robots[1].global_position)
 	var twin_steps: Dictionary = {}
 	var left_trail: bool = false
@@ -268,6 +271,10 @@ func test_berserk_mode_in_sandbox() -> void:
 		await tree.physics_frame
 		await tree.process_frame
 		dmin = minf(dmin, robots[0].global_position.distance_to(robots[1].global_position))
+		agile_all = agile_all and robots[0].agile
+		var hv: Vector3 = robots[0].linear_velocity
+		if robots[0].move_dir != Vector3.ZERO and robots[0].ground_ratio > 0.0 and absf(Vector2(hv.x, hv.z).length() - rage_speed) < 0.5:
+			instant = true
 		if mech.twin.playing >= 0:
 			twin_steps[mech.twin.playing] = true
 		left_trail = left_trail or mech.trail_b.emitting
@@ -277,6 +284,8 @@ func test_berserk_mode_in_sandbox() -> void:
 				ok = false
 		if not mech.berserk.raging():
 			break
+	check(agile_all, "暴走中も機敏な操作のまま（加速なし）")
+	check(instant, "暴走中は突撃の速さですぐ動く")
 	check(dmin < d0 - 2.0, "相手へ近づく（%.1f m → %.1f m）" % [d0, dmin])
 	check(twin_steps.size() >= 3, "相手に届くと双剣で連撃する（%d 種類の段）" % twin_steps.size())
 	check(left_trail, "左手の剣にも刃の軌跡が出る")

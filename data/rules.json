@@ -173,6 +173,7 @@
       "ex_agile": "試走場の EXモード（人型メカ）を手で運転するときだけの機敏な操作。加速なしで押した向きへすぐ動き、離すとすぐ止まる。Shift で走る（ダッシュ）、Space で跳ぶ（空中でもう一度跳べる）。ダッシュと跳ぶのはスタミナがあるときだけ",
       "ex_agile.move_speed": "ふつうに動く速さ（m/s）",
       "ex_agile.dash_speed": "Shift を押している間の速さ（m/s）",
+      "ex_agile.rage_speed": "暴走して相手へ突撃するときの速さ（m/s）。暴走中も加速なしでこの速さですぐ動く",
       "ex_agile.turn_rate_deg": "体を進む向きへ向ける速さの上限（度/秒）",
       "ex_agile.turn_gain": "向きのずれ（ラジアン）から回る速さへの倍率（1秒あたり）",
       "ex_agile.air_response": "空中で押した向きの速さへ近づく割合（1秒あたり）",
@@ -325,6 +326,7 @@
     "ex_agile": {
       "move_speed": 9.0,
       "dash_speed": 16.0,
+      "rage_speed": 14.0,
       "turn_rate_deg": 720.0,
       "turn_gain": 14.0,
       "air_response": 6.0,
