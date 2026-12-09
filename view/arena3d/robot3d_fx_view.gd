@@ -15,6 +15,14 @@ const ExplosionView := preload("res://view/arena/explosion_view.gd")
 const SPARK_COLOR := Color(2.2, 1.5, 0.6)
 const SPARK_LIGHT := Color(1.0, 0.7, 0.35)
 const SPARK_LIGHT_ENERGY: float = 2.5
+## 丸ノコの火花：刃の回る向き（前の端では上）へ、細い扇で勢いよく吹き上がる。ドリルの火花：刃の先の周りへ丸く散り、削りくずも落ちる
+const SAW_SPARK_DIR := Vector3(-0.35, 1.0, 0.0)
+const SAW_SPARK_SPREAD: float = 16.0
+const SAW_SPARK_SPEED := Vector2(9.0, 16.0)
+const DRILL_SPARK_DIR := Vector3(0.2, 0.25, 0.0)
+const DRILL_SPARK_SPREAD: float = 100.0
+const DRILL_SPARK_SPEED := Vector2(3.0, 8.0)
+const CHIP_COLOR := Color(0.32, 0.3, 0.28)
 ## EMP で止められている間の電気の色・光の明るさ・稲妻の本数と折れ目の数
 const STUN_COLOR := Color(0.55, 0.8, 2.4)
 const STUN_LIGHT := Color(0.4, 0.65, 1.0)
@@ -38,6 +46,9 @@ var _size: Vector3 = Vector3.ONE
 var _ground_y: float = 0.0
 var _grind: CPUParticles3D
 var _grind_light: OmniLight3D
+## ドリルの削りくず（暗い金属の小片がくるくる落ちる）と、刃が当たっている所の白い光の点
+var _chips: CPUParticles3D
+var _contact: MeshInstance3D
 var _stun_arcs: Array[MeshInstance3D] = []
 var _stun_light: OmniLight3D
 var _stun_mat: StandardMaterial3D
@@ -178,6 +189,38 @@ func _make_grind() -> void:
 	ramp.set_color(1, Color(1.0, 0.4, 0.1, 0.0))
 	_grind.color_ramp = ramp
 	add_child(_grind)
+	_chips = CPUParticles3D.new()
+	_chips.emitting = false
+	_chips.amount = 40
+	_chips.lifetime = 0.9
+	_chips.local_coords = false
+	_chips.direction = Vector3(0.3, 0.6, 0.0)
+	_chips.spread = 120.0
+	_chips.initial_velocity_min = 1.5
+	_chips.initial_velocity_max = 4.0
+	_chips.gravity = Vector3(0, -14.0, 0)
+	_chips.angular_velocity_min = -720.0
+	_chips.angular_velocity_max = 720.0
+	_chips.scale_amount_min = 0.6
+	_chips.scale_amount_max = 1.4
+	var chip := BoxMesh.new()
+	chip.size = Vector3(0.06, 0.015, 0.04)
+	var cm := StandardMaterial3D.new()
+	cm.albedo_color = CHIP_COLOR
+	cm.metallic = 0.9
+	cm.roughness = 0.35
+	chip.material = cm
+	_chips.mesh = chip
+	add_child(_chips)
+	var dot := SphereMesh.new()
+	dot.radius = 0.09
+	dot.height = 0.18
+	_contact = MeshInstance3D.new()
+	_contact.mesh = dot
+	_contact.material_override = _glow_mat(Color(4.0, 3.2, 2.2))
+	_contact.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_contact.visible = false
+	add_child(_contact)
 	_grind_light = OmniLight3D.new()
 	_grind_light.light_color = SPARK_LIGHT
 	_grind_light.omni_range = maxf(_size.x, 2.0) * 1.5
@@ -189,6 +232,19 @@ func _update_grind(on: bool) -> void:
 	var tip: Vector3 = robot_view.weapon_tip("grind")
 	_grind.position = tip
 	_grind.emitting = on
+	# 武器ごとに火花の出し方を変える（丸ノコは吹き上がる扇、ドリルは先の周りへ丸く。ドリルは削りくずも）
+	var saw: bool = robot_view.grind_kind() == "saw"
+	_grind.direction = SAW_SPARK_DIR if saw else DRILL_SPARK_DIR
+	_grind.spread = SAW_SPARK_SPREAD if saw else DRILL_SPARK_SPREAD
+	var speed: Vector2 = SAW_SPARK_SPEED if saw else DRILL_SPARK_SPEED
+	_grind.initial_velocity_min = speed.x
+	_grind.initial_velocity_max = speed.y
+	_chips.position = tip
+	_chips.emitting = on and not saw
+	_contact.position = tip
+	_contact.visible = on
+	if on:
+		_contact.scale = Vector3.ONE * (0.75 + 0.35 * absf(sin(_clock * 41.0) * sin(_clock * 23.0)))
 	_grind_light.position = tip + Vector3(0, 0.3, 0)
 	_grind_light.light_energy = SPARK_LIGHT_ENERGY * (0.7 + 0.3 * sin(_clock * 53.0) * sin(_clock * 31.0)) if on else 0.0
 

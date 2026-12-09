@@ -37,8 +37,8 @@ const STEEL := Color(0.62, 0.62, 0.6)
 ## place：front（前の左右か真ん中）、low（前の真ん中の下。すくう・押す武器）、top（上。撃つ武器）。
 ## size：機体の長さに対する武器の長さ（bumper は機体の幅に対する武器の幅）
 const WEAPON_LOOKS: Dictionary = {
-	"weapon_drill": {"place": "front", "size": 0.6},
-	"weapon_saw": {"place": "front", "size": 0.55},
+	"weapon_drill": {"place": "front", "size": 0.6, "spin_axis": Vector3.RIGHT},
+	"weapon_saw": {"place": "front", "size": 0.55, "spin_axis": Vector3.BACK},
 	"weapon_spike": {"place": "front", "size": 0.55},
 	"weapon_flamethrower": {"place": "front", "size": 0.5},
 	"weapon_lifter": {"place": "low", "size": 0.5},
@@ -52,8 +52,19 @@ const TIP_IDS: Dictionary = {
 	"grind": ["weapon_drill", "weapon_saw"], "flame": ["weapon_flamethrower"], "strike": ["weapon_spike"],
 	"ram": ["weapon_bumper"], "lift": ["weapon_lifter"], "shoot": ["weapon_mg", "weapon_rocket"],
 }
-## 回る部分（ドリルの刃）の回る速さ（ラジアン/秒）
-const SPIN_SPEED: float = 30.0
+## 回る部分（ドリルの刃・丸ノコの刃）の回る速さ（ラジアン/秒）：削っている間と、ふだん（空回り）。速さが変わる早さ（1秒あたり）
+const SPIN_SPEED: float = 42.0
+const SPIN_IDLE: float = 9.0
+const SPIN_RAMP: float = 4.0
+## 削っている間の武器の震え（m）と速さ（1秒あたりの揺れの回数のもと）
+const GRIND_SHAKE: float = 0.02
+const GRIND_SHAKE_HZ: float = 47.0
+## 刃の熱：削っている間に赤く焼け（1秒で HEAT_UP）、離すと冷める（1秒で HEAT_DOWN）。焼けた色（明るさが 1 を超える分は光がにじむ）
+const HEAT_UP: float = 0.8
+const HEAT_DOWN: float = 0.35
+const HEAT_COLOR := Color(2.4, 0.75, 0.2)
+## 丸ノコの刃が速く回るときの残像の円盤（濃さの最大）
+const BLUR_ALPHA: float = 0.45
 
 var body: RobotBody
 var legs: AntLegs
@@ -63,9 +74,15 @@ var chassis: Chassis3DView
 var _weapon_marks: Node3D
 ## 武器の ID ごとの先の位置（この見た目から見た位置。炎・火花・弾が出る所）
 var _tips: Dictionary = {}
-## 回る部分（ドリルの刃）。spinning が true の間だけ回す
-var _spin_parts: Array[Node3D] = []
+## 回る部分（ドリルの刃・丸ノコの刃）。{ node, axis（回る軸。部品から見た向き）, blur（残像の円盤。なければ null） }。
+## ふだんは空回りし、spinning（削っている）の間は速く回って震え、刃が焼ける
+var _spin_parts: Array[Dictionary] = []
 var spinning: bool = false
+var _spin_rate: float = 0.0
+var _spin_clock: float = 0.0
+## 刃の焼け具合（0〜1）と、刃に重ねる焼けた色
+var heat: float = 0.0
+var _heat_mat: StandardMaterial3D
 ## 見た目の本体（爆発で部品をばらすもの）。人型でない機体は chassis、蟻型は胴体のモデル
 var look: Node3D
 ## 蟻型の前の武器の付け根（モデルの weapon_N。なければ空）
@@ -279,7 +296,7 @@ func _place_weapon(id: String, look: Dictionary, at: Vector3) -> void:
 	_tips[id] = at + model.position + tip * s
 	var spin: Node = model.find_child("spin", true, false)
 	if spin is Node3D:
-		_spin_parts.append(spin)
+		_add_spin(spin as Node3D, look.get("spin_axis", Vector3.RIGHT))
 
 
 ## モデルがないときの仮の形を holder に組み、先の位置（holder から見た位置）を返す
@@ -313,7 +330,42 @@ func _fallback_weapon(id: String, holder: Node3D) -> Vector3:
 			mi = _add(cone, Vector3(l * 0.5, 0, 0), STEEL if id != "weapon_flamethrower" else DARK)
 			mi.rotation = Vector3(0, 0, -PI * 0.5) if id != "weapon_saw" else Vector3(PI * 0.5, 0, 0)
 	mi.reparent(holder, false)
+	if WEAPON_LOOKS[id].has("spin_axis"):
+		_add_spin(mi, Vector3.UP)  # 仮の形は円柱を倒して置いているので、円柱の軸（上）で回す
 	return Vector3(l, 0, 0)
+
+
+## 回る部分を登録する。円盤の刃（丸ノコ）には、速く回るときの残像の円盤を重ねる。刃には焼けた色を重ねる
+func _add_spin(node: Node3D, axis: Vector3) -> void:
+	var blur: MeshInstance3D = null
+	if axis == Vector3.BACK and node is MeshInstance3D:
+		var box: AABB = (node as MeshInstance3D).get_aabb()
+		var disc := CylinderMesh.new()
+		disc.top_radius = box.size.x * 0.5
+		disc.bottom_radius = box.size.x * 0.5
+		disc.height = maxf(box.size.z, 0.01) * 1.3
+		disc.radial_segments = 40
+		blur = MeshInstance3D.new()
+		blur.mesh = disc
+		blur.rotation = Vector3(PI * 0.5, 0, 0)  # 円柱の軸（上）を回る軸（z）へ
+		var m := StandardMaterial3D.new()
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.albedo_color = Color(0.55, 0.55, 0.58, 0.0)
+		m.metallic = 0.8
+		m.roughness = 0.25
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		blur.material_override = m
+		blur.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.get_parent().add_child(blur)
+		blur.position = node.position
+	if node is GeometryInstance3D:
+		if _heat_mat == null:
+			_heat_mat = StandardMaterial3D.new()
+			_heat_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			_heat_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+			_heat_mat.albedo_color = Color(0, 0, 0)
+		(node as GeometryInstance3D).material_overlay = _heat_mat
+	_spin_parts.append({"node": node, "axis": axis, "blur": blur})
 
 
 ## 付けているスキル（parts.json のスキルのID）の印を作り直す。ブースターは後ろ向きのジェット（モデル）と、使っている間の噴射
@@ -384,9 +436,42 @@ func _process(delta: float) -> void:
 		chassis.animate(body.linear_velocity.dot(body.global_transform.basis.x), delta)
 	for fl: BoostFlameView in _boost_flames:
 		fl.active = boosting
-	if spinning:
-		for sp: Node3D in _spin_parts:
-			sp.rotate_object_local(Vector3.RIGHT, SPIN_SPEED * delta)
+	_animate_spin(delta)
+
+
+## 刃を回す（ふだんは空回り、削っている間は速く）。削っている間は武器を震わせ、刃を焼く
+func _animate_spin(delta: float) -> void:
+	if _spin_parts.is_empty():
+		_weapon_marks.position = Vector3.ZERO
+		return
+	var want: float = 0.0 if body.disabled else (SPIN_SPEED if spinning else SPIN_IDLE)
+	_spin_rate = lerpf(_spin_rate, want, minf(1.0, SPIN_RAMP * delta))
+	_spin_clock += delta
+	heat = clampf(heat + (HEAT_UP if spinning else -HEAT_DOWN) * delta, 0.0, 1.0)
+	if _heat_mat != null:
+		_heat_mat.albedo_color = HEAT_COLOR * (heat * heat)
+	var fast: float = clampf((_spin_rate - SPIN_IDLE) / (SPIN_SPEED - SPIN_IDLE), 0.0, 1.0)
+	for sp: Dictionary in _spin_parts:
+		var node: Node3D = sp["node"]
+		node.rotate_object_local(sp["axis"], _spin_rate * delta)
+		var blur: MeshInstance3D = sp["blur"]
+		if blur != null:
+			var m := blur.material_override as StandardMaterial3D
+			m.albedo_color.a = BLUR_ALPHA * fast
+			blur.visible = fast > 0.02
+	# 削っている間は武器が細かく震える（向きの違う2つの揺れを重ねる。乱数は使わない）
+	var shake: float = GRIND_SHAKE * fast if spinning else 0.0
+	_weapon_marks.position = Vector3(sin(_spin_clock * GRIND_SHAKE_HZ), sin(_spin_clock * GRIND_SHAKE_HZ * 1.37 + 1.0),
+		sin(_spin_clock * GRIND_SHAKE_HZ * 0.83 + 2.0)) * shake
+
+
+## 削る武器の種類（火花の出し方を変える）："saw"・"drill"・""（付けていない）
+func grind_kind() -> String:
+	if _tips.has("weapon_drill"):
+		return "drill"
+	if _tips.has("weapon_saw"):
+		return "saw"
+	return ""
 
 
 func _box(size: Vector3, pos: Vector3, color: Color) -> MeshInstance3D:
