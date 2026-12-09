@@ -206,6 +206,95 @@ func test_robot_view_uses_part_models() -> void:
 	sandbox.queue_free()
 
 
+func test_thruster_fx_spools_up_and_down() -> void:
+	# 噴射の見た目：噴かすと炎が伸びきって火花と煙を出し、床が近ければ砂ぼこりも出す。止めると縮んで消える
+	var tree := Engine.get_main_loop() as SceneTree
+	var th: Node3D = load("res://view/arena3d/thruster_fx.gd").new()
+	tree.root.add_child(th)
+	th.setup(0.12, 1.0, true, true)
+	var dt: float = 1.0 / 60.0
+	for k: int in 12:
+		th.update(true, Vector3(0, 1, 0), Vector3.DOWN, dt, Vector3.ZERO)
+	check_eq(th.throttle, 1.0, "噴かし続けると炎は伸びきる")
+	check(th._outer.visible and th._sparks.emitting, "炎が見え、火花を出す")
+	check(th.dusting and th._dust.emitting and not th._smoke.emitting, "床が近いと煙の代わりに砂ぼこりを出す")
+	th.update(true, Vector3(0, 9, 0), Vector3.DOWN, dt)
+	check(not th.dusting and th._smoke.emitting, "床が遠ければ砂ぼこりは出さず、煙を出す")
+	th.update(false, Vector3(0, 1, 0), Vector3.DOWN, dt * 4.0)
+	check(th.throttle > 0.0 and th.throttle < 1.0 and th._outer.visible, "止めた直後は縮みながら見えている")
+	for k: int in 20:
+		th.update(false, Vector3(0, 1, 0), Vector3.DOWN, dt)
+	check(th.throttle == 0.0 and not th._outer.visible and not th._sparks.emitting, "止めてしばらくすると消える")
+	th.queue_free()
+
+
+func test_impact_fx_cleans_up_after_itself() -> void:
+	# 火花・砂ぼこり・爆発・撃った煙は一度だけ出して、消えたら片付ける。爆発は強く光る
+	var tree := Engine.get_main_loop() as SceneTree
+	var fx: Node3D = load("res://view/arena3d/impact_fx.gd").new()
+	tree.root.add_child(fx)
+	fx.sparks(Vector3(0, 1, 0), Vector3.UP, 1.0)
+	fx.dust(Vector3.ZERO, 0.8)
+	fx.explosion(Vector3(2, 1, 0))
+	fx.puff(Vector3(0, 1, 0), Vector3.RIGHT)
+	check_eq(fx.count(), 4, "出した演出の数")
+	var light: OmniLight3D = (fx._bursts[2] as Dictionary)["light"]
+	var first: float = light.light_energy
+	check(first > 5.0, "爆発は強く光る")
+	fx._process(0.05)
+	check(fx.count() == 4 and light.light_energy < first, "光はすぐに弱まる")
+	fx._process(3.0)
+	check_eq(fx.count(), 0, "時間がたつと全部片付く")
+	await tree.process_frame
+	await tree.process_frame
+	check_eq(fx.get_child_count(), 0, "片付けた演出のノードも消す")
+	fx.queue_free()
+
+
+func test_weapon_fx_reacts_to_battle_log() -> void:
+	# 試合の記録の体当たり・ハンマーの当たり・爆発で火花や爆発を出す。ブースターとジェットパックは噴射の見た目で噴く
+	var tree := Engine.get_main_loop() as SceneTree
+	var sandbox: Node3D = (load("res://view/arena3d/sandbox_3d.tscn") as PackedScene).instantiate()
+	tree.root.add_child(sandbox)
+	var fx: Node3D = null
+	for c: Node in sandbox.get_children():
+		if c.get_script() == load("res://view/arena3d/weapon3d_fx_view.gd"):
+			fx = c
+	check(fx != null, "武器の見た目がある")
+	var world = sandbox.world
+	world.log.append({"type": "ram", "t": world.time, "pos": Vector3(0, 1, 0), "speed": 6.0, "power": 0.8, "damage": [0.0, 0.0]})
+	world.log.append({"type": "strike", "t": world.time, "robot": 0, "target": 1, "weapon": "", "hit": true, "damage": 0.0,
+		"pos": Vector3(1, 1, 0)})
+	world.log.append({"type": "explode", "t": world.time, "robot": 0, "id": 0, "pos": Vector3(2, 1, 0), "direct": false,
+		"damage": 0.0})
+	await tree.process_frame
+	check(fx._impact.count() >= 4, "体当たり・ハンマー（火花と砂ぼこり）・爆発を出す")
+	# 噴射：画面の毎フレームの書き込みを止めて、ブースターとジェットパックを噴かす
+	sandbox._booster[0] = true
+	sandbox._apply_loadout(0)
+	world.place_robot(0, Vector3(-3, 0, -12), 0)
+	for k: int in 30:
+		await tree.physics_frame
+	sandbox.set_process(false)
+	var v = sandbox.robot_views[0]
+	v.boosting = true
+	v.jetting = true
+	for k: int in 12:
+		await tree.physics_frame
+		await tree.process_frame
+	var thr = load("res://view/arena3d/thruster_fx.gd")
+	check(v._boost_flames.size() == 2 and v._boost_flames.all(func(n: Node) -> bool: return n.get_script() == thr),
+		"ブースターの噴射口2つに噴射の見た目")
+	check(v._boost_flames[0].throttle == 1.0 and v._jet_flames[0].throttle == 1.0, "噴かすと炎が伸びきる")
+	check(v._jet_flames.all(func(n: Node) -> bool: return n.dusting), "床の上でジェットパックを噴かすと砂ぼこり")
+	v.boosting = false
+	v.jetting = false
+	for k: int in 30:
+		await tree.process_frame
+	check(v._boost_flames[0].throttle == 0.0 and v._jet_flames[0].throttle == 0.0, "止めると消える")
+	sandbox.queue_free()
+
+
 func test_ant_legs_walk_with_tripod_gait() -> void:
 	# 蟻型の脚：歩くと脚が踏み出し、浮いている脚はいつも3本まで（三脚歩行）。脚先は地面の近くにある
 	var tree := Engine.get_main_loop() as SceneTree

@@ -1,13 +1,15 @@
 # 3D物理の実験の機体の見た目。多脚フレームは蟻型の6本脚（胴体は frame_spider.glb の "body"、なければ箱や円柱で仮に組む）。
 # ほかのフレームは parts.json のモデルを当たり判定の箱の大きさにそろえて置き、底を地面に合わせる（なければ箱とタイヤ）。
 # リフター・ロケット・ブースター・フックの発射機はチームのモデル、ジェットパックは左右のタンクと噴射口を部品で組む。
-# 物理の体の位置と向きを読んで写すだけ。
+# ブースターとジェットパックの噴射口からは thruster_fx.gd の炎・火花・煙を出す。物理の体の位置と向きを読んで写すだけ。
 # 物理は1秒に60回、描画はそれより速いことがあるので、前後2回の刻みの間をなめらかにつなぐ。脚は ant_legs.gd が歩かせる。
 extends Node3D
 
 const RobotBody := preload("res://battle3d/robot_body.gd")
 const AntLegs := preload("res://view/arena3d/ant_legs.gd")
 const PartModels := preload("res://view/arena/part_models.gd")
+const ThrusterFx := preload("res://view/arena3d/thruster_fx.gd")
+const StageBuilder := preload("res://battle3d/stage_builder.gd")
 
 ## 蟻型の胴体のモデル。前は +x、上は +y。"body" が胴体、leg_N が脚の付け根の目印、weapon_N が銃の付け根の目印
 const MODEL_PATH: String = "res://assets/models/parts/frame_spider.glb"
@@ -43,7 +45,12 @@ const HAMMER_BACK_SEC: float = 0.45
 const LIFTER_COLOR := Color(0.75, 0.6, 0.15)
 const LAUNCHER_COLOR := Color(0.35, 0.37, 0.4)
 const BOOSTER_COLOR := Color(0.25, 0.25, 0.27)
-const BOOST_FLAME_COLOR := Color(1.0, 0.6, 0.2)
+## 噴射の炎：ブースターとジェットパックの噴射口の半径と炎の長さ（m）、轟音の高さ
+const BOOST_EXIT_R: float = 0.12
+const BOOST_FLAME_LEN: float = 1.1
+const BOOST_PITCH: float = 1.25
+const JET_FLAME_LEN: float = 1.15
+const JET_PITCH: float = 0.85
 
 ## 武器・スキル・フックの発射機のモデル（チームの glb）。なければ箱や筒で仮に描く
 const ROCKET_PATH: String = "res://assets/models/parts/weapon_rocket.glb"
@@ -71,14 +78,16 @@ var body: RobotBody
 var legs: AntLegs
 ## 武器の印を入れる入れ物（付け替えたら作り直す）
 var _weapon_marks: Node3D
-## スキルの印を入れる入れ物と、ブースターの炎（使っている間だけ見せる）
+## スキルの印を入れる入れ物と、ブースターの噴射（thruster_fx.gd。使っている間だけ噴く）
 var _skill_marks: Node3D
-var _boost_flames: Array[MeshInstance3D] = []
+var _boost_flames: Array[Node3D] = []
 ## ブースターが効いているか（画面が毎フレーム入れる）
 var boosting: bool = false
-## ジェットパックの炎（機体の底から下へ。噴かしている間だけ見せる）と、噴かしているか（画面が毎フレーム入れる）
-var _jet_flames: Array[MeshInstance3D] = []
+## ジェットパックの噴射（左右の噴射口から下へ。噴かしている間だけ噴く）と、噴かしているか（画面が毎フレーム入れる）
+var _jet_flames: Array[Node3D] = []
 var jetting: bool = false
+## ジェットパックの噴射の当たる床の位置（噴射口ごと。近くに床がなければ null）。物理の刻みで探す
+var _jet_ground: Array = []
 ## ハンマーの腕（軸で回す入れ物）と、振り始めてからの秒数（負なら振っていない）、振り上げにかける秒数
 var hammer_arms: Array[Node3D] = []
 var _swing_t: float = -1.0
@@ -387,17 +396,12 @@ func set_skills(ids: Array) -> void:
 			mn.rotation = Vector3(0, 0, PI * 0.5)  # 後ろ（-x）へ向ける
 			mn.reparent(_skill_marks, false)
 			boost_exits.append(_skill_marks.position + Vector3(-size.x * 0.5 - 0.3, size.y * 0.1, sz * size.z * 0.25))
-	for e: Vector3 in boost_exits:
-		var flame := SphereMesh.new()
-		flame.radius = 0.16
-		flame.height = 0.6
-		var mf := _add(flame, e - _skill_marks.position + Vector3(-0.3, 0, 0), BOOST_FLAME_COLOR)
-		mf.rotation = Vector3(0, 0, PI * 0.5)
-		var m := mf.material_override as StandardMaterial3D
-		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mf.visible = false
-		mf.reparent(_skill_marks, false)
-		_boost_flames.append(mf)
+	# 噴射：芯に明るい輪の並ぶ強い炎。光と轟音は1つめの噴射口だけ
+	for k: int in boost_exits.size():
+		var th := ThrusterFx.new()
+		_skill_marks.add_child(th)
+		th.setup(BOOST_EXIT_R, BOOST_FLAME_LEN, true, k == 0, BOOST_PITCH)
+		_boost_flames.append(th)
 
 
 ## ジェットパック：胴の左右に張り出した腕の先に、縦のタンク（上は丸く、機体の色の帯）と下向きの噴射口を1つずつ。
@@ -432,18 +436,14 @@ func _build_jetpack(color: Color) -> void:
 		jet_exits.append(Vector3(x, nozzle_y - JET_NOZZLE_H * 0.5, z))
 
 
-## ジェットパックの炎：左右の噴射口から下へ伸びる（ブースターと同じ色）。ジェットパックの見た目と一緒に隠れる
+## ジェットパックの噴射：左右の噴射口から下へ。光と轟音は1つめだけ。ジェットパックの見た目と一緒に隠れる
 func _add_jet_flames() -> void:
-	for e: Vector3 in jet_exits:
-		var flame := CylinderMesh.new()
-		flame.top_radius = JET_TANK_R * 0.85
-		flame.bottom_radius = 0.02
-		flame.height = 0.7
-		var mf := _add(flame, e + Vector3(0, -0.35, 0), BOOST_FLAME_COLOR)
-		(mf.material_override as StandardMaterial3D).shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mf.visible = false
-		mf.reparent(_jetpack, false)
-		_jet_flames.append(mf)
+	for k: int in jet_exits.size():
+		var th := ThrusterFx.new()
+		_jetpack.add_child(th)
+		th.setup(JET_TANK_R * 0.9, JET_FLAME_LEN, false, k == 0, JET_PITCH)
+		_jet_flames.append(th)
+		_jet_ground.append(null)
 
 
 ## チェーンフックの発射機を付け外しする。tip は機体から見た撃ち出す位置（Hook3D.muzzle と同じ所）で、
@@ -493,6 +493,18 @@ func _physics_process(_delta: float) -> void:
 	# 置き直したとき（大きく飛んだとき）は、前の位置からなめらかにつながない
 	_prev = now if _curr.origin.distance_to(now.origin) > JUMP_DIST else _curr
 	_curr = now
+	# ジェットパックの噴射の先に床があれば、砂ぼこりを出す所として覚える（床を探すのは物理の刻みの中だけ）
+	var on: bool = jetting and body.has_jetpack and is_inside_tree()
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state if on else null
+	for k: int in _jet_ground.size():
+		_jet_ground[k] = null
+		if space == null:
+			continue
+		var from: Vector3 = now * jet_exits[k]
+		var q := PhysicsRayQueryParameters3D.create(from, from - now.basis.y * ThrusterFx.DUST_RANGE, StageBuilder.LAYER_STAGE)
+		var hit: Dictionary = space.intersect_ray(q)
+		if not hit.is_empty():
+			_jet_ground[k] = hit["position"]
 
 
 func _process(delta: float) -> void:
@@ -509,15 +521,13 @@ func _process(delta: float) -> void:
 			_swing_t = -1.0
 	if _jetpack != null:
 		_jetpack.visible = body.has_jetpack
-	for fl: MeshInstance3D in _boost_flames:
-		fl.visible = boosting
-		if boosting:
-			fl.scale = Vector3.ONE * (0.8 + 0.4 * absf(sin(float(Time.get_ticks_msec()) * 0.05)))
+	# 噴射：ブースターは機体の後ろへ、ジェットパックは機体の下へ噴く
+	var xf: Transform3D = global_transform
+	for k: int in _boost_flames.size():
+		(_boost_flames[k] as ThrusterFx).update(boosting, xf * boost_exits[k], -xf.basis.x, delta)
+	var jet_on: bool = jetting and body.has_jetpack
 	for k: int in _jet_flames.size():
-		var jf: MeshInstance3D = _jet_flames[k]
-		jf.visible = jetting
-		if jetting:
-			jf.scale = Vector3(1.0, 0.8 + 0.5 * absf(sin(float(Time.get_ticks_msec()) * 0.04 + float(k))), 1.0)
+		(_jet_flames[k] as ThrusterFx).update(jet_on, xf * jet_exits[k], -xf.basis.y, delta, _jet_ground[k])
 
 
 func _box(size: Vector3, pos: Vector3, color: Color) -> MeshInstance3D:

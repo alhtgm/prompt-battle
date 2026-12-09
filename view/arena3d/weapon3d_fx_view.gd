@@ -1,43 +1,54 @@
-# 3D物理の実験の武器の見た目。飛んでいるロケット（BattleWorld.weapons.rockets を読む）と、
-# 試合の記録の「爆発」「持ち上げ」「ハンマーの当たり」「フックの命中」から出す一瞬の光を描く。
-# チェーンフック（BattleWorld.hooks を読む）は、しまってあれば機体の前にフックだけ、出ていれば鎖でつないで描く。状態は書き換えない。
+# 3D物理の実験の武器の見た目。飛んでいるロケット（BattleWorld.weapons.rockets を読む。撃った煙と煙の尾つき）と、
+# 試合の記録の「体当たり」「ハンマーの当たり」「持ち上げ」「フックの命中」の火花、「爆発」の火の玉と煙（impact_fx.gd）を描く。
+# チェーンフック（BattleWorld.hooks を読む）は、しまってあれば機体の前にフックだけ、出ていれば鎖でつないで描き、
+# 引き寄せている間は引きずられる機体の足もとに火花を散らす。状態は書き換えない。
 extends Node3D
 
 const BattleWorld := preload("res://battle3d/battle_world.gd")
 const Hook3D := preload("res://battle3d/hook_3d.gd")
+const ImpactFx := preload("res://view/arena3d/impact_fx.gd")
 
+## ロケットの胴・先と羽・噴射の色、噴射の光の強さと届く距離（m）
 const ROCKET_COLOR := Color(0.85, 0.85, 0.8)
+const ROCKET_TRIM_COLOR := Color(0.6, 0.12, 0.08)
 const FLAME_COLOR := Color(1.0, 0.55, 0.15)
-const BLAST_COLOR := Color(1.0, 0.6, 0.2)
+const ROCKET_LIGHT: float = 1.5
+const ROCKET_LIGHT_RANGE: float = 2.5
+## ロケットの尾（胴の中心から後ろへ m）。煙の尾はここから出る
+const ROCKET_TAIL: float = 0.35
 const LIFT_COLOR := Color(1.0, 0.85, 0.3)
-## 爆発・持ち上げの光が広がって消えるまでの秒数と、最後の大きさ（m）
-const BLAST_SEC: float = 0.45
-const BLAST_SIZE: float = 3.0
+## 持ち上げの光が広がって消えるまでの秒数と、最後の大きさ（m）
 const LIFT_SEC: float = 0.3
 const LIFT_SIZE: float = 1.6
-## ハンマーが当たったときの光（色・消えるまでの秒数・最後の大きさ m）
-const STRIKE_COLOR := Color(1.0, 0.7, 0.35)
-const STRIKE_SEC: float = 0.25
-const STRIKE_SIZE: float = 2.0
-## チェーンフック：鎖の輪の色・間隔（m）・最大の数、フックの色、命中の光
+## 火花の強さ（impact_fx.gd の power）：体当たりは これ + ぶつかった強さ（0〜1）、ほかは決まった強さ
+const RAM_SPARK_MIN: float = 0.25
+const STRIKE_SPARK: float = 1.0
+const LIFT_SPARK: float = 0.5
+const HOOK_SPARK: float = 0.6
+## ハンマーの当たり・持ち上げで、当たった所のこれだけ下（m）に砂ぼこりを出す
+const DUST_BELOW: float = 0.45
+## チェーンフック：鎖の輪の色・間隔（m）・最大の数、フックの色
 const CHAIN_COLOR := Color(0.32, 0.33, 0.35)
 const LINK_SPACING: float = 0.2
 const MAX_LINKS: int = 160
 const HOOK_COLOR := Color(0.78, 0.74, 0.66)
-const HOOK_HIT_COLOR := Color(1.0, 0.9, 0.5)
-const HOOK_HIT_SEC: float = 0.2
-const HOOK_HIT_SIZE: float = 1.4
 
 var world: BattleWorld
-## 機体ごとの {"chain": MultiMeshInstance3D, "head": Node3D}
+## 火花・爆発・煙を出す係（impact_fx.gd）
+var _impact: ImpactFx
+## 機体ごとの {"chain": MultiMeshInstance3D, "head": Node3D, "drag": CPUParticles3D（引きずられる機体の足もとの火花）}
 var _hook_views: Array[Dictionary] = []
 var _rocket_views: Dictionary = {}
+## ロケットごとの煙の尾（ロケットが消えても、出した煙が消えるまで _impact が預かる）
+var _rocket_trails: Dictionary = {}
 var _flashes: Array[Dictionary] = []
 var _log_read: int = 0
 
 
 func setup(target: BattleWorld) -> void:
 	world = target
+	_impact = ImpactFx.new()
+	add_child(_impact)
 
 
 func _process(delta: float) -> void:
@@ -49,13 +60,18 @@ func _process(delta: float) -> void:
 		var e: Dictionary = world.log[_log_read]
 		_log_read += 1
 		if e["type"] == "explode":
-			_flash(e["pos"], BLAST_COLOR, BLAST_SEC, BLAST_SIZE)
+			_impact.explosion(e["pos"])
+		elif e["type"] == "ram":
+			_impact.sparks(e["pos"], Vector3.UP, RAM_SPARK_MIN + float(e["power"]))
 		elif e["type"] == "lift":
 			_flash(e["pos"], LIFT_COLOR, LIFT_SEC, LIFT_SIZE)
+			_impact.sparks(e["pos"], Vector3.UP, LIFT_SPARK)
+			_impact.dust((e["pos"] as Vector3) + Vector3.DOWN * DUST_BELOW, LIFT_SPARK)
 		elif e["type"] == "strike" and e["hit"]:
-			_flash(e["pos"], STRIKE_COLOR, STRIKE_SEC, STRIKE_SIZE)
+			_impact.sparks(e["pos"], Vector3.UP, STRIKE_SPARK)
+			_impact.dust((e["pos"] as Vector3) + Vector3.DOWN * DUST_BELOW, STRIKE_SPARK)
 		elif e["type"] == "hook" and e["hit"]:
-			_flash(e["pos"], HOOK_HIT_COLOR, HOOK_HIT_SEC, HOOK_HIT_SIZE)
+			_impact.sparks(e["pos"], Vector3.UP, HOOK_SPARK)
 	_update_rockets()
 	_update_hooks()
 	for k: int in range(_flashes.size() - 1, -1, -1):
@@ -71,9 +87,10 @@ func _process(delta: float) -> void:
 		(mi.material_override as StandardMaterial3D).albedo_color.a = 1.0 - u
 
 
-## 飛んでいるロケットの数だけ見た目を置き、なくなったものは消す
+## 飛んでいるロケットの数だけ見た目を置き、なくなったものは消す。撃った所に煙を出し、尾から煙を引く
 func _update_rockets() -> void:
 	var alive: Dictionary = {}
+	var clock: float = float(Time.get_ticks_msec()) * 0.001
 	for r in world.weapons.rockets:
 		alive[r.id] = true
 		var node: Node3D = _rocket_views.get(r.id)
@@ -81,33 +98,76 @@ func _update_rockets() -> void:
 			node = _make_rocket()
 			add_child(node)
 			_rocket_views[r.id] = node
+			var made: CPUParticles3D = _impact.make_trail()
+			add_child(made)
+			_rocket_trails[r.id] = made
+			_impact.puff(r.pos, r.vel)
 		node.global_position = r.pos
 		if r.vel.length_squared() > 1e-4:
 			node.look_at(r.pos + r.vel, Vector3.UP if absf(r.vel.normalized().y) < 0.99 else Vector3.RIGHT)
+		(node.get_node("Flame") as Node3D).scale = Vector3(1.0, 0.8 + 0.25 * sin(clock * 61.0) * sin(clock * 37.0), 1.0)
+		var trail: CPUParticles3D = _rocket_trails[r.id]
+		trail.global_transform = node.global_transform.translated_local(Vector3(0, 0, ROCKET_TAIL))
+		trail.emitting = true
 	for id: Variant in _rocket_views.keys():
 		if not alive.has(id):
 			(_rocket_views[id] as Node3D).queue_free()
 			_rocket_views.erase(id)
+			var trail: CPUParticles3D = _rocket_trails[id]
+			_rocket_trails.erase(id)
+			trail.emitting = false
+			_impact.keep(trail, trail.lifetime)
 
 
+## ロケット：金属の胴、色の付いた先と4枚の羽、尾から後ろへ伸びる炎と小さな光。進む向きは -z
 func _make_rocket() -> Node3D:
 	var root := Node3D.new()
 	var body := MeshInstance3D.new()
 	var cap := CapsuleMesh.new()
-	cap.radius = 0.12
-	cap.height = 0.6
+	cap.radius = 0.11
+	cap.height = 0.62
 	body.mesh = cap
 	body.rotation = Vector3(PI * 0.5, 0, 0)  # カプセルの長い向きを、進む向き（-z）にそろえる
-	body.material_override = _unshaded(ROCKET_COLOR)
+	body.material_override = _metal(ROCKET_COLOR)
 	root.add_child(body)
+	var nose := MeshInstance3D.new()
+	var cone := CylinderMesh.new()
+	cone.top_radius = 0.0
+	cone.bottom_radius = 0.105
+	cone.height = 0.2
+	nose.mesh = cone
+	nose.rotation = Vector3(-PI * 0.5, 0, 0)  # 円すいの先（+y）を前（-z）へ
+	nose.position = Vector3(0, 0, -0.36)
+	nose.material_override = _metal(ROCKET_TRIM_COLOR)
+	root.add_child(nose)
+	for k: int in 4:
+		var fin := MeshInstance3D.new()
+		var fm := BoxMesh.new()
+		fm.size = Vector3(0.02, 0.14, 0.16)
+		fin.mesh = fm
+		var a: float = PI * 0.5 * k
+		fin.position = Vector3(sin(a) * 0.15, cos(a) * 0.15, 0.22)
+		fin.rotation = Vector3(0, 0, -a)  # 羽の板を胴から外へ向ける
+		fin.material_override = _metal(ROCKET_TRIM_COLOR)
+		root.add_child(fin)
 	var flame := MeshInstance3D.new()
-	var sp := SphereMesh.new()
-	sp.radius = 0.14
-	sp.height = 0.28
-	flame.mesh = sp
-	flame.position = Vector3(0, 0, 0.35)
-	flame.material_override = _unshaded(FLAME_COLOR)
+	var fc := CylinderMesh.new()
+	fc.top_radius = 0.0
+	fc.bottom_radius = 0.09
+	fc.height = 0.45
+	flame.mesh = fc
+	flame.name = "Flame"
+	flame.rotation = Vector3(PI * 0.5, 0, 0)  # 円すいの先（+y）を後ろ（+z）へ
+	flame.position = Vector3(0, 0, 0.31 + 0.225)
+	flame.material_override = ImpactFx.glow(Color(FLAME_COLOR, 0.85))
 	root.add_child(flame)
+	var light := OmniLight3D.new()
+	light.light_color = FLAME_COLOR
+	light.light_energy = ROCKET_LIGHT
+	light.omni_range = ROCKET_LIGHT_RANGE
+	light.shadow_enabled = false
+	light.position = Vector3(0, 0, 0.5)
+	root.add_child(light)
 	return root
 
 
@@ -121,6 +181,12 @@ func _update_hooks() -> void:
 		var h = world.hooks.hooks[i]
 		var chain: MultiMeshInstance3D = _hook_views[i]["chain"]
 		var head: Node3D = _hook_views[i]["head"]
+		# 引き寄せている間は、引きずられる機体の足もとに火花
+		var drag: CPUParticles3D = _hook_views[i]["drag"]
+		drag.emitting = h.equipped and h.state == Hook3D.PULLING and h.target >= 0 and h.target < world.robots.size()
+		if drag.emitting:
+			var victim = world.robots[h.target]
+			drag.global_position = victim.global_position + Vector3.DOWN * victim.size.y * 0.5
 		head.visible = h.equipped
 		chain.visible = h.equipped and h.state != Hook3D.IDLE
 		if not h.equipped:
@@ -196,7 +262,9 @@ func _make_hook_view() -> Dictionary:
 		barb.material_override = _metal(HOOK_COLOR)
 		head.add_child(barb)
 	add_child(head)
-	return {"chain": chain, "head": head}
+	var drag: CPUParticles3D = _impact.make_drag_sparks()
+	add_child(drag)
+	return {"chain": chain, "head": head, "drag": drag}
 
 
 static func _metal(color: Color) -> StandardMaterial3D:
