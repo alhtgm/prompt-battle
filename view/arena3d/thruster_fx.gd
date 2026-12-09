@@ -1,10 +1,9 @@
 # 3D物理の実験の噴射の見た目（ジェットパックかブースターの噴射口1つ分）。白い芯と橙の炎の円すいが揺れ、炎の粒・飛び散る火花・
-# 後ろに残る煙・揺れる光・轟音を出す。噴かし始めは炎が伸び、止めると縮む。床が近いと、噴射の当たる所から砂ぼこりが広がる。
+# 後ろに残る煙・揺れる光を出す。噴かし始めは炎が伸び、止めると縮む。床が近いと、噴射の当たる所から砂ぼこりが広がる。
 # 粒は世界に置くので、動くと煙や火花が後ろへ流れる。粒の形と色の作り方は impact_fx.gd と同じものを使う。
 # 画面だけの見た目で、物理には関わらない。robot3d_view.gd が毎フレーム update() を呼ぶ。
 extends Node3D
 
-const Sfx := preload("res://view/sfx.gd")
 const ImpactFx := preload("res://view/arena3d/impact_fx.gd")
 
 ## 芯（白っぽい青）・炎（橙）・火花（黄）・煙（灰）・砂ぼこり（土色）・光の色
@@ -22,8 +21,6 @@ const DUST_RANGE: float = 3.2
 ## 光の強さ（揺れの真ん中）と届く距離（m）
 const LIGHT_ENERGY: float = 2.4
 const LIGHT_RANGE: float = 4.5
-## 轟音の大きさ（dB）
-const ROAR_DB: float = -14.0
 
 ## 噴射の強さ 0〜1（噴かし始めと止めたあとの伸び縮み。テストと確認用）
 var throttle: float = 0.0
@@ -37,13 +34,12 @@ var _sparks: CPUParticles3D
 var _smoke: CPUParticles3D
 var _dust: CPUParticles3D
 var _light: OmniLight3D
-var _roar: AudioStreamPlayer3D
 var _clock: float = 0.0
 
 
 ## radius は噴射口の半径、length は炎の長さ（m）。diamonds は芯に明るい輪を並べるか（ブースターの強い噴射）、
-## with_light は光と轟音を付けるか（重いので、並んだ噴射口の1つだけに付ける）、pitch は轟音の高さ
-func setup(radius: float, length: float, diamonds: bool, with_light: bool, pitch: float = 1.0) -> void:
+## with_light は光を付けるか（重いので、並んだ噴射口の1つだけに付ける）
+func setup(radius: float, length: float, diamonds: bool, with_light: bool) -> void:
 	_clock = float(get_instance_id() % 97)  # 噴射口ごとに揺れをずらす（乱数は使わない）
 	_outer = _cone(radius * 1.05, length, ImpactFx.glow(Color(FLAME_COLOR, 0.55)))
 	_core = _cone(radius * 0.6, length * 0.5, ImpactFx.glow(Color(CORE_COLOR, 0.9)))
@@ -100,12 +96,6 @@ func setup(radius: float, length: float, diamonds: bool, with_light: bool, pitch
 		_light.shadow_enabled = false
 		_light.position = Vector3(length * 0.4, 0, 0)
 		add_child(_light)
-		_roar = AudioStreamPlayer3D.new()
-		_roar.stream = Sfx.flame_roar()
-		_roar.volume_db = ROAR_DB
-		_roar.pitch_scale = pitch
-		_roar.unit_size = 10.0
-		add_child(_roar)
 	_set_visible(false)
 
 
@@ -137,11 +127,6 @@ func update(on: bool, exit: Vector3, dir: Vector3, delta: float, ground: Variant
 	_smoke.emitting = on and not dusting
 	if _light != null:
 		_light.light_energy = LIGHT_ENERGY * throttle * (0.75 + 0.25 * sin(_clock * 29.0) * sin(_clock * 17.0))
-	if _roar != null and _roar.is_inside_tree():
-		if on and not _roar.playing:
-			_roar.play()
-		elif not on and _roar.playing:
-			_roar.stop()
 
 
 func _set_visible(on: bool) -> void:

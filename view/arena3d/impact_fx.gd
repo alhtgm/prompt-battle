@@ -1,10 +1,8 @@
 # 3D物理の実験の当たりと爆発の見た目。体当たり・ハンマー・リフター・フックの金属の火花（光の筋と白い閃き）、
-# ロケットの爆発（閃光・火の玉・遅れて立ちのぼる黒煙・飛び散る火の粉・広がる衝撃の輪・爆音）、床の砂ぼこり、ロケットを撃った煙。
+# ロケットの爆発（閃光・火の玉・遅れて立ちのぼる黒煙・飛び散る火の粉・広がる衝撃の輪）、床の砂ぼこり、ロケットを撃った煙。
 # どれも一度だけ出して、消えたら片付ける。煙や炎の粒は、ぼかした丸をいつも正面に向けて描く（thruster_fx.gd も使う）。
 # 画面だけの見た目で、物理には関わらない。weapon3d_fx_view.gd が呼ぶ。
 extends Node3D
-
-const Sfx := preload("res://view/sfx.gd")
 
 const SPARK_HOT := Color(1.0, 0.95, 0.8)
 const SPARK_COLOR := Color(1.0, 0.72, 0.3)
@@ -23,9 +21,6 @@ const BLAST_LIGHT_RANGE: float = 10.0
 const BLAST_LIGHT_SEC: float = 0.4
 const RING_SIZE: float = 5.0
 const RING_SEC: float = 0.35
-## 音の大きさ（dB）
-const CLANK_DB: float = -10.0
-const BOOM_DB: float = -4.0
 
 ## 煙や炎の粒に貼る、真ん中が濃く外へぼける丸（一度作って使い回す）
 static var _dot: GradientTexture2D = null
@@ -34,7 +29,7 @@ static var _dot: GradientTexture2D = null
 var _bursts: Array[Dictionary] = []
 
 
-## 金属どうしがぶつかった火花。dir は火花の飛ぶ真ん中の向き、power は強さ（0.2〜1.5 くらい。数・速さ・光・音が増える）
+## 金属どうしがぶつかった火花。dir は火花の飛ぶ真ん中の向き、power は強さ（0.2〜1.5 くらい。数・速さ・光が増える）
 func sparks(pos: Vector3, dir: Vector3, power: float) -> void:
 	var b: Dictionary = _burst(pos, dir, 0.7)
 	var root: Node3D = b["node"]
@@ -44,7 +39,6 @@ func sparks(pos: Vector3, dir: Vector3, power: float) -> void:
 	p.particle_flag_align_y = true
 	_light(b, SPARK_HOT, SPARK_LIGHT * power, SPARK_LIGHT_RANGE, SPARK_LIGHT_SEC)
 	_glow_ball(b, SPARK_HOT, 0.1, 0.5 + 0.3 * power, 0.1)
-	_sound(root, Sfx.clank(), CLANK_DB + 6.0 * clampf(power - 0.5, -1.0, 1.0))
 
 
 ## 床の砂ぼこり：pos（床の上）から、まわりへ輪になって広がる。power は強さ
@@ -59,7 +53,7 @@ func dust(pos: Vector3, power: float) -> void:
 	p.scale_amount_curve = grow(0.6, 3.0)
 
 
-## ロケットの爆発：閃光、白い芯から橙・赤へ変わる火の玉、遅れて立ちのぼる黒煙、飛び散る火の粉、広がる衝撃の輪、爆音
+## ロケットの爆発：閃光、白い芯から橙・赤へ変わる火の玉、遅れて立ちのぼる黒煙、飛び散る火の粉、広がる衝撃の輪
 func explosion(pos: Vector3, power: float = 1.0) -> void:
 	var b: Dictionary = _burst(pos, Vector3.UP, 2.6)
 	var root: Node3D = b["node"]
@@ -100,7 +94,6 @@ func explosion(pos: Vector3, power: float = 1.0) -> void:
 	root.add_child(ring)
 	ring.global_transform = Transform3D(Basis.IDENTITY.scaled(Vector3(1.0, 0.15, 1.0)), pos)
 	(b["grow"] as Array).append([ring, 0.4, RING_SIZE * power, RING_SEC])
-	_sound(root, Sfx.ko_boom(), BOOM_DB)
 
 
 ## ロケットを撃ったとき：発射口の後ろへ吹く煙と、短い閃き
@@ -114,7 +107,6 @@ func puff(pos: Vector3, dir: Vector3) -> void:
 	p.scale_amount_curve = grow(0.6, 2.4)
 	_light(b, FIRE_COLOR, 2.0, 3.0, 0.1)
 	_glow_ball(b, Color(1.0, 0.8, 0.5), 0.1, 0.6, 0.08)
-	_sound(b["node"], Sfx.flame_ignite(), CLANK_DB)
 
 
 ## ロケットの煙の尾（出し続ける粒、世界に置く）。ロケットの尾に置き、進む向きの後ろ（+z）へ出す
@@ -316,12 +308,3 @@ func _glow_ball(b: Dictionary, color: Color, from: float, to: float, sec: float)
 	mi.scale = Vector3.ONE * from
 	(b["node"] as Node3D).add_child(mi)
 	(b["grow"] as Array).append([mi, from, to, sec])
-
-
-func _sound(root: Node3D, stream: AudioStream, db: float) -> void:
-	var a := AudioStreamPlayer3D.new()
-	a.stream = stream
-	a.volume_db = db
-	a.unit_size = 12.0
-	root.add_child(a)
-	a.play()

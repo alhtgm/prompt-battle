@@ -45,12 +45,10 @@ const HAMMER_BACK_SEC: float = 0.45
 const LIFTER_COLOR := Color(0.75, 0.6, 0.15)
 const LAUNCHER_COLOR := Color(0.35, 0.37, 0.4)
 const BOOSTER_COLOR := Color(0.25, 0.25, 0.27)
-## 噴射の炎：ブースターとジェットパックの噴射口の半径と炎の長さ（m）、轟音の高さ
+## 噴射の炎：ブースターとジェットパックの噴射口の半径と炎の長さ（m）
 const BOOST_EXIT_R: float = 0.12
 const BOOST_FLAME_LEN: float = 1.1
-const BOOST_PITCH: float = 1.25
 const JET_FLAME_LEN: float = 1.15
-const JET_PITCH: float = 0.85
 
 ## 武器・スキル・フックの発射機のモデル（チームの glb）。なければ箱や筒で仮に描く
 const ROCKET_PATH: String = "res://assets/models/parts/weapon_rocket.glb"
@@ -396,11 +394,11 @@ func set_skills(ids: Array) -> void:
 			mn.rotation = Vector3(0, 0, PI * 0.5)  # 後ろ（-x）へ向ける
 			mn.reparent(_skill_marks, false)
 			boost_exits.append(_skill_marks.position + Vector3(-size.x * 0.5 - 0.3, size.y * 0.1, sz * size.z * 0.25))
-	# 噴射：芯に明るい輪の並ぶ強い炎。光と轟音は1つめの噴射口だけ
+	# 噴射：芯に明るい輪の並ぶ強い炎。光は1つめの噴射口だけ
 	for k: int in boost_exits.size():
 		var th := ThrusterFx.new()
 		_skill_marks.add_child(th)
-		th.setup(BOOST_EXIT_R, BOOST_FLAME_LEN, true, k == 0, BOOST_PITCH)
+		th.setup(BOOST_EXIT_R, BOOST_FLAME_LEN, true, k == 0)
 		_boost_flames.append(th)
 
 
@@ -436,12 +434,12 @@ func _build_jetpack(color: Color) -> void:
 		jet_exits.append(Vector3(x, nozzle_y - JET_NOZZLE_H * 0.5, z))
 
 
-## ジェットパックの噴射：左右の噴射口から下へ。光と轟音は1つめだけ。ジェットパックの見た目と一緒に隠れる
+## ジェットパックの噴射：左右の噴射口から下へ。光は1つめだけ。ジェットパックの見た目と一緒に隠れる
 func _add_jet_flames() -> void:
 	for k: int in jet_exits.size():
 		var th := ThrusterFx.new()
 		_jetpack.add_child(th)
-		th.setup(JET_TANK_R * 0.9, JET_FLAME_LEN, false, k == 0, JET_PITCH)
+		th.setup(JET_TANK_R * 0.9, JET_FLAME_LEN, false, k == 0)
 		_jet_flames.append(th)
 		_jet_ground.append(null)
 
