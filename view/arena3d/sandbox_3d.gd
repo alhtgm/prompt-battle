@@ -16,6 +16,7 @@ const ManualInput := preload("res://battle3d/manual_input.gd")
 const StageView := preload("res://view/arena3d/stage_view.gd")
 const Robot3DView := preload("res://view/arena3d/robot3d_view.gd")
 const Mech3DView := preload("res://view/arena3d/mech3d_view.gd")
+const CinematicPost := preload("res://view/arena3d/cinematic_post.gd")
 const MechCombo := preload("res://view/arena3d/mech_combo.gd")
 const RobotRules := preload("res://battle3d/robot_rules.gd")
 const Weapon3DFxView := preload("res://view/arena3d/weapon3d_fx_view.gd")
@@ -107,6 +108,8 @@ var input: ManualInput
 var _chase: bool = true
 var _keys_down: Dictionary = {}
 var _shake: float = 0.0
+## EXモードの映画のような画面の仕上げ（EX 機体がいる間だけかける）
+var post: CinematicPost
 var _log_read: int = 0
 var _lines: Array[String] = []
 ## 2体ともCPUにして見ているか。カメラが追う機体の番号
@@ -249,6 +252,7 @@ func _process(delta: float) -> void:
 		if input.robot_index >= 0 and mech_views[input.robot_index] != null:
 			mech_views[input.robot_index].burst()
 	_shake = maxf(0.0, _shake - SHAKE_DECAY * delta)
+	_update_post(delta)
 	_update_camera(delta)
 	_update_hud()
 
@@ -400,6 +404,20 @@ func _rage_control() -> void:
 		var target: Vector3 = world.robots[1 - i].global_position
 		if world.robots[i].global_position.distance_to(target) < RAGE_ATTACK_RANGE and mv.reaches(0, target):
 			mv.attack()
+
+
+## EX 機体がいる間は映画のような画面の仕上げをかけ、揺れで色ずれ・ぶれ、暴走の赤さで周りを赤くする
+func _update_post(delta: float) -> void:
+	if post == null:
+		return
+	var any: bool = false
+	var heat: float = 0.0
+	for i: int in mech_views.size():
+		if _ex[i] and mech_views[i] != null:
+			any = true
+			heat = maxf(heat, mech_views[i].heat_shown())
+	post.set_active(any)
+	post.step(delta, _shake, heat)
 
 
 ## 暴走の咆哮・剣が割れる・オーバーヒートで画面を揺らす
@@ -589,6 +607,9 @@ func _add_lights() -> void:
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
+	post = CinematicPost.new()
+	post.env = env
+	add_child(post)
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-55, 35, 0)
 	sun.light_energy = 1.1

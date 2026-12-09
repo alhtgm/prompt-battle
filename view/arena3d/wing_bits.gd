@@ -319,7 +319,7 @@ func _shoot(b: Bit, k: int) -> void:
 	var outer: Array = _beam_node(from, to, BEAM_WIDTH, false)
 	var core: Array = _beam_node(from, to, BEAM_CORE, true)
 	_beams.append([outer[0], core[0], outer[1], core[1], from, to, 0.0, false])
-	kit.flash(from, MUZZLE_FLASH, BEAM_COLOR, 0.12, 4.0)
+	kit.flash(from, MUZZLE_FLASH, BEAM_COLOR, 0.12, 4.0, 0.8)
 	kit.light(from, BEAM_COLOR, 2.0, 4.0, 0.12)
 	beams_fired += 1
 

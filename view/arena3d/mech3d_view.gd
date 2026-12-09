@@ -181,6 +181,8 @@ const TETHER_WIDTH: float = 0.025
 const DISC_ALPHA: float = 0.85
 const DUST_EVERY: float = 0.1
 const DUST_RADIUS: float = 1.6
+## 咆哮の衝撃波（空気がゆがむ輪）の大きさ（m）
+const ROAR_SHOCK: float = 7.0
 ## 剣の切り口の発光の強さ（割れると見える面。強すぎると刀身全体が光の板に見える）
 const SEAM_MATERIAL: String = "M_Energy_Seam"
 const SEAM_ENERGY: float = 0.9
@@ -981,19 +983,31 @@ func _on_berserk(ev: String) -> void:
 			if bits != null and bits.state != WingBits.State.DOCKED:
 				bits.recall()
 			if kit != null:
-				kit.flash(chest, 2.4, RAGE_COLOR, 0.35, 8.0)
+				kit.flash(chest, 2.4, RAGE_COLOR, 0.35, 8.0, 1.0)
+				# 咆哮の圧：空気が大きくゆがむ衝撃波が胸と足元から広がり、足元の砂を吹き飛ばす
+				var feet := Vector3(global_position.x, _foot_y + 0.15, global_position.z)
+				var cam: Camera3D = get_viewport().get_camera_3d()
+				kit.shockwave(chest, cam.global_position - chest if cam != null else Vector3.BACK, ROAR_SHOCK, 0.7, 0.022)
+				kit.shockwave(feet, Vector3.UP, ROAR_SHOCK * 1.3, 0.8, 0.018)
+				kit.dust_ring(feet, DUST_RADIUS, 18)
+				kit.haze(chest, 3.0, 1.2, 0.008)
+				kit.light(chest, RAGE_COLOR, 6.0, 9.0, 0.6)
 		"split":
 			if kit != null and weapon != null:
 				# 持ち手の真ん中（継ぎ目）から赤い閃光と火花
 				var at: Vector3 = weapon.global_position
-				kit.flash(at, 2.8, RAGE_COLOR, 0.3, 6.0)
+				kit.flash(at, 2.8, RAGE_COLOR, 0.3, 6.0, 1.0)
 				kit.flash(at, 1.2, Color(1.0, 0.9, 0.8), 0.12, 8.0)
+				kit.embers(at, 24, RAGE_COLOR, 1.5)
 				kit.sparks(at, Vector3.UP, 48, Vector2(4.0, 12.0), RAGE_COLOR, 0.5, 180.0, 8.0, 0.04, 0.4)
 				kit.ring(chest, global_transform.basis.y, 5.0, 0.45, RAGE_COLOR)
 				kit.light(chest, RAGE_COLOR, 8.0, 8.0, 0.5)
 		"overheat":
 			if kit != null:
 				kit.smoke(chest, 14, Vector2(0.8, 1.6), 1.6, Color(0.95, 0.95, 1.0))
+				# 焼けた装甲から熱が噴き出す：体を包む陽炎と、下へこぼれる赤い火花
+				kit.haze(chest, 4.0, MechBerserk.OVERHEAT_SEC, 0.01)
+				kit.sparks(chest, Vector3.DOWN, 30, Vector2(1.0, 4.0), RAGE_COLOR, 0.8, 120.0, 9.0, 0.03, 0.25)
 		"join":
 			if kit != null and weapon != null:
 				kit.flash(weapon.global_position, 1.4, Color(1.0, 0.6, 0.4), 0.2, 4.0)
