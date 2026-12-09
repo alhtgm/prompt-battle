@@ -19,6 +19,8 @@ var stuck_count: int = 0
 var stuck_t: float = 0.0
 ## 最後に出した目標地点（画面やテストで見る用）
 var target: Vector3 = Vector3.ZERO
+## 最後の drive で進もうとした水平の向き（長さ 1。止まるべきときは ZERO）。機敏な操作の暴走で、この向きへ加速なしで動かす
+var move_dir: Vector3 = Vector3.ZERO
 
 var _cfg: Dictionary = {}
 var _path: PackedVector3Array = PackedVector3Array()
@@ -46,18 +48,21 @@ func reset() -> void:
 	_unstuck_t = 0.0
 
 
-## 今の方針から、この刻みのハンドルとアクセルを決める。返す辞書：{ "steer": -1〜1, "throttle": -1〜1 }
-func drive(delta: float) -> Dictionary:
+## 今の方針から、この刻みのハンドルとアクセルを決める。返す辞書：{ "steer": -1〜1, "throttle": -1〜1 }。
+## intent_override を渡すと、その方針で走る（手動運転の機体を自動で走らせるとき。試走場の EXモードの暴走）
+func drive(delta: float, intent_override: String = "") -> Dictionary:
 	var me = world.robots[index]
 	var en = world.robots[1 - index]
 	if me.disabled or me.tilt() > 0.5:
 		stuck_t = 0.0
+		move_dir = Vector3.ZERO
 		return {"steer": 0.0, "throttle": 0.0}  # 壊れた・ひっくり返っている間は何もしない
 	if _unstuck_t > 0.0:
 		_unstuck_t -= delta
 		# 抜け出すためにバックする。後ろに床がなければ下がらない
 		var back: Vector3 = -_flat(me.global_transform.basis.x).normalized()
 		var behind_lethal: bool = _lethal_ahead(me, me.global_position, back, _flat(me.linear_velocity).length())
+		move_dir = Vector3.ZERO if behind_lethal else back
 		return {"steer": side, "throttle": 0.0 if behind_lethal else -0.8}
 
 	var it: Dictionary = _cfg["intent"]
@@ -72,7 +77,7 @@ func drive(delta: float) -> Dictionary:
 	var aim: bool = false  # 向きだけを相手に合わせる（その場で）
 	var throttle: float = 1.0
 	var direct: bool = d < 4.0  # 相手が近いときは道を引かずにまっすぐ
-	var intent: String = world.rules[index].intent
+	var intent: String = intent_override if intent_override != "" else world.rules[index].intent
 	match intent:
 		"charge":
 			pass
@@ -184,6 +189,9 @@ func drive(delta: float) -> Dictionary:
 			_repath_t = 0.0
 	else:
 		stuck_t = 0.0
+	move_dir = Vector3.ZERO
+	if throttle > 0.0 and dir.length_squared() > 1e-6 and not _lethal_ahead(me, p, dir.normalized(), speed):
+		move_dir = dir.normalized()
 	return {"steer": steer, "throttle": throttle}
 
 

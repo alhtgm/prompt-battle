@@ -60,6 +60,12 @@ const NAV_NUMBERS: Dictionary = {
 	"max_slope_deg": 0.0,
 }
 ## battle3d.driver に必要な数値と、その下限
+## 試走場の EXモードの機敏な操作（battle3d.ex_agile）。書いてある数が最小
+const AGILE_NUMBERS: Dictionary = {
+	"move_speed": 0.1, "dash_speed": 0.1, "rage_speed": 0.1, "turn_rate_deg": 1.0, "turn_gain": 0.1, "air_response": 0.0,
+	"jump_speed": 0.0, "air_jump_speed": 0.0, "air_jumps": 0.0, "stamina_max": 1.0, "dash_drain": 0.0, "dash_min": 0.0,
+	"jump_cost": 0.0, "air_jump_cost": 0.0, "regen_rate": 0.0, "regen_delay": 0.0,
+}
 const DRIVER_NUMBERS: Dictionary = {
 	"waypoint_reach": 0.01, "repath_sec": 0.0, "repath_move": 0.0, "steer_gain": 0.0, "sharp_turn_deg": 0.0,
 	"sharp_turn_throttle": 0.0, "arrive_dist": 0.0, "corner_min_speed": 0.0, "corner_brake_sec": 0.0, "lookahead": 0.0, "lookahead_per_speed": 0.0,
@@ -188,6 +194,7 @@ func _load_cfg(battle3d: Variant) -> void:
 	_check_group("match", MATCH_NUMBERS)
 	_check_group("nav", NAV_NUMBERS)
 	_check_group("driver", DRIVER_NUMBERS)
+	_check_group("ex_agile", AGILE_NUMBERS)
 	var size: Variant = robot.get("size")
 	if not _is_vec(size, 3, 0.01):
 		errors.append("rules.json：battle3d.robot.size は 0.01 以上の数3つ [長さ, 高さ, 幅] にする")
