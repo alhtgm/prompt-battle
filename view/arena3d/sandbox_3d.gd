@@ -576,7 +576,9 @@ func _read_log() -> void:
 				var extra: String = ""
 				if e.has("hit"):
 					extra = "（当たった）" if e["hit"] else "（届かない）"
-					_shake = maxf(_shake, 0.5 if e["hit"] else 0.25)
+					# 衝撃波は重く大きく、EMP は軽く細かく揺らす
+					var heavy: bool = str(e.get("behavior", "")) == "shockwave"
+					_shake = maxf(_shake, (0.85 if heavy else 0.3) if e["hit"] else (0.5 if heavy else 0.15))
 				elif e.has("heal"):
 					extra = "（+%.0f）" % float(e["heal"])
 				_lines.append("%5.1fs %s が%sを使った%s" % [e["t"], ROBOT_NAMES[e["robot"]], e["name"], extra])
