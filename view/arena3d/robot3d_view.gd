@@ -1,4 +1,5 @@
-# 3D物理の実験の機体の見た目（蟻型の6本脚の戦車）。胴体は frame_spider.glb の "body" を使い、なければ箱や円柱で仮に組む。
+# 3D物理の実験の機体の見た目。多脚フレームは蟻型の6本脚（胴体は frame_spider.glb の "body"、なければ箱や円柱で仮に組む）。
+# ほかのフレームは parts.json のモデルを当たり判定の箱の大きさにそろえて置き、底を地面に合わせる（なければ箱とタイヤ）。
 # 物理の体の位置と向きを読んで写すだけ。
 # 物理は1秒に60回、描画はそれより速いことがあるので、前後2回の刻みの間をなめらかにつなぐ。脚は ant_legs.gd が歩かせる。
 extends Node3D
@@ -11,6 +12,8 @@ const PartModels := preload("res://view/arena/part_models.gd")
 const MODEL_PATH: String = "res://assets/models/parts/frame_spider.glb"
 ## 胴体の長さを、当たり判定の箱の長さのこの倍率にそろえる
 const MODEL_LENGTH_RATIO: float = 1.3
+## 多脚以外のフレームのモデルを、当たり判定の箱の長さと幅のこの倍率に収める
+const FRAME_FOOTPRINT: float = 1.1
 
 ## 1刻みでこれより大きく動いたら、置き直したとみなす
 const JUMP_DIST: float = 3.0
@@ -58,27 +61,68 @@ var hammer_arms: Array[Node3D] = []
 var _swing_t: float = -1.0
 var _windup: float = 0.3
 var _color: Color = Color.WHITE
+## 武器とスキルの印を下げる量。フレームのモデルが当たり判定の箱より低いとき、印がモデルの上に乗るように
+var _mount_dy: float = 0.0
 var _prev: Transform3D
 var _curr: Transform3D
 
 
-func setup(target: RobotBody, color: Color) -> void:
+## frame_model はフレームのモデルのパス（parts.json の model）。多脚フレームのモデルなら蟻型の脚で歩かせる
+func setup(target: RobotBody, color: Color, frame_model: String = MODEL_PATH) -> void:
 	body = target
 	_color = color
-	var hips: Array[Vector3] = _build_from_model(color)
-	if hips.is_empty():
-		_build_body(color)
+	var spider: bool = frame_model == MODEL_PATH
+	var hips: Array[Vector3] = []
+	if spider:
+		hips = _build_from_model(color)
+		if hips.is_empty():
+			_build_body(color)
+	elif not _build_frame_model(frame_model, color):
+		_build_frame_box(color)
 	_weapon_marks = Node3D.new()
+	_weapon_marks.position.y = _mount_dy
 	add_child(_weapon_marks)
 	_skill_marks = Node3D.new()
+	_skill_marks.position.y = _mount_dy
 	add_child(_skill_marks)
 	_add_jet_flames()
 	_curr = body.global_transform
 	_prev = _curr
 	global_transform = _curr
-	legs = AntLegs.new()
-	add_child(legs)
-	legs.setup(body, self, METAL, DARK, color, hips)
+	if spider:
+		legs = AntLegs.new()
+		add_child(legs)
+		legs.setup(body, self, METAL, DARK, color, hips)
+
+
+## 多脚以外のフレームのモデルを置く。長さと幅が当たり判定の箱に収まる大きさにそろえ、前後左右の真ん中を機体の中心に、
+## 底を地面（機体の中心から rest_height 下）に合わせる。モデルがなければ false
+func _build_frame_model(path: String, color: Color) -> bool:
+	var model: Node3D = PartModels.instantiate(path)
+	if model == null:
+		return false
+	var box: AABB = PartModels.bounds(model)
+	var s: float = minf(body.size.x * FRAME_FOOTPRINT / maxf(box.size.x, 0.001),
+		body.size.z * FRAME_FOOTPRINT / maxf(box.size.z, 0.001))
+	var c: Vector3 = box.get_center()
+	model.scale = Vector3.ONE * s
+	model.position = Vector3(-c.x * s, -body.rest_height() - box.position.y * s, -c.z * s)
+	# モデルの上の端が箱の上より低ければ（軽量の車など）、その分だけ武器とスキルの印を下げる
+	_mount_dy = minf(0.0, model.position.y + box.end.y * s - body.size.y * 0.5)
+	add_child(model)
+	PartModels.roughen(model, color)
+	return true
+
+
+## モデルがないときの仮の車体：当たり判定の箱と同じ大きさの鉄板の箱と、上に機体の色の板、下の黒いタイヤ
+func _build_frame_box(color: Color) -> void:
+	var s: Vector3 = body.size
+	_box(s, Vector3.ZERO, METAL)
+	_box(Vector3(s.x * 0.8, 0.08, s.z * 0.8), Vector3(0, s.y * 0.5 + 0.04, 0), color)
+	var wheel_h: float = body.rest_height() - s.y * 0.5
+	for sx: float in [-0.32, 0.32]:
+		for sz: float in [-1.0, 1.0]:
+			_box(Vector3(0.6, wheel_h + 0.3, 0.25), Vector3(s.x * sx, -s.y * 0.5 - wheel_h * 0.5 + 0.15, sz * (s.z * 0.5 + 0.1)), DARK)
 
 
 ## モデルの胴体を置き、脚の付け根（機体から見た位置）を返す。モデルがなければ空を返す

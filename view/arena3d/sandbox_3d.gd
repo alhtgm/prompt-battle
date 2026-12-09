@@ -4,7 +4,7 @@
 # Shift：ブースト（ブースターを付けているとき）、F：チェーンフック（当たった相手を自分の前へ引き寄せる。待ち時間 8 秒）、
 # Tab：運転する機体を替える、P：2体ともCPUにして見る、L：見ている機体の武器を替える（赤のはじめはハンマー）、K：ブースターを付け外し、G：ステージを替える、
 # R：運転中の機体を出る位置に戻す、Enter：やり直す、C：カメラ。武器は前の扇に相手が入ると自動で使う。
-# 右上の歯車ボタンか Esc で設定画面（キーの割り当て・感度・カメラ・機体のパーツとジェットパックの有無）を開く。上のキーは初めの割り当てで、
+# 右上の歯車ボタンか Esc で設定画面（キーの割り当て・感度・カメラ・機体のフレームとパーツ）を開く。上のキーは初めの割り当てで、
 # 設定は user:// に保存して次に開いたときも使う（画面なしで動かすテストでは読み書きしない）。
 extends Node3D
 
@@ -117,7 +117,7 @@ func _ready() -> void:
 	world = BattleWorld.new()
 	add_child(world)
 	world.setup(data, STAGE_IDS[_stage_index % STAGE_IDS.size()], 2)
-	settings = Settings.new(FIRST_LOADOUTS, FIRST_BOOSTER)
+	settings = Settings.new(FIRST_LOADOUTS, FIRST_BOOSTER, data.reference_frame())
 	settings.cam_mode = _cam_mode  # 保存した設定がなければ、今のモードのまま（ステージを替えても残す）
 	if _persist():
 		settings.load_file(Settings.PATH, LOADOUTS.size(), CAM_MODE_TEXT.size())
@@ -128,10 +128,9 @@ func _ready() -> void:
 	add_child(stage_view)
 	stage_view.setup(world.stage, float(data.cfg["fall_y"]))
 	for i: int in world.robots.size():
-		var v := Robot3DView.new()
-		add_child(v)
-		v.setup(world.robots[i], ROBOT_COLORS[i])
-		robot_views.append(v)
+		if not world.set_frame(i, settings.frame[i]):
+			settings.frame[i] = world.frames[i]  # 3Dで使えないフレームなら基準のまま
+		robot_views.append(_make_robot_view(i))
 		_loadout.append(settings.loadout[i])
 		_booster.append(settings.booster[i])
 		world.set_jetpack(i, settings.jetpack[i])
@@ -203,7 +202,11 @@ func _add_settings_ui(layer: CanvasLayer) -> void:
 	settings_panel = SettingsPanel.new()
 	settings_panel.process_mode = Node.PROCESS_MODE_ALWAYS
 	layer.add_child(settings_panel)
-	settings_panel.setup(settings, CAM_MODE_TEXT, LOADOUT_TEXT, ROBOT_NAMES, ROBOT_COLORS)
+	var frame_ids: Array[String] = world.data.frame_ids()
+	var frame_names: Array[String] = []
+	for id: String in frame_ids:
+		frame_names.append(_frame_name(id))
+	settings_panel.setup(settings, CAM_MODE_TEXT, LOADOUT_TEXT, ROBOT_NAMES, ROBOT_COLORS, frame_ids, frame_names)
 	settings_panel.changed.connect(_on_settings_changed)
 	settings_panel.closed.connect(_on_settings_closed)
 	layer.add_child(gear_button)  # 設定画面より手前に置く（開いている間も押して閉じられる）
@@ -237,6 +240,8 @@ func _on_settings_changed() -> void:
 		_apply_cam_mode()
 	_chase = settings.chase
 	for i: int in world.robots.size():
+		if world.frames[i] != settings.frame[i]:
+			_swap_frame(i)
 		world.set_jetpack(i, settings.jetpack[i])
 		if world.hooks.is_equipped(i) != settings.hook[i]:
 			world.set_hook(i, settings.hook[i])
@@ -377,6 +382,34 @@ func _apply_pilots() -> void:
 	robot_view = robot_views[_followed]
 
 
+## 機体 i の見た目を、今のフレームで作る（多脚は蟻型の脚、ほかは parts.json のモデル）
+func _make_robot_view(i: int) -> Robot3DView:
+	var v := Robot3DView.new()
+	add_child(v)
+	var fd = world.data.frame_def(world.frames[i])
+	var model: String = fd.model if fd != null and not fd.model.is_empty() else Robot3DView.MODEL_PATH
+	v.setup(world.robots[i], ROBOT_COLORS[i], model)
+	return v
+
+
+## 設定のフレームに替える。体を作り直して出る位置へ戻し、見た目も作り直して武器とスキルを付け直す
+func _swap_frame(i: int) -> void:
+	if not world.set_frame(i, settings.frame[i]):
+		settings.frame[i] = world.frames[i]
+		return
+	var old: Robot3DView = robot_views[i]
+	robot_views[i] = _make_robot_view(i)
+	old.queue_free()
+	_apply_loadout(i)
+	robot_view = robot_views[_followed]
+	_lines.append("%s のフレームを %s にした" % [ROBOT_NAMES[i], _frame_name(world.frames[i])])
+
+
+func _frame_name(id: String) -> String:
+	var fd = world.data.frame_def(id)
+	return fd.name if fd != null else id
+
+
 func _apply_loadout(i: int) -> void:
 	world.set_weapons(i, LOADOUTS[_loadout[i]])
 	robot_views[i].set_weapons(LOADOUTS[_loadout[i]])
@@ -476,13 +509,14 @@ func _update_hud() -> void:
 			boost += "　フック 使用可"
 		elif world.hooks.hooks[i].cd > 0.0:
 			boost += "　フック 待機 %.0f秒" % ceilf(world.hooks.hooks[i].cd)
-		lines.append("%s%s HP %.0f / %.0f　%s%s%s　%s" % ["▶" if i == _followed else "　", ROBOT_NAMES[i], rr.hp, rr.max_hp,
+		lines.append("%s%s %s HP %.0f / %.0f　%s%s%s　%s" % ["▶" if i == _followed else "　", ROBOT_NAMES[i],
+			_frame_name(world.frames[i]), rr.hp, rr.max_hp,
 			LOADOUT_TEXT[_loadout[i]], "" if ammo == null else " 弾 %d" % int(ammo), boost, who])
 	var r = world.robots[_followed]
 	var v: Vector3 = r.linear_velocity
 	lines.append("")
 	lines.append("速さ %.1f m/s　高さ %.2f m　上限 %.1f m%s　接地 %d/4　傾き %.0f°" % [
-		Vector2(v.x, v.z).length(), r.global_position.y, float(world.data.cfg["jetpack"]["max_height"]),
+		Vector2(v.x, v.z).length(), r.global_position.y, float(r.jet_cfg.get("max_height", 0.0)),
 		"　噴射中" if r.is_jetting() else "", roundi(r.ground_ratio * 4.0), rad_to_deg(acos(clampf(1.0 - r.tilt(), -1.0, 1.0)))])
 	lines.append("")
 	lines.append_array(_lines)

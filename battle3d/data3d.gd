@@ -42,6 +42,12 @@ const HOOK_NUMBERS: Dictionary = {
 	"cooldown_sec": 0.0, "range": 0.1, "speed": 0.1, "return_speed": 0.1, "hit_radius": 0.01, "muzzle_forward": 0.0,
 	"muzzle_up": 0.0, "damage": 0.0, "pull_speed": 0.1, "gap": 0.0, "arrive_dist": 0.01, "max_pull_sec": 0.01,
 }
+## battle3d.frames.shapes の各フレームに必要な数値と、その下限（size は別に確かめる）
+const FRAME_SHAPE_NUMBERS: Dictionary = {
+	"com_height_ratio": 0.0, "jet_climb": 0.0, "jet_height": 0.1, "wedge": 0.0, "scoop": 1.0,
+}
+## くさびの割合の上限（1 にすると前の面がなくなり、当たり判定の形が崩れる）
+const MAX_WEDGE: float = 0.95
 ## battle3d.match に必要な数値と、その下限（"self_right.sec" は match.self_right.sec）
 const MATCH_NUMBERS: Dictionary = {
 	"time_limit_sec": 1.0, "draw_hp_ratio_diff": 0.0,
@@ -90,6 +96,11 @@ func load_dir(dir: String = "res://data") -> bool:
 	if not game_data.load_dir(dir):
 		errors.append_array(game_data.errors)
 		ok = false
+	elif ok:
+		for id: String in frame_ids():
+			if frame_def(id) == null:
+				errors.append("rules.json：battle3d.frames.shapes の %s が parts.json のフレームにない" % id)
+				ok = false
 	return ok
 
 
@@ -107,6 +118,76 @@ func skill_def(id: String) -> GameData.PartDef:
 		return null
 	var d: GameData.PartDef = game_data.get_part(id)
 	return d if d != null and d.kind == "skill" else null
+
+
+## フレームの型（parts.json）。なければ null
+func frame_def(id: String) -> GameData.PartDef:
+	if game_data == null:
+		return null
+	var d: GameData.PartDef = game_data.get_part(id)
+	return d if d != null and d.kind == "frame" else null
+
+
+## 3Dで使えるフレームのID（rules.json の battle3d.frames.shapes の順）
+func frame_ids() -> Array[String]:
+	var out: Array[String] = []
+	for id: Variant in _frames().get("shapes", {}):
+		out.append(str(id))
+	return out
+
+
+## 基準のフレーム（battle3d.robot の値そのままの機体）
+func reference_frame() -> String:
+	return str(_frames().get("reference", ""))
+
+
+## フレームの3Dだけの値（battle3d.frames.shapes）。知らない id なら基準のフレームのもの
+func frame_shape(id: String) -> Dictionary:
+	var shapes: Dictionary = _frames().get("shapes", {})
+	return shapes.get(id, shapes.get(reference_frame(), {}))
+
+
+## フレーム id の機体の数値。battle3d.robot に、parts.json の重さ・曲がる速さ・HP・速度の低下を基準のフレームとの比で入れ、
+## 大きさ・重心の高さ・くさびの割合を frames.shapes から入れる。知らない id なら基準のフレーム
+func robot_cfg_for(id: String) -> Dictionary:
+	var base: Dictionary = robot_cfg()
+	var out: Dictionary = base.duplicate(true)
+	if not frame_ids().has(id):
+		id = reference_frame()
+	var ref: GameData.PartDef = frame_def(reference_frame())
+	var fd: GameData.PartDef = frame_def(id)
+	if ref != null and fd != null:
+		out["mass"] = float(base["mass"]) * fd.get_fixed("mass", 1.0) / maxf(ref.get_fixed("mass", 1.0), 0.01)
+		out["turn_rate_deg"] = float(base["turn_rate_deg"]) * fd.get_fixed("turn_rate_deg", 1.0) \
+			/ maxf(ref.get_fixed("turn_rate_deg", 1.0), 0.01)
+		out["max_speed"] = float(base["max_speed"]) * (1.0 - mid_stat(fd, "speed_penalty")) \
+			/ maxf(1.0 - mid_stat(ref, "speed_penalty"), 0.01)
+		out["max_hp"] = float(base["max_hp"]) * mid_stat(fd, "hp") / maxf(mid_stat(ref, "hp"), 0.01)
+	var shape: Dictionary = frame_shape(id)
+	if not shape.is_empty():
+		var s: Array = base["size"]
+		var m: Array = shape["size"]
+		out["size"] = [float(s[0]) * float(m[0]), float(s[1]) * float(m[1]), float(s[2]) * float(m[2])]
+		out["com_height_ratio"] = float(shape["com_height_ratio"])
+		out["wedge"] = float(shape["wedge"])
+	out["frame"] = id
+	return out
+
+
+## フレーム id のジェットパックの数値（上る速さ・押し上げる強さ・高さの上限に、フレームの倍率をかけたもの）
+func jet_cfg_for(id: String) -> Dictionary:
+	var out: Dictionary = cfg.get("jetpack", {}).duplicate()
+	var shape: Dictionary = frame_shape(id)
+	if out.is_empty() or shape.is_empty():
+		return out
+	out["climb_speed"] = float(out["climb_speed"]) * float(shape["jet_climb"])
+	out["thrust_accel"] = float(out["thrust_accel"]) * float(shape["jet_climb"])
+	out["max_height"] = float(out["max_height"]) * float(shape["jet_height"])
+	return out
+
+
+func _frames() -> Dictionary:
+	return cfg.get("frames", {})
 
 
 ## 抽選するステータスの真ん中の値（3D物理の実験では抽選しない）
@@ -165,12 +246,40 @@ func _load_cfg(battle3d: Variant) -> void:
 	_check_group("skills", SKILL_NUMBERS)
 	_check_group("jetpack", JETPACK_NUMBERS)
 	_check_group("hook", HOOK_NUMBERS)
+	_check_frames()
 	_check_group("match", MATCH_NUMBERS)
 	_check_group("nav", NAV_NUMBERS)
 	_check_group("driver", DRIVER_NUMBERS)
 	var size: Variant = robot.get("size")
 	if not _is_vec(size, 3, 0.01):
 		errors.append("rules.json：battle3d.robot.size は 0.01 以上の数3つ [長さ, 高さ, 幅] にする")
+
+
+## battle3d.frames：基準のフレーム、すくい上げの角度、フレームごとの3Dの値
+func _check_frames() -> void:
+	var f: Variant = cfg.get("frames")
+	if not (f is Dictionary):
+		errors.append("rules.json：battle3d.frames を { } で書く")
+		return
+	_check_number(f, "scoop_arc_deg", 0.0, "battle3d.frames")
+	var shapes: Variant = (f as Dictionary).get("shapes")
+	if not (shapes is Dictionary) or (shapes as Dictionary).is_empty():
+		errors.append("rules.json：battle3d.frames.shapes にフレームを1つ以上書く")
+		return
+	if not (shapes as Dictionary).has(str((f as Dictionary).get("reference", ""))):
+		errors.append("rules.json：battle3d.frames.reference は shapes にあるフレームにする")
+	for id: Variant in shapes:
+		var where: String = "battle3d.frames.shapes.%s" % str(id)
+		var s: Variant = shapes[id]
+		if not (s is Dictionary):
+			errors.append("rules.json：%s を { } で書く" % where)
+			continue
+		if not _is_vec((s as Dictionary).get("size"), 3, 0.1):
+			errors.append("rules.json：%s.size は 0.1 以上の数3つ [長さ, 高さ, 幅] にする" % where)
+		for key: String in FRAME_SHAPE_NUMBERS:
+			_check_number(s, key, float(FRAME_SHAPE_NUMBERS[key]), where)
+		if _is_finite_number((s as Dictionary).get("wedge")) and float(s["wedge"]) > MAX_WEDGE:
+			errors.append("rules.json：%s.wedge は %.2f 以下にする" % [where, MAX_WEDGE])
 
 
 func _load_stages(stages_json: Variant) -> void:

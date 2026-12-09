@@ -203,7 +203,7 @@ func _corner_throttle(me: Node3D, p: Vector3) -> float:
 	if inn.length_squared() < 1e-6 or out.length_squared() < 1e-6:
 		return 1.0
 	var turn: float = inn.angle_to(out)
-	var max_speed: float = float(world.data.robot_cfg()["max_speed"])
+	var max_speed: float = world.robots[index].top_speed()  # フレームで違う
 	var corner_speed: float = maxf(float(_cfg["corner_min_speed"]), max_speed * cos(minf(turn, PI * 0.5)))
 	var speed: float = _flat(me.linear_velocity).length()
 	if speed <= corner_speed or inn.length() > speed * float(_cfg["corner_brake_sec"]):

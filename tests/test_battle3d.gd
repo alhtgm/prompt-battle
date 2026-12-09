@@ -89,6 +89,12 @@ func test_broken_data_is_rejected() -> void:
 	var neg_size: Dictionary = cfg.duplicate(true)
 	neg_size["robot"]["size"] = [2.0, -1.0, 1.6]
 	cases.append(["機体の大きさが負", neg_size, stage])
+	var flat_wedge: Dictionary = cfg.duplicate(true)
+	flat_wedge["frames"]["shapes"]["frame_wedge"]["wedge"] = 1.0
+	cases.append(["くさびが前の面をなくすほど深い", flat_wedge, stage])
+	var no_ref: Dictionary = cfg.duplicate(true)
+	no_ref["frames"]["reference"] = "frame_nope"
+	cases.append(["基準のフレームが shapes にない", no_ref, stage])
 	for c: Array in cases:
 		var t := Data3D.new()
 		check(not t.load_from_values(c[1], {"stages": [c[2]]}), "%s は読み込みで止まる" % c[0])
@@ -778,6 +784,117 @@ func test_hammer_misses_when_target_leaves() -> void:
 	w.queue_free()
 
 
+# ---- フレーム ----
+
+func test_frames_scale_from_the_reference() -> void:
+	var d := _data()
+	var ids: Array[String] = d.frame_ids()
+	for id: String in ["frame_light", "frame_standard", "frame_heavy", "frame_wedge", "frame_tank"]:
+		check(ids.has(id), "%s が3Dで使える" % id)
+	var base: Dictionary = d.robot_cfg()
+	var ref: Dictionary = d.robot_cfg_for(d.reference_frame())
+	check(is_equal_approx(float(ref["mass"]), float(base["mass"])) and is_equal_approx(float(ref["max_speed"]),
+		float(base["max_speed"])) and is_equal_approx(float(ref["max_hp"]), float(base["max_hp"])),
+		"基準のフレームは今の機体の値のまま")
+	var light: Dictionary = d.robot_cfg_for("frame_light")
+	var std: Dictionary = d.robot_cfg_for("frame_standard")
+	var heavy: Dictionary = d.robot_cfg_for("frame_heavy")
+	var wedge: Dictionary = d.robot_cfg_for("frame_wedge")
+	var tank: Dictionary = d.robot_cfg_for("frame_tank")
+	check(float(light["max_speed"]) > float(std["max_speed"]) and float(light["turn_rate_deg"]) > float(std["turn_rate_deg"])
+		and float(light["mass"]) < float(std["mass"]), "軽量は速く小回りが利き、軽い")
+	check(float(heavy["max_hp"]) > float(std["max_hp"]) and float(heavy["mass"]) > float(std["mass"])
+		and float(heavy["max_speed"]) < float(std["max_speed"]), "重装甲はHPが高く重く、遅い")
+	check(float(tank["mass"]) > float(heavy["mass"]) and float(tank["max_speed"]) < float(heavy["max_speed"])
+		and float(tank["com_height_ratio"]) < float(std["com_height_ratio"]), "戦車は一番重く遅く、重心が低い")
+	check(float(wedge["wedge"]) > 0.0 and float(std["wedge"]) == 0.0, "くさび型だけ前が斜面")
+	var jl: Dictionary = d.jet_cfg_for("frame_light")
+	var js: Dictionary = d.jet_cfg_for("frame_standard")
+	var jh: Dictionary = d.jet_cfg_for("frame_heavy")
+	check(float(jl["climb_speed"]) > float(js["climb_speed"]) and float(jh["climb_speed"]) < float(js["climb_speed"]),
+		"ジェットは軽量が速く、重装甲は鈍く上る")
+	check_eq(d.robot_cfg_for("frame_nope")["frame"], d.reference_frame(), "知らないフレームは基準のフレーム")
+
+
+func test_every_frame_settles_and_drives() -> void:
+	for id: String in _data().frame_ids():
+		var w := _world(2)
+		check(w.set_frame(0, id), "%s に替えられる" % id)
+		var r = w.robots[0]
+		var cfg: Dictionary = w.data.robot_cfg_for(id)
+		check(is_equal_approx(r.mass, float(cfg["mass"])) and is_equal_approx(w.rules[0].max_hp, float(cfg["max_hp"]))
+			and w.rules[0].hp == w.rules[0].max_hp, "%s：重さとHPが入る" % id)
+		# 南の平らな床（x -9 から 15）。相手は北に離して置く
+		w.place_robot(0, Vector3(-3, 0, -12), 0)
+		w.place_robot(1, Vector3(-6, 0, 12), 90)
+		await _wait_physics(90)
+		check(r.ground_ratio == 1.0 and r.tilt() < 0.05 and absf(r.global_position.y - r.rest_height()) < 0.15,
+			"%s：床に落ち着く（高さ %.2f、目安 %.2f）" % [id, r.global_position.y, r.rest_height()])
+		var x0: float = r.global_position.x
+		await _drive_until(w, 90, 0.0, 1.0, func() -> bool: return false)
+		check(r.global_position.x - x0 > 3.0 and _finite(r.global_position), "%s：前へ走る（%.2f m）" % [id, r.global_position.x - x0])
+		w.queue_free()
+	var w2 := _world(2)
+	check(not w2.set_frame(0, "frame_nope"), "知らないフレームには替えない")
+	w2.queue_free()
+
+
+func test_tank_outpushes_light() -> void:
+	# 向かい合って押し合うと、重い戦車が軽量を押し返す
+	var w := _world(2)
+	w.set_frame(0, "frame_tank")
+	w.set_frame(1, "frame_light")
+	var gap: float = (w.robots[0].size.x + w.robots[1].size.x) * 0.5 + 0.15
+	w.place_robot(0, Vector3(-4, 0, -12), 0)
+	w.place_robot(1, Vector3(-4 + gap, 0, -12), 180)
+	await _wait_physics(30)
+	var x0: float = w.robots[0].global_position.x
+	for k: int in 150:
+		w.set_control(0, 0.0, 1.0)
+		w.set_control(1, 0.0, 1.0)
+		await _wait_physics(1)
+	var moved: float = w.robots[0].global_position.x - x0
+	check(moved > 0.5, "戦車が軽量を押し返す（戦車が進んだ %.2f m）" % moved)
+	w.queue_free()
+
+
+## frame の機体が助走して、止まっている標準フレームに体当たりする。相手が浮いた一番高い所（地面に置いたときから）を返す
+func _ram_lift(frame: String) -> float:
+	var w := _world(2)
+	w.set_frame(0, frame)
+	w.set_frame(1, "frame_standard")
+	w.place_robot(0, Vector3(-3, 0, -12), 0)
+	w.place_robot(1, Vector3(12.5, 0, -12), 90)
+	await _wait_physics(20)
+	var rest: float = w.robots[1].global_position.y
+	await _drive_until(w, 360, 0.0, 1.0, func() -> bool:
+		return w.log.any(func(e: Dictionary) -> bool: return e["type"] == "ram"))
+	var top: float = rest
+	for k: int in 60:
+		w.set_control(0, 0.0, 0.0)
+		await _wait_physics(1)
+		top = maxf(top, w.robots[1].global_position.y)
+	w.queue_free()
+	return top - rest
+
+
+func test_wedge_scoops_targets_in_front() -> void:
+	var w := _world(2)
+	w.set_frame(0, "frame_wedge")
+	w.place_robot(0, Vector3(2, 0, -12), 0)
+	w.place_robot(1, Vector3(6, 0, -12), 90)
+	await _wait_physics(5)
+	check(w._scoop(0, 1) > 1.0, "くさび型は正面の相手をすくい上げる")
+	check_eq(w._scoop(1, 0), 1.0, "ほかのフレームはすくい上げない")
+	w.place_robot(1, Vector3(-3, 0, -12), 90)
+	await _wait_physics(2)
+	check_eq(w._scoop(0, 1), 1.0, "後ろの相手はすくい上げない")
+	w.queue_free()
+	var by_wedge: float = await _ram_lift("frame_wedge")
+	var by_std: float = await _ram_lift("frame_standard")
+	check(by_wedge > by_std, "くさび型の体当たりは相手を高く浮かせる（くさび %.2f m / 標準 %.2f m）" % [by_wedge, by_std])
+
+
 ## チェーンフックを撃ち、フックがしまわれるか frames 刻みたつまで待つ
 func _wait_hook_done(w: BattleWorld, i: int, frames: int) -> void:
 	for k: int in frames:
@@ -1094,13 +1211,15 @@ func test_sandbox_settings_bind_swaps_and_saves() -> void:
 	s.jetpack[0] = false
 	check(s.keys["hook"] == KEY_F and s.hook == [true, true], "チェーンフックは F、はじめは両方に付ける")
 	s.hook[1] = false
+	check(s.frame == ["frame_spider", "frame_spider"], "はじめのフレームは基準の多脚")
+	s.frame[0] = "frame_tank"
 	var path: String = "user://test_sandbox_settings.cfg"
 	check(s.save_file(path) == OK, "保存できる")
 	var t := _new_settings()
 	check(t.load_file(path, 7, 3), "読める")
 	check(t.keys["jet"] == KEY_W and t.keys["forward"] == KEY_SPACE and t.invert_y and t.cam_mode == 2 and not t.chase \
-		and t.loadout[0] == 5 and not t.booster[1] and not t.jetpack[0] and t.jetpack[1] and t.hook == [true, false],
-		"保存したとおりに戻る")
+		and t.loadout[0] == 5 and not t.booster[1] and not t.jetpack[0] and t.jetpack[1] and t.hook == [true, false]
+		and t.frame == ["frame_tank", "frame_spider"], "保存したとおりに戻る")
 	check(not t.load_file("user://no_such_settings.cfg", 7, 3) and t.keys["jet"] == KEY_W, "ないファイルなら今の値のまま")
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	f.store_string("[parts]\nloadout=[99, -4]\n[camera]\nmode=42\n")
@@ -1154,6 +1273,16 @@ func test_sandbox_settings_panel_pauses_and_applies() -> void:
 	sandbox.settings.jetpack[0] = true
 	sandbox.settings_panel.changed.emit()
 	sandbox.world.set_jet(0, false)
+	# フレーム：替えると体と見た目が替わる。多脚以外は蟻型の脚を出さない
+	sandbox.settings.frame[0] = "frame_heavy"
+	sandbox.settings_panel.changed.emit()
+	var heavy: Dictionary = sandbox.world.data.robot_cfg_for("frame_heavy")
+	check(sandbox.world.frames[0] == "frame_heavy" and is_equal_approx(sandbox.world.robots[0].mass, float(heavy["mass"]))
+		and is_equal_approx(sandbox.world.rules[0].max_hp, float(heavy["max_hp"])), "フレームを替えると重さとHPが替わる")
+	check(sandbox.robot_views[0].legs == null and sandbox.robot_view == sandbox.robot_views[0], "見た目も作り直す")
+	sandbox.settings.frame[0] = "frame_spider"
+	sandbox.settings_panel.changed.emit()
+	check(sandbox.robot_views[0].legs != null, "多脚に戻すと脚が出る")
 	# 感度・カメラ
 	sandbox.settings.set_value("fov", 75.0)
 	sandbox.settings.set_value("steer_gain", 4.0)

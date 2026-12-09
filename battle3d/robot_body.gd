@@ -32,6 +32,8 @@ var ground_normal: Vector3 = Vector3.UP
 
 var size: Vector3 = Vector3.ONE
 var _cfg: Dictionary = {}
+## 当たり判定の形（フレームを替えると作り直す）
+var _shape: CollisionShape3D = null
 ## 光線を出す四隅（機体の原点から見た位置）
 var _ray_origins: Array[Vector3] = []
 var _rest_len: float = 0.0
@@ -40,12 +42,8 @@ var _spring_k: float = 0.0
 var _spring_c: float = 0.0
 
 
-## cfg は rules.json の battle3d.robot、gravity は battle3d.gravity
+## cfg は rules.json の battle3d.robot（フレームの値を入れたもの。Data3D.robot_cfg_for）、gravity は battle3d.gravity
 func setup(cfg: Dictionary, gravity: float) -> void:
-	_cfg = cfg
-	var s: Array = cfg["size"]
-	size = Vector3(float(s[0]), float(s[1]), float(s[2]))
-	mass = float(cfg["mass"])
 	collision_layer = StageBuilder.LAYER_ROBOT
 	collision_mask = StageBuilder.LAYER_STAGE | StageBuilder.LAYER_ROBOT
 	continuous_cd = true
@@ -53,21 +51,34 @@ func setup(cfg: Dictionary, gravity: float) -> void:
 	# 機体どうしの接触を BattleWorld が知るため（体当たり、詰まり）
 	contact_monitor = true
 	max_contacts_reported = 4
-	angular_damp = float(cfg["angular_damp"])
-	linear_damp = float(cfg["linear_damp"])
 	var default_g: float = float(ProjectSettings.get_setting("physics/3d/default_gravity", 9.8))
 	gravity_scale = gravity / maxf(default_g, 0.001)
 	center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
+	apply_cfg(cfg)
+
+
+## 機体の数値を入れ直す（フレームを替えたとき）。重さ・大きさ・重心・当たり判定の形・光線とバネを作り直す
+func apply_cfg(cfg: Dictionary) -> void:
+	_cfg = cfg
+	var s: Array = cfg["size"]
+	size = Vector3(float(s[0]), float(s[1]), float(s[2]))
+	mass = float(cfg["mass"])
+	angular_damp = float(cfg["angular_damp"])
+	linear_damp = float(cfg["linear_damp"])
 	center_of_mass = Vector3(0, -size.y * 0.5 + size.y * float(cfg["com_height_ratio"]), 0)
 	var mat := PhysicsMaterial.new()
 	mat.friction = float(cfg["friction"])
 	mat.bounce = float(cfg["bounce"])
 	physics_material_override = mat
 
-	var cs := CollisionShape3D.new()
-	cs.shape = _sled_shape(size, float(cfg["chamfer"]))
-	add_child(cs)
+	if _shape != null:
+		remove_child(_shape)
+		_shape.queue_free()
+	_shape = CollisionShape3D.new()
+	_shape.shape = _sled_shape(size, float(cfg["chamfer"]), float(cfg.get("wedge", 0.0)))
+	add_child(_shape)
 
+	_ray_origins.clear()
 	var spread: float = float(cfg["ray_spread"])
 	var inset: float = float(cfg["ray_inset"])
 	var y0: float = -size.y * 0.5 + inset
@@ -82,21 +93,37 @@ func setup(cfg: Dictionary, gravity: float) -> void:
 	_spring_c = 2.0 * float(cfg["spring_damping"]) * mass * omega / 4.0
 
 
-## 底の4辺を斜めに削った箱（そり形）。低い段差の角に当たっても、斜めの面で押し上げられて乗り上げる
-static func _sled_shape(s: Vector3, chamfer: float) -> ConvexPolygonShape3D:
+## 底の4辺を斜めに削った箱（そり形）。低い段差の角に当たっても、斜めの面で押し上げられて乗り上げる。
+## wedge が 0 より大きいと、前の上の角を削って、上の真ん中から前の端へ下る斜面にする（くさび型。前の端の高さは 1 - wedge の割合）
+static func _sled_shape(s: Vector3, chamfer: float, wedge: float = 0.0) -> ConvexPolygonShape3D:
 	var hx: float = s.x * 0.5
 	var hy: float = s.y * 0.5
 	var hz: float = s.z * 0.5
 	var c: float = clampf(chamfer, 0.0, minf(minf(hx, hz), s.y) * 0.9)
+	var w: float = clampf(wedge, 0.0, 0.95)
 	var pts := PackedVector3Array()
 	for sx: float in [-1.0, 1.0]:
 		for sz: float in [-1.0, 1.0]:
-			pts.append(Vector3(sx * hx, hy, sz * hz))
+			if sx > 0.0 and w > 0.0:
+				pts.append(Vector3(hx, -hy + c + (s.y - c) * (1.0 - w), sz * hz))  # 斜面の下の端（前の端）
+				pts.append(Vector3(0.0, hy, sz * hz))  # 斜面の上の端（上の真ん中）
+			else:
+				pts.append(Vector3(sx * hx, hy, sz * hz))
 			pts.append(Vector3(sx * hx, -hy + c, sz * hz))
 			pts.append(Vector3(sx * (hx - c), -hy, sz * (hz - c)))
 	var shape := ConvexPolygonShape3D.new()
 	shape.points = pts
 	return shape
+
+
+## 最高速度（フレームで違う。ブースターの倍率は入れない）
+func top_speed() -> float:
+	return float(_cfg["max_speed"])
+
+
+## 付けているフレームのID（parts.json）
+func frame_id() -> String:
+	return str(_cfg.get("frame", ""))
 
 
 ## 地面に置いたときの、機体の中心の高さ（地面からの）

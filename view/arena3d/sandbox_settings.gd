@@ -1,4 +1,4 @@
-# 3D試走場の設定（開発用）。キーの割り当て・感度・カメラ・機体のパーツ（武器・ブースター・ジェットパック・チェーンフック）を持ち、user:// のファイルに保存して次に開いたときも使う。
+# 3D試走場の設定（開発用）。キーの割り当て・感度・カメラ・機体のパーツ（フレーム・武器・ブースター・ジェットパック・チェーンフック）を持ち、user:// のファイルに保存して次に開いたときも使う。
 # 画面は sandbox_settings_panel.gd、使うのは sandbox_3d.gd。手動運転のキーは battle3d/manual_input.gd の名前と同じにする。
 extends RefCounted
 
@@ -53,14 +53,19 @@ var booster: Array[bool] = []
 var jetpack: Array[bool] = []
 ## 機体ごとのチェーンフックの有無
 var hook: Array[bool] = []
+## 機体ごとのフレームのID（parts.json）。3Dで使えるかは試走場が確かめる
+var frame: Array[String] = []
+var _first_frame: String = ""
 ## 試走場のはじめの装備（初期設定に戻すときに使う）
 var _first_loadout: Array[int] = []
 var _first_booster: Array[bool] = []
 
 
-func _init(first_loadout: Array[int], first_booster: Array[bool]) -> void:
+## first_frame ははじめのフレーム（rules.json の battle3d.frames.reference）
+func _init(first_loadout: Array[int], first_booster: Array[bool], first_frame: String = "frame_spider") -> void:
 	_first_loadout = first_loadout.duplicate()
 	_first_booster = first_booster.duplicate()
+	_first_frame = first_frame
 	reset_defaults()
 
 
@@ -75,9 +80,11 @@ func reset_defaults() -> void:
 	booster = _first_booster.duplicate()
 	jetpack = []
 	hook = []
+	frame = []
 	for i: int in _first_loadout.size():
 		jetpack.append(true)
 		hook.append(true)
+		frame.append(_first_frame)
 
 
 ## 手動運転に渡すキー（ManualInput.DEFAULT_KEYS の名前だけ）
@@ -134,6 +141,7 @@ func save_file(path: String = PATH) -> Error:
 	cf.set_value("parts", "booster", Array(booster))
 	cf.set_value("parts", "jetpack", Array(jetpack))
 	cf.set_value("parts", "hook", Array(hook))
+	cf.set_value("parts", "frame", Array(frame))
 	return cf.save(path)
 
 
@@ -160,7 +168,10 @@ func load_file(path: String, loadout_count: int, cam_mode_count: int) -> bool:
 	var bo: Variant = cf.get_value("parts", "booster", [])
 	var je: Variant = cf.get_value("parts", "jetpack", [])
 	var ho: Variant = cf.get_value("parts", "hook", [])
+	var fr: Variant = cf.get_value("parts", "frame", [])
 	for i: int in loadout.size():
+		if fr is Array and i < (fr as Array).size() and fr[i] is String:
+			frame[i] = fr[i]
 		if lo is Array and i < (lo as Array).size():
 			loadout[i] = clampi(int(lo[i]), 0, loadout_count - 1)
 		if bo is Array and i < (bo as Array).size():

@@ -22,6 +22,8 @@ var data: Data3D
 var stage: Dictionary = {}
 var robots: Array[RobotBody] = []
 var rules: Array[RobotRules] = []
+## 機体ごとのフレームのID（parts.json。初めは rules.json の battle3d.frames.reference）
+var frames: Array[String] = []
 var stage_bodies: Array[StaticBody3D] = []
 var nav_region: NavigationRegion3D
 ## 機体ごとの操縦士（agent/agent_brain.gd の形。null なら手動か何もしない）、そのプロンプト、実行役
@@ -63,8 +65,10 @@ func setup(game_data: Data3D, stage_id: String, robot_count: int = 2) -> void:
 	for i: int in clampi(robot_count, 0, spawns.size()):
 		var r := RobotBody.new()
 		r.name = "Robot%d" % i
-		r.setup(data.robot_cfg(), float(data.cfg["gravity"]))
-		r.jet_cfg = data.cfg.get("jetpack", {})
+		var frame: String = data.reference_frame()
+		r.setup(data.robot_cfg_for(frame), float(data.cfg["gravity"]))
+		r.jet_cfg = data.jet_cfg_for(frame)
+		frames.append(r.frame_id())
 		add_child(r)
 		robots.append(r)
 		rules.append(RobotRules.new())
@@ -115,11 +119,34 @@ func use_skill(i: int, index: int = -1) -> void:
 		skills.request(i, index)
 
 
-## 操縦士に渡す機体の説明（今のバトルの BattleSim.build_summary と同じ形。フレームはまだ共通の試作機）
+## 機体 i のフレームを替える（parts.json のフレームのID。3Dで使えないIDなら何もせず false）。
+## 重さ・大きさ・当たり判定・速さ・曲がる速さ・HP・ジェットパックが替わる。HPを満タンにして出る位置へ戻す
+func set_frame(i: int, id: String) -> bool:
+	if i >= robots.size() or not data.frame_ids().has(id):
+		return false
+	var r: RobotBody = robots[i]
+	r.apply_cfg(data.robot_cfg_for(id))
+	r.jet_cfg = data.jet_cfg_for(id)
+	frames[i] = id
+	rules[i].reset(max_hp(i))
+	reset_robot(i)
+	if brains[i] != null:
+		brains[i].begin(prompts[i], build_summary(i), data.rules_all)
+	return true
+
+
+## 機体 i の最大HP（フレームで違う）
+func max_hp(i: int) -> float:
+	return float(data.robot_cfg_for(frames[i])["max_hp"])
+
+
+## 操縦士に渡す機体の説明（今のバトルの BattleSim.build_summary と同じ形）
 func build_summary(i: int) -> Dictionary:
-	var rc: Dictionary = data.robot_cfg()
+	var rc: Dictionary = data.robot_cfg_for(frames[i]) if i < frames.size() else data.robot_cfg()
+	var fd = data.frame_def(str(rc.get("frame", "")))
 	return {
-		"frame": {"name": "試作機", "hp": float(rc["max_hp"]), "speed_penalty": 0.0, "mass": float(rc["mass"])},
+		"frame": {"name": fd.name if fd != null else "試作機", "hp": float(rc["max_hp"]),
+			"speed_penalty": Data3D.mid_stat(fd, "speed_penalty") if fd != null else 0.0, "mass": float(rc["mass"])},
 		"weapons": weapons.summary(i) if weapons != null else [],
 		"skills": skills.summary(i) if skills != null else [],
 	}
@@ -134,7 +161,7 @@ func restart() -> void:
 	log.clear()
 	_stuck_t = 0.0
 	for i: int in robots.size():
-		rules[i].reset(float(data.robot_cfg()["max_hp"]))
+		rules[i].reset(max_hp(i))
 		robots[i].disabled = false
 		reset_robot(i)
 	if weapons != null:
@@ -445,11 +472,27 @@ func _chaos(n: Vector3, speed: float, power: float) -> void:
 		var hit_by_other: float = by_a if i == 1 else by_b
 		var share: float = (hit_by_other + recoil * (1.0 - hit_by_other)) * power
 		share *= ((a.mass if i == 1 else b.mass) / tot) * 2.0  # 軽い機体ほど大きく動く
-		r.linear_velocity += away * float(c["knock"]) * share + Vector3.UP * float(c["pop"]) * share
+		var scoop: float = _scoop(1 - i, i)
+		r.linear_velocity += away * float(c["knock"]) * share + Vector3.UP * float(c["pop"]) * share * scoop
 		# 上の端が away の向きへ倒れる回転（軸は 上 × away）と、かすめた向きの横回転
-		r.angular_velocity += Vector3.UP.cross(away) * float(c["tumble"]) * share + Vector3.UP * yaw * share
+		r.angular_velocity += Vector3.UP.cross(away) * float(c["tumble"]) * share * scoop + Vector3.UP * yaw * share
 		r.slide_t = float(c["slide_sec"])
 		r.slide_control = float(c["slide_control"])
+
+
+## すくい上げの倍率：attacker のフレームに scoop があり、victim が attacker の正面（frames.scoop_arc_deg の中）にいれば、
+## 浮かせる速さと転がす回転にかける倍率（くさび型が相手をすくい上げてひっくり返す）。そうでなければ 1
+func _scoop(attacker: int, victim: int) -> float:
+	var scoop: float = float(data.frame_shape(frames[attacker]).get("scoop", 1.0))
+	if scoop <= 1.0:
+		return 1.0
+	var me: RobotBody = robots[attacker]
+	var fwd: Vector3 = _flat(me.global_transform.basis.x)
+	var to_v: Vector3 = _flat(robots[victim].global_position - me.global_position)
+	if fwd.length_squared() < 1e-6 or to_v.length_squared() < 1e-6:
+		return 1.0
+	var half: float = float(data.cfg["frames"]["scoop_arc_deg"]) * 0.5
+	return scoop if rad_to_deg(fwd.angle_to(to_v)) <= half else 1.0
 
 
 ## victim に amount のダメージ（全体の倍率と、後ろから受けたときの倍率をかける）。入った量を返す。

@@ -49,14 +49,19 @@ var _loadout_opts: Array[OptionButton] = []
 var _booster_checks: Array[CheckBox] = []
 var _jetpack_checks: Array[CheckBox] = []
 var _hook_checks: Array[CheckBox] = []
+var _frame_opts: Array[OptionButton] = []
+var _frame_ids: Array[String] = []
 var _message: Label
 var tabs: TabContainer
 
 
-## cam_mode_text / loadout_text は選べるものの呼び名、robot_names / robot_colors は機体の呼び名と色
+## cam_mode_text / loadout_text は選べるものの呼び名、robot_names / robot_colors は機体の呼び名と色、
+## frame_ids / frame_names は選べるフレームのID（parts.json）と呼び名
 func setup(target: Settings, cam_mode_text: Array[String], loadout_text: Array[String],
-		robot_names: Array[String], robot_colors: Array[Color]) -> void:
+		robot_names: Array[String], robot_colors: Array[Color],
+		frame_ids: Array[String] = [], frame_names: Array[String] = []) -> void:
 	settings = target
+	_frame_ids = frame_ids.duplicate()
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	var dim := ColorRect.new()
@@ -89,7 +94,7 @@ func setup(target: Settings, cam_mode_text: Array[String], loadout_text: Array[S
 	tabs.add_child(_build_keys_tab())
 	tabs.add_child(_build_sensitivity_tab())
 	tabs.add_child(_build_camera_tab(cam_mode_text))
-	tabs.add_child(_build_parts_tab(loadout_text, robot_names, robot_colors))
+	tabs.add_child(_build_parts_tab(loadout_text, robot_names, robot_colors, frame_names))
 
 	_message = _label("", FONT_SIZE, NOTE_COLOR)
 	box.add_child(_message)
@@ -137,6 +142,8 @@ func refresh() -> void:
 	_invert_check.set_pressed_no_signal(settings.invert_y)
 	_cam_mode_opt.select(settings.cam_mode)
 	_chase_opt.select(0 if settings.chase else 1)
+	for i: int in _frame_opts.size():
+		_frame_opts[i].select(maxi(0, _frame_ids.find(settings.frame[i])))
 	for i: int in _loadout_opts.size():
 		_loadout_opts[i].select(settings.loadout[i])
 		_booster_checks[i].set_pressed_no_signal(settings.booster[i])
@@ -259,14 +266,25 @@ func _build_camera_tab(cam_mode_text: Array[String]) -> Control:
 	return box
 
 
-func _build_parts_tab(loadout_text: Array[String], robot_names: Array[String], robot_colors: Array[Color]) -> Control:
+func _build_parts_tab(loadout_text: Array[String], robot_names: Array[String], robot_colors: Array[Color],
+		frame_names: Array[String]) -> Control:
 	var box := _tab_box("機体のパーツ")
 	for i: int in settings.loadout.size():
+		# 1段目：フレームと武器。2段目：付け外しするパーツ
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 16)
 		var name_l := _label(robot_names[i], 18, robot_colors[i])
 		name_l.custom_minimum_size = Vector2(48, 0)
 		row.add_child(name_l)
+		if not frame_names.is_empty():
+			row.add_child(_label("フレーム"))
+			var fopt := _option(frame_names)
+			fopt.custom_minimum_size = Vector2(200, 0)
+			fopt.item_selected.connect(func(index: int) -> void:
+				settings.frame[i] = _frame_ids[index]
+				changed.emit())
+			row.add_child(fopt)
+			_frame_opts.append(fopt)
 		row.add_child(_label("武器"))
 		var opt := _option(loadout_text)
 		opt.custom_minimum_size = Vector2(240, 0)
@@ -275,6 +293,12 @@ func _build_parts_tab(loadout_text: Array[String], robot_names: Array[String], r
 			changed.emit())
 		row.add_child(opt)
 		_loadout_opts.append(opt)
+		box.add_child(row)
+		row = HBoxContainer.new()
+		row.add_theme_constant_override("separation", 16)
+		var indent := Control.new()
+		indent.custom_minimum_size = Vector2(48, 0)
+		row.add_child(indent)
 		var chk := CheckBox.new()
 		chk.text = "ブースター"
 		chk.add_theme_font_size_override("font_size", FONT_SIZE)
@@ -300,7 +324,8 @@ func _build_parts_tab(loadout_text: Array[String], robot_names: Array[String], r
 		row.add_child(hk)
 		_hook_checks.append(hk)
 		box.add_child(row)
-	box.add_child(_label("フレームは多脚のみです。3Dで使える武器はリフター、ロケット、ハンマーです。", 14, NOTE_COLOR, true))
+	box.add_child(_label("フレームを替えると、その機体はHP満タンで出る位置に戻ります。", 14, NOTE_COLOR, true))
+	box.add_child(_label("3Dで使える武器はリフター、ロケット、ハンマーです。", 14, NOTE_COLOR, true))
 	box.add_child(_label("武器は相手が前方に入ると自動で使います。変更はすぐ反映されます。", 14, NOTE_COLOR, true))
 	box.add_child(_label("チェーンフックは武器とは別に付けられます。手動運転のときだけ使えます。", 14, NOTE_COLOR, true))
 	return box
