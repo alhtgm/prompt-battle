@@ -1,4 +1,4 @@
-# 3D物理の実験のステージの見た目。stages3d.json の部品（箱・坂・加速板）を、当たり判定と同じ形で描く。
+# 3D物理の実験のステージの見た目。stages3d.json の部品（箱・坂・加速板）を、当たり判定と同じ形で描く。障害物は3Dモデルを置く。
 # 当たり判定は battle3d/stage_builder.gd が作る。ここは描くだけ。速さが分かるよう、床に市松模様を貼る。
 # follow(world) すると、サドンデスの予告（崩れる帯を赤く点滅）と崩れ（床を縮め、崩れた所を破片にして落とす）も描く。
 extends Node3D
@@ -45,6 +45,8 @@ func setup(stage: Dictionary, fall_y: float) -> void:
 		_add(prism, StageBuilder.ramp_transform(r) * local, _material(RAMP_COLOR, _checker))
 	for pad: Dictionary in stage.get("boost_pads", []):
 		_add_boost_pad(pad)
+	for p: Dictionary in stage.get("props", []):
+		_add_prop(p)
 	# 穴の底の代わりに、落下線より下に暗い面を敷く
 	var abyss := PlaneMesh.new()
 	abyss.size = Vector2(200, 200)
@@ -182,6 +184,23 @@ func _add_boost_pad(pad: Dictionary) -> void:
 		var bar_z := BoxMesh.new()
 		bar_z.size = Vector3(t, 0.03, sz - inset * 2.0)
 		_add(bar_z, Transform3D(Basis.IDENTITY, center + Vector3(side * (sx * 0.5 - inset), 0.05, 0)), _glow(PAD_ARROW_COLOR))
+
+
+## 障害物：底が高さ0・高さ1にそろえた3Dモデルを、height 倍して置く（読めなければ当たり判定と同じ円柱）
+func _add_prop(p: Dictionary) -> void:
+	var h: float = float(p["height"])
+	var xform: Transform3D = StageBuilder.prop_transform(p)
+	var scene: Variant = load(str(p["model"])) if ResourceLoader.exists(str(p["model"])) else null
+	if scene is PackedScene:
+		var node: Node3D = (scene as PackedScene).instantiate()
+		node.transform = xform.scaled_local(Vector3.ONE * h)
+		add_child(node)
+		return
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = float(p["radius"])
+	cyl.bottom_radius = float(p["radius"])
+	cyl.height = h
+	_add(cyl, xform.translated_local(Vector3(0, h * 0.5, 0)), _material(RAISED_COLOR, _checker))
 
 
 func _glow(color: Color) -> StandardMaterial3D:

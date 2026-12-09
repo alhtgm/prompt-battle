@@ -1,4 +1,4 @@
-# データの部品（箱・坂）から、ステージの当たり判定（StaticBody3D）を組み立てる。見た目は作らない（view/arena3d/stage_view.gd が描く）。
+# データの部品（箱・坂・障害物）から、ステージの当たり判定（StaticBody3D）を組み立てる。見た目は作らない（view/arena3d/stage_view.gd が描く）。
 # 坂の形もここで決め、見た目と当たり判定で同じ形を使えるようにする。
 extends RefCounted
 
@@ -20,7 +20,17 @@ static func build(parent: Node3D, stage: Dictionary) -> Array[StaticBody3D]:
 		var shape := ConvexPolygonShape3D.new()
 		shape.points = ramp_points(r)
 		out.append(_add_body(parent, shape, ramp_transform(r)))
+	for p: Dictionary in stage.get("props", []):
+		var shape := CylinderShape3D.new()
+		shape.radius = float(p["radius"])
+		shape.height = float(p["height"])
+		out.append(_add_body(parent, shape, prop_transform(p).translated_local(Vector3(0, shape.height * 0.5, 0))))
 	return out
+
+
+## 障害物の向きと位置（底面の中心が原点）
+static func prop_transform(p: Dictionary) -> Transform3D:
+	return Transform3D(Basis(Vector3.UP, -deg_to_rad(float(p.get("yaw_deg", 0.0)))), Data3D.vec3(p["pos"]))
 
 
 ## 坂の向きと位置（底面の中心が原点。登る向きが +x）

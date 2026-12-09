@@ -83,6 +83,8 @@ var stages: Array[Dictionary] = []
 var stages_by_id: Dictionary = {}
 ## 人型でない機体の胴体と足回り（chassis3d.json。_notes を除く。ファイルがなければ空で、機体はみな蟻型）
 var chassis: Dictionary = {}
+## 障害物の種類（stages3d.json の prop_types。ステージを読むときに使う）
+var _prop_types: Variant = {}
 
 
 func load_dir(dir: String = "res://data") -> bool:
@@ -196,6 +198,13 @@ func _load_stages(stages_json: Variant) -> void:
 			or ((stages_json as Dictionary)["stages"] as Array).is_empty():
 		errors.append("stages3d.json：{ \"stages\": [ ... ] } の形にし、ステージを1つ以上書く")
 		return
+	var prop_types: Variant = (stages_json as Dictionary).get("prop_types", {})
+	if not (prop_types is Dictionary):
+		errors.append("stages3d.json：prop_types は { } にする")
+		prop_types = {}
+	for t: String in (prop_types as Dictionary):
+		_check_prop_type((prop_types as Dictionary)[t], "stages3d.json：prop_types.%s" % t)
+	_prop_types = prop_types
 	for raw: Variant in stages_json["stages"]:
 		if not (raw is Dictionary):
 			errors.append("stages3d.json：ステージは { } にする")
@@ -214,11 +223,13 @@ func _load_stages(stages_json: Variant) -> void:
 		_check_list(s, "pits", where, false, _check_pit)
 		_check_list(s, "spawns", where, true, _check_spawn)
 		_check_list(s, "boost_pads", where, false, _check_boost_pad)
+		_check_list(s, "props", where, false, _check_prop)
 		if s.has("sudden_death") and not (s["sudden_death"] is bool):
 			errors.append("%s：sudden_death は true か false にする" % where)
 		if s.get("spawns") is Array and (s["spawns"] as Array).size() != 2:
 			errors.append("%s：spawns は2つにする" % where)
 		if errors.size() == before:
+			_resolve_props(s)
 			stages.append(s)
 			stages_by_id[id] = s
 
@@ -245,6 +256,38 @@ func _check_boost_pad(e: Dictionary, w: String) -> void:
 		errors.append("%s：pos は数3つ [x, 板の高さ, z] にする" % w)
 	if not _is_vec(e.get("size"), 2, 0.01):
 		errors.append("%s：size は 0.01 以上の数2つ [x, z] にする" % w)
+
+
+## 障害物の種類を調べる
+func _check_prop_type(t: Variant, w: String) -> void:
+	if not (t is Dictionary):
+		errors.append("%s は { } にする" % w)
+		return
+	var d: Dictionary = t
+	if not (d.get("model") is String) or str(d["model"]).is_empty():
+		errors.append("%s：model は3Dモデルの場所（文字）にする" % w)
+	_check_number(d, "height", 0.01, w)
+	_check_number(d, "radius", 0.01, w)
+
+
+func _check_prop(e: Dictionary, w: String) -> void:
+	if not _is_vec(e.get("pos"), 3, -INF):
+		errors.append("%s：pos は数3つ [x, 底の高さ, z] にする" % w)
+	var t: Variant = e.get("type")
+	if not (t is String) or not (_prop_types as Dictionary).has(t) or not ((_prop_types as Dictionary)[t] is Dictionary):
+		errors.append("%s：type は prop_types にある名前にする" % w)
+	if e.has("yaw_deg") and not _is_finite_number(e["yaw_deg"]):
+		errors.append("%s：yaw_deg は数にする" % w)
+
+
+## 障害物に種類の値（model・height・radius）を写す。組み立てと見た目がステージだけで扱えるように
+func _resolve_props(s: Dictionary) -> void:
+	for e: Dictionary in s.get("props", []):
+		var t: Dictionary = (_prop_types as Dictionary)[e["type"]]
+		e["model"] = str(t["model"])
+		e["height"] = float(t["height"])
+		e["radius"] = float(t["radius"])
+		e["yaw_deg"] = float(e.get("yaw_deg", 0.0))
 
 
 func _check_pit(e: Dictionary, w: String) -> void:

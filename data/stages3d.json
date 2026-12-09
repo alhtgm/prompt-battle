@@ -7,7 +7,12 @@
     "pits": "床のない所の印 { pos: 中心 [x, z], size: [x, z] }。床の箱をここに置かないことで穴になる。CPUが避けるための印",
     "spawns": "出る位置 { x, z, y（地面の高さ。省略で 0）, facing_deg } を2つ",
     "sudden_death": "true なら、試合の終盤に外周の床が崩れる（rules.json の battle3d.gimmicks.sudden_death）。省略で false",
-    "boost_pads": "加速板（跳ね板）{ pos: 板の中心 [x, 板の高さ, z], size: [x, z] }。乗ると、入った向きへ放物線を描いて跳ねる。省略できる"
+    "boost_pads": "加速板（跳ね板）{ pos: 板の中心 [x, 板の高さ, z], size: [x, z] }。乗ると、入った向きへ放物線を描いて跳ねる。省略できる",
+    "props": "障害物 { type: prop_types の名前, pos: 底面の中心 [x, y, z], yaw_deg: 向き（省略で 0） }。動かない（壁と同じ当たり判定）。CPU は経路探索でよける。サドンデスで崩れる外周（中心から min_half より外）には置かない。省略できる",
+    "prop_types": "障害物の種類。model：見た目の3Dモデル（底が高さ0・高さ1にそろえたもの。height 倍して置く）、height：高さ（m）、radius：当たり判定の円柱の半径（m）"
+  },
+  "prop_types": {
+    "drums": { "model": "res://assets/models/props/obstacle_drums.glb", "height": 1.6, "radius": 0.8 }
   },
   "stages": [
     {
@@ -35,6 +40,10 @@
       "pits": [
         { "pos": [12, 12], "size": [6, 6] },
         { "pos": [-12, -12], "size": [6, 6] }
+      ],
+      "props": [
+        { "type": "drums", "pos": [-8, 0, -7], "yaw_deg": 0 },
+        { "type": "drums", "pos": [8, 0, 7], "yaw_deg": 180 }
       ],
       "spawns": [
         { "x": -11, "z": 6, "facing_deg": 0 },
@@ -73,6 +82,10 @@
       "pits": [
         { "pos": [0, 0], "size": [4, 4] }
       ],
+      "props": [
+        { "type": "drums", "pos": [9, 2, 9], "yaw_deg": 45 },
+        { "type": "drums", "pos": [-9, 2, -9], "yaw_deg": 225 }
+      ],
       "spawns": [
         { "x": -9, "y": 2, "z": 9, "facing_deg": -45 },
         { "x": 9, "y": 2, "z": -9, "facing_deg": 135 }
@@ -103,6 +116,10 @@
         { "pos": [0, 0, 7], "size": [2.5, 2.5] },
         { "pos": [-9, 0, -9], "size": [2.5, 2.5] },
         { "pos": [9, 0, 9], "size": [2.5, 2.5] }
+      ],
+      "props": [
+        { "type": "drums", "pos": [-8, 0, 6], "yaw_deg": 30 },
+        { "type": "drums", "pos": [8, 0, -6], "yaw_deg": 210 }
       ],
       "spawns": [
         { "x": -11, "z": 9, "facing_deg": 0 },
