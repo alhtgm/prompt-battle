@@ -1,5 +1,6 @@
 # 3D物理の実験の機体の見た目。多脚フレームは蟻型の6本脚（胴体は frame_spider.glb の "body"、なければ箱や円柱で仮に組む）。
 # ほかのフレームは parts.json のモデルを当たり判定の箱の大きさにそろえて置き、底を地面に合わせる（なければ箱とタイヤ）。
+# リフター・ロケット・ブースター・フックの発射機はチームのモデル、ジェットパックは左右のタンクと噴射口を部品で組む。
 # 物理の体の位置と向きを読んで写すだけ。
 # 物理は1秒に60回、描画はそれより速いことがあるので、前後2回の刻みの間をなめらかにつなぐ。脚は ant_legs.gd が歩かせる。
 extends Node3D
@@ -44,6 +45,28 @@ const LAUNCHER_COLOR := Color(0.35, 0.37, 0.4)
 const BOOSTER_COLOR := Color(0.25, 0.25, 0.27)
 const BOOST_FLAME_COLOR := Color(1.0, 0.6, 0.2)
 
+## 武器・スキル・フックの発射機のモデル（チームの glb）。なければ箱や筒で仮に描く
+const ROCKET_PATH: String = "res://assets/models/parts/weapon_rocket.glb"
+const LIFTER_PATH: String = "res://assets/models/parts/weapon_lifter.glb"
+const BOOSTER_PATH: String = "res://assets/models/parts/skill_booster.glb"
+const HOOK_PATH: String = "res://assets/models/parts/weapon_harpoon.glb"
+## モデルの一番長い辺をこの長さ（m）にそろえる
+const ROCKET_SIZE: float = 1.1
+const LIFTER_SIZE: float = 0.9
+const BOOSTER_SIZE: float = 0.75
+const HOOK_SIZE: float = 1.1
+## ブースターのモデルの噴射口（モデルの中の位置。後ろの -x へ向く2つ）
+const BOOSTER_EXITS: Array[Vector3] = [Vector3(-0.3, 0.28, -0.13), Vector3(-0.3, 0.28, 0.13)]
+## フックの発射機のモデルで、先からこの長さ（モデルの中の長さ）にある部品は釣り針なので隠す。釣り針は weapon3d_fx_view.gd が描く
+const HOOK_HEAD_LEN: float = 0.4
+## ジェットパック：左右の噴射ポッドの前後の位置（機体の長さに対する割合）、胴の横からの張り出し（m）、
+## タンクの半径と高さ（m）、噴射口の長さ（m）
+const JET_POD_X: float = -0.08
+const JET_POD_OUT: float = 0.24
+const JET_TANK_R: float = 0.15
+const JET_TANK_H: float = 0.55
+const JET_NOZZLE_H: float = 0.22
+
 var body: RobotBody
 var legs: AntLegs
 ## 武器の印を入れる入れ物（付け替えたら作り直す）
@@ -63,6 +86,15 @@ var _windup: float = 0.3
 var _color: Color = Color.WHITE
 ## 武器とスキルの印を下げる量。フレームのモデルが当たり判定の箱より低いとき、印がモデルの上に乗るように
 var _mount_dy: float = 0.0
+## フレームのモデルの武器・スキルの付け位置（機体から見た向きと位置）。なければ決まった位置に付ける
+var _weapon_mounts: Array[Transform3D] = []
+var _skill_mounts: Array[Transform3D] = []
+## ブースターとジェットパックの噴射口（機体から見た位置）。炎はここから出る。ブースターは後ろ、ジェットパックは下へ噴く
+var boost_exits: Array[Vector3] = []
+var jet_exits: Array[Vector3] = []
+## ジェットパックの見た目（外しているときは隠す）と、チェーンフックの発射機（付けていなければ null）
+var _jetpack: Node3D
+var _hook_launcher: Node3D
 var _prev: Transform3D
 var _curr: Transform3D
 
@@ -85,6 +117,7 @@ func setup(target: RobotBody, color: Color, frame_model: String = MODEL_PATH) ->
 	_skill_marks = Node3D.new()
 	_skill_marks.position.y = _mount_dy
 	add_child(_skill_marks)
+	_build_jetpack(color)
 	_add_jet_flames()
 	_curr = body.global_transform
 	_prev = _curr
@@ -109,6 +142,11 @@ func _build_frame_model(path: String, color: Color) -> bool:
 	model.position = Vector3(-c.x * s, -body.rest_height() - box.position.y * s, -c.z * s)
 	# モデルの上の端が箱の上より低ければ（軽量の車など）、その分だけ武器とスキルの印を下げる
 	_mount_dy = minf(0.0, model.position.y + box.end.y * s - body.size.y * 0.5)
+	# 武器とスキルの付け位置（モデルの weapon_N / skill_N）。付けるパーツはフレームの倍率で伸ばさない
+	for t: Transform3D in PartModels.mounts(model, PartModels.MOUNT_WEAPON):
+		_weapon_mounts.append(Transform3D(Basis.IDENTITY, model.transform * t.origin))
+	for t: Transform3D in PartModels.mounts(model, PartModels.MOUNT_SKILL):
+		_skill_mounts.append(Transform3D(Basis.IDENTITY, model.transform * t.origin))
 	add_child(model)
 	PartModels.roughen(model, color)
 	return true
@@ -133,6 +171,7 @@ func _build_from_model(color: Color) -> Array[Vector3]:
 		return []
 	var leg_marks: Array[Transform3D] = PartModels.mounts(model, "leg_")
 	var gun_marks: Array[Transform3D] = PartModels.mounts(model, PartModels.MOUNT_WEAPON)
+	var skill_marks: Array[Transform3D] = PartModels.mounts(model, PartModels.MOUNT_SKILL)
 	var core: Node = model.find_child("body", true, false)
 	if core == null or not (core is Node3D) or leg_marks.size() != 6:
 		model.free()
@@ -152,6 +191,9 @@ func _build_from_model(color: Color) -> Array[Vector3]:
 	var hips: Array[Vector3] = []
 	for m: Transform3D in leg_marks:
 		hips.append((m.origin - center) * s)
+	# 背中のスキルの付け位置（ブースターを載せる）。銃の付け根には下の銃身があるので、武器は決まった位置に付ける
+	for m: Transform3D in skill_marks:
+		_skill_mounts.append(Transform3D(Basis.IDENTITY, (m.origin - center) * s))
 	# 頭の前の銃の付け根に、2本の銃身（真鍮の締め具つき）を付ける
 	for m: Transform3D in gun_marks:
 		var p: Vector3 = (m.origin - center) * s
@@ -197,31 +239,71 @@ func _build_body(color: Color) -> void:
 		lamp.rotation = Vector3(0, 0, PI * 0.5)
 
 
-## 付けている武器（parts.json の武器のID）の印を作り直す。リフターは前の下の板、ロケットは上の筒、ハンマーはモデル
+## 付けている武器（parts.json の武器のID）の見た目を作り直す。リフターとロケットはチームのモデルで、
+## フレームの武器の付け位置に順に付ける（なければリフターは前の下、ロケットは上の横）。ハンマーは胸の上
 func set_weapons(ids: Array) -> void:
 	for c: Node in _weapon_marks.get_children():
 		c.queue_free()
 	hammer_arms.clear()
 	_swing_t = -1.0
 	var size: Vector3 = body.size
+	var used: int = 0  # 使ったフレームの武器の付け位置の数
 	for id: Variant in ids:
 		match str(id):
 			"weapon_hammer":
 				_add_hammer(size)
 			"weapon_lifter":
-				var plate := BoxMesh.new()
-				plate.size = Vector3(0.7, 0.08, size.z * 0.8)
-				var mi := _add(plate, Vector3(size.x * 0.5 + 0.3, -size.y * 0.35, 0), LIFTER_COLOR)
-				mi.rotation = Vector3(0, 0, deg_to_rad(12.0))  # 先を少し下げた、すくい上げる板
-				mi.reparent(_weapon_marks, false)
+				var lm: Transform3D = _weapon_mount(used, Vector3(size.x * 0.5 - 0.2, -size.y * 0.3, 0))
+				used += 1
+				if _attach(LIFTER_PATH, lm, LIFTER_SIZE, false, _weapon_marks) == null:
+					var plate := BoxMesh.new()
+					plate.size = Vector3(0.7, 0.08, size.z * 0.8)
+					var mi := _add(plate, Vector3(size.x * 0.5 + 0.3, -size.y * 0.35, 0), LIFTER_COLOR)
+					mi.rotation = Vector3(0, 0, deg_to_rad(12.0))  # 先を少し下げた、すくい上げる板
+					mi.reparent(_weapon_marks, false)
 			"weapon_rocket":
-				var tube := CylinderMesh.new()
-				tube.top_radius = 0.16
-				tube.bottom_radius = 0.16
-				tube.height = 1.1
-				var mt := _add(tube, Vector3(size.x * 0.1, size.y * 0.5 + 0.2, size.z * 0.3), LAUNCHER_COLOR)
-				mt.rotation = Vector3(0, 0, PI * 0.5 - deg_to_rad(15.0))  # 前（+x）へ、少し上向き
-				mt.reparent(_weapon_marks, false)
+				var rm: Transform3D = _weapon_mount(used, Vector3(-size.x * 0.05, size.y * 0.5 + 0.28, size.z * 0.25))
+				used += 1
+				if _attach(ROCKET_PATH, rm, ROCKET_SIZE, false, _weapon_marks) == null:
+					var tube := CylinderMesh.new()
+					tube.top_radius = 0.16
+					tube.bottom_radius = 0.16
+					tube.height = 1.1
+					var mt := _add(tube, Vector3(size.x * 0.1, size.y * 0.5 + 0.2, size.z * 0.3), LAUNCHER_COLOR)
+					mt.rotation = Vector3(0, 0, PI * 0.5 - deg_to_rad(15.0))  # 前（+x）へ、少し上向き
+					mt.reparent(_weapon_marks, false)
+
+
+## k 番目に使う武器の付け位置。フレームのモデルに付け位置があればそこ、なければ fallback（機体から見た位置）
+func _weapon_mount(k: int, fallback: Vector3) -> Transform3D:
+	if k < _weapon_mounts.size():
+		var m: Transform3D = _weapon_mounts[k]
+		m.origin.y -= _mount_dy  # 入れ物ごと _mount_dy 下げてあるので、モデルの付け位置はその分だけ戻す
+		return m
+	return Transform3D(Basis.IDENTITY, fallback)
+
+
+## 武器やスキルのモデルを付け位置に付ける（view/arena/robot_view.gd と同じ付け方）。武器はモデルの後ろの面を付け位置に当てて
+## 前（+x）へ伸ばし、スキル（on_top）は底を付け位置に乗せる。一番長い辺を size（m）にそろえる。
+## モデルを入れた入れ物（倍率と位置ずらし。親は付け位置の入れ物）を返し、モデルがなければ null
+func _attach(path: String, mount: Transform3D, size: float, on_top: bool, parent: Node3D) -> Node3D:
+	var model: Node3D = PartModels.instantiate(path)
+	if model == null:
+		return null
+	var box: AABB = PartModels.bounds(model)
+	var s: float = PartModels.fit_scale(box, size)
+	var c: Vector3 = box.get_center()
+	var offset: Vector3 = Vector3(-c.x, -box.position.y, -c.z) if on_top else Vector3(-box.position.x, -c.y, -c.z)
+	var holder := Node3D.new()
+	holder.transform = mount
+	var inner := Node3D.new()
+	inner.scale = Vector3.ONE * s
+	inner.position = offset * s
+	inner.add_child(model)
+	holder.add_child(inner)
+	parent.add_child(holder)
+	PartModels.roughen(model, _color)
+	return inner
 
 
 ## ハンマーを胸の上に付ける。軸（pivot_0）を回る中心にして、頭の先が機体の前 HAMMER_FRONT に届く大きさにそろえる。
@@ -277,26 +359,39 @@ func _swing_total() -> float:
 	return _windup + HAMMER_SLAM_SEC + HAMMER_HOLD_SEC + HAMMER_BACK_SEC
 
 
-## 付けているスキル（parts.json のスキルのID）の印を作り直す。ブースターは後ろの噴射口2つと、使っている間の炎
+## 付けているスキル（parts.json のスキルのID）の見た目を作り直す。ブースターはチームのモデルを背中の後ろ寄り
+## （フレームのスキルの付け位置があれば、1つめの前後と高さで左右の真ん中）に載せ、噴射口2つから後ろへ炎を出す
 func set_skills(ids: Array) -> void:
 	for c: Node in _skill_marks.get_children():
 		c.queue_free()
 	_boost_flames.clear()
+	boost_exits.clear()
 	var size: Vector3 = body.size
 	if not ids.has("skill_booster"):
 		return
-	for sz: float in [-1.0, 1.0]:
-		var nozzle := CylinderMesh.new()
-		nozzle.top_radius = 0.14
-		nozzle.bottom_radius = 0.18
-		nozzle.height = 0.35
-		var mn := _add(nozzle, Vector3(-size.x * 0.5 - 0.12, size.y * 0.1, sz * size.z * 0.25), BOOSTER_COLOR)
-		mn.rotation = Vector3(0, 0, PI * 0.5)  # 後ろ（-x）へ向ける
-		mn.reparent(_skill_marks, false)
+	var at := Vector3(-size.x * 0.3, size.y * 0.5, 0)
+	if not _skill_mounts.is_empty():
+		at = Vector3(_skill_mounts[0].origin.x, _skill_mounts[0].origin.y - _mount_dy, 0)
+	var inner: Node3D = _attach(BOOSTER_PATH, Transform3D(Basis.IDENTITY, at), BOOSTER_SIZE, true, _skill_marks)
+	if inner != null:
+		var xf: Transform3D = (inner.get_parent() as Node3D).transform * inner.transform
+		for e: Vector3 in BOOSTER_EXITS:
+			boost_exits.append(_skill_marks.position + xf * e)
+	else:
+		for sz: float in [-1.0, 1.0]:
+			var nozzle := CylinderMesh.new()
+			nozzle.top_radius = 0.14
+			nozzle.bottom_radius = 0.18
+			nozzle.height = 0.35
+			var mn := _add(nozzle, Vector3(-size.x * 0.5 - 0.12, size.y * 0.1, sz * size.z * 0.25), BOOSTER_COLOR)
+			mn.rotation = Vector3(0, 0, PI * 0.5)  # 後ろ（-x）へ向ける
+			mn.reparent(_skill_marks, false)
+			boost_exits.append(_skill_marks.position + Vector3(-size.x * 0.5 - 0.3, size.y * 0.1, sz * size.z * 0.25))
+	for e: Vector3 in boost_exits:
 		var flame := SphereMesh.new()
-		flame.radius = 0.22
+		flame.radius = 0.16
 		flame.height = 0.6
-		var mf := _add(flame, Vector3(-size.x * 0.5 - 0.5, size.y * 0.1, sz * size.z * 0.25), BOOST_FLAME_COLOR)
+		var mf := _add(flame, e - _skill_marks.position + Vector3(-0.3, 0, 0), BOOST_FLAME_COLOR)
 		mf.rotation = Vector3(0, 0, PI * 0.5)
 		var m := mf.material_override as StandardMaterial3D
 		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -305,19 +400,90 @@ func set_skills(ids: Array) -> void:
 		_boost_flames.append(mf)
 
 
-## ジェットパックの炎：機体の底の四隅寄りから下へ伸びる4つ（ブースターと同じ色）
-func _add_jet_flames() -> void:
+## ジェットパック：胴の左右に張り出した腕の先に、縦のタンク（上は丸く、機体の色の帯）と下向きの噴射口を1つずつ。
+## 噴射口の出口を jet_exits に入れる。外しているときは _process が隠す
+func _build_jetpack(color: Color) -> void:
+	_jetpack = Node3D.new()
+	add_child(_jetpack)
+	jet_exits.clear()
 	var size: Vector3 = body.size
-	for sx: float in [-1.0, 1.0]:
-		for sz: float in [-1.0, 1.0]:
-			var flame := CylinderMesh.new()
-			flame.top_radius = 0.16
-			flame.bottom_radius = 0.02
-			flame.height = 0.7
-			var mf := _add(flame, Vector3(sx * size.x * 0.25, -size.y * 0.5 - 0.4, sz * size.z * 0.25), BOOST_FLAME_COLOR)
-			(mf.material_override as StandardMaterial3D).shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			mf.visible = false
-			_jet_flames.append(mf)
+	var half_w: float = size.z * 0.5 * FRAME_FOOTPRINT
+	var x: float = size.x * JET_POD_X
+	var y: float = size.y * 0.5 + _mount_dy - 0.05  # タンクの真ん中の高さ
+	for sz: float in [-1.0, 1.0]:
+		var z: float = sz * (half_w + JET_POD_OUT)
+		var parts: Array[MeshInstance3D] = []
+		parts.append(_box(Vector3(0.16, 0.08, JET_POD_OUT + 0.2), Vector3(x, y + 0.1, sz * (half_w + JET_POD_OUT * 0.5 - 0.1)), DARK))
+		parts.append(_cyl(JET_TANK_R, JET_TANK_H, Vector3(x, y, z), METAL))
+		var dome := SphereMesh.new()
+		dome.radius = JET_TANK_R
+		dome.height = JET_TANK_R * 2.0
+		parts.append(_add(dome, Vector3(x, y + JET_TANK_H * 0.5, z), METAL))
+		parts.append(_cyl(JET_TANK_R + 0.012, 0.08, Vector3(x, y + 0.08, z), color))
+		var bell := CylinderMesh.new()
+		bell.top_radius = JET_TANK_R * 0.55
+		bell.bottom_radius = JET_TANK_R * 0.95
+		bell.height = JET_NOZZLE_H
+		bell.radial_segments = 16
+		var nozzle_y: float = y - JET_TANK_H * 0.5 - JET_NOZZLE_H * 0.5
+		parts.append(_add(bell, Vector3(x, nozzle_y, z), DARK))
+		for p: MeshInstance3D in parts:
+			p.reparent(_jetpack, false)
+		jet_exits.append(Vector3(x, nozzle_y - JET_NOZZLE_H * 0.5, z))
+
+
+## ジェットパックの炎：左右の噴射口から下へ伸びる（ブースターと同じ色）。ジェットパックの見た目と一緒に隠れる
+func _add_jet_flames() -> void:
+	for e: Vector3 in jet_exits:
+		var flame := CylinderMesh.new()
+		flame.top_radius = JET_TANK_R * 0.85
+		flame.bottom_radius = 0.02
+		flame.height = 0.7
+		var mf := _add(flame, e + Vector3(0, -0.35, 0), BOOST_FLAME_COLOR)
+		(mf.material_override as StandardMaterial3D).shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mf.visible = false
+		mf.reparent(_jetpack, false)
+		_jet_flames.append(mf)
+
+
+## チェーンフックの発射機を付け外しする。tip は機体から見た撃ち出す位置（Hook3D.muzzle と同じ所）で、
+## 発射機の先（釣り針の付け根）をそこに合わせる。モデルがなければ筒で仮に描く
+func set_hook(on: bool, tip: Vector3) -> void:
+	if _hook_launcher != null:
+		_hook_launcher.queue_free()
+		_hook_launcher = null
+	if not on:
+		return
+	_hook_launcher = Node3D.new()
+	add_child(_hook_launcher)
+	var model: Node3D = PartModels.instantiate(HOOK_PATH)
+	if model == null:
+		var barrel := _cyl(0.08, HOOK_SIZE, tip - Vector3(HOOK_SIZE * 0.5, 0, 0), DARK)
+		barrel.rotation = Vector3(0, 0, PI * 0.5)
+		barrel.reparent(_hook_launcher, false)
+		return
+	var box: AABB = PartModels.bounds(model)
+	var head_from: float = box.end.x - HOOK_HEAD_LEN
+	for n: Node in model.find_children("*", "MeshInstance3D", true, false):
+		if _origin_in(model, n as Node3D).x > head_from:
+			(n as Node3D).visible = false
+	var s: float = PartModels.fit_scale(box, HOOK_SIZE)
+	var c: Vector3 = box.get_center()
+	model.scale = Vector3.ONE * s
+	model.position = tip - Vector3(head_from, c.y, c.z) * s
+	_hook_launcher.add_child(model)
+	PartModels.roughen(model, _color)
+
+
+## n の位置を、root から見た位置で返す（root の中の入れ物の並びをたどる）
+static func _origin_in(root: Node, n: Node3D) -> Vector3:
+	var xf: Transform3D = n.transform
+	var p: Node = n.get_parent()
+	while p != null and p != root:
+		if p is Node3D:
+			xf = (p as Node3D).transform * xf
+		p = p.get_parent()
+	return xf.origin
 
 
 func _physics_process(_delta: float) -> void:
@@ -341,6 +507,8 @@ func _process(delta: float) -> void:
 			arm.rotation = Vector3(0, 0, deg_to_rad(deg))
 		if _swing_t >= _swing_total():
 			_swing_t = -1.0
+	if _jetpack != null:
+		_jetpack.visible = body.has_jetpack
 	for fl: MeshInstance3D in _boost_flames:
 		fl.visible = boosting
 		if boosting:

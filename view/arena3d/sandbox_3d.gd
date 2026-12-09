@@ -245,6 +245,7 @@ func _on_settings_changed() -> void:
 		world.set_jetpack(i, settings.jetpack[i])
 		if world.hooks.is_equipped(i) != settings.hook[i]:
 			world.set_hook(i, settings.hook[i])
+			_apply_hook_view(i)
 		if _loadout[i] != settings.loadout[i] or _booster[i] != settings.booster[i]:
 			_loadout[i] = settings.loadout[i]
 			_booster[i] = settings.booster[i]
@@ -416,6 +417,14 @@ func _apply_loadout(i: int) -> void:
 	var sk: Array = ["skill_booster"] if _booster[i] else []
 	world.set_skills(i, sk)
 	robot_views[i].set_skills(sk)
+	_apply_hook_view(i)
+
+
+## チェーンフックの発射機の見た目を、付けているかに合わせる。先は Hook3D の撃ち出す位置（機体の前 muzzle_forward・上 muzzle_up）
+func _apply_hook_view(i: int) -> void:
+	var hc: Dictionary = world.hooks.cfg()
+	var tip := Vector3(world.robots[i].size.x * 0.5 + float(hc["muzzle_forward"]), float(hc["muzzle_up"]), 0)
+	robot_views[i].set_hook(world.hooks.is_equipped(i), tip)
 
 
 ## キーが押された瞬間だけ true

@@ -171,6 +171,41 @@ func test_sandbox_scene_runs() -> void:
 	sandbox.queue_free()
 
 
+func test_robot_view_uses_part_models() -> void:
+	# リフター・ロケット・ブースター・フックの発射機はチームのモデルで描き、ジェットパックは付けているときだけ見せる
+	var tree := Engine.get_main_loop() as SceneTree
+	var sandbox: Node3D = (load("res://view/arena3d/sandbox_3d.tscn") as PackedScene).instantiate()
+	tree.root.add_child(sandbox)
+	for id: String in ["frame_spider", "frame_light", "frame_tank"]:
+		sandbox.settings.frame[0] = id
+		sandbox._swap_frame(0)
+		sandbox._loadout[0] = 2  # リフター＋ロケット
+		sandbox._booster[0] = true
+		sandbox._apply_loadout(0)
+		await tree.process_frame
+		var v = sandbox.robot_views[0]
+		var holders: int = 0
+		for c: Node in v._weapon_marks.get_children():
+			if not (c is MeshInstance3D) and not c.is_queued_for_deletion():
+				holders += 1
+		check_eq(holders, 2, "%s：リフターとロケットはモデルで付ける" % id)
+		check(v.boost_exits.size() == 2 and v._boost_flames.size() == 2, "%s：ブースターの噴射口が2つ" % id)
+		var size: Vector3 = sandbox.world.robots[0].size
+		check(v.boost_exits.all(func(e: Vector3) -> bool: return e.x < 0.0), "%s：ブースターは後ろ寄りで後ろへ噴く" % id)
+		check(v.jet_exits.size() == 2 and v.jet_exits.all(func(e: Vector3) -> bool: return absf(e.z) > size.z * 0.5),
+			"%s：ジェットパックの噴射口は胴の左右の外" % id)
+		check(v._hook_launcher != null and v._hook_launcher.get_child_count() == 1, "%s：フックの発射機がある" % id)
+	var v0 = sandbox.robot_views[0]
+	check(v0._jetpack.visible, "ジェットパックを付けていれば見える")
+	sandbox.settings.jetpack[0] = false
+	sandbox.settings.hook[0] = false
+	sandbox.settings_panel.changed.emit()
+	await tree.process_frame
+	check(not v0._jetpack.visible, "外すとジェットパックは隠れる")
+	check(v0._hook_launcher == null, "フックを外すと発射機もなくなる")
+	sandbox.queue_free()
+
+
 func test_ant_legs_walk_with_tripod_gait() -> void:
 	# 蟻型の脚：歩くと脚が踏み出し、浮いている脚はいつも3本まで（三脚歩行）。脚先は地面の近くにある
 	var tree := Engine.get_main_loop() as SceneTree
