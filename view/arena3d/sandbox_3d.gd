@@ -114,6 +114,10 @@ const CLASSIC_BACK: float = 7.5
 const CLASSIC_UP: float = 4.0
 const CLASSIC_WALL_MARGIN: float = 0.6
 const CLASSIC_OVERVIEW_POS := Vector3(0, 26, 24)
+## 急降下突き：降りる速さ（m/s）と、横の速さを残す割合、着地の画面の揺れ
+const PLUNGE_SPEED: float = 22.0
+const PLUNGE_KEEP: float = 0.35
+const PLUNGE_SHAKE: float = 0.95
 ## EXモード（Shift+1）：機体ごとに、見た目を人型メカにしているか。ステージを替えても残す
 static var _ex: Array[bool] = [false, false]
 ## CPU の EX 機体が背中の羽根を自動で飛ばす、相手までの距離（m）。羽根のビームが当たったときの画面の揺れ
@@ -299,7 +303,7 @@ func _process(delta: float) -> void:
 		robot_views[i].spinning = world.weapons.grinding[i]
 		if mech_views[i] != null:
 			var dash: bool = i == input.robot_index and input.agile and input.agile_drive != null and input.agile_drive.dashing
-			mech_views[i].boosting = robot_views[i].boosting or dash
+			mech_views[i].boosting = robot_views[i].boosting or dash or mech_views[i].plunging()
 	# 見ている機体がブースト中なら、風の線を出し、視野を少し広げて速さを感じさせる
 	var boost_now: bool = world.skills.boosting(_followed)
 	if boost_now:
@@ -439,6 +443,7 @@ func _set_ex(i: int, on: bool) -> void:
 			m.bits.beam_hit.connect(_on_beam_hit)
 		m.swing_hit.connect(_on_swing_hit.bind(i))
 		m.berserk_event.connect(_on_berserk_event)
+		m.plunge_landed.connect(_on_plunge_landed)
 	_ex[i] = on
 	if not on and mech_views[i] != null and mech_views[i].bits != null:
 		mech_views[i].bits.dock_now()
@@ -473,6 +478,12 @@ func _on_beam_hit(_pos: Vector3) -> void:
 func _attack(i: int) -> bool:
 	if world.over or i != input.robot_index or not _ex[i] or mech_views[i] == null:
 		return false
+	# 空中なら急降下突き：真下へ一気に降りる
+	if world.robots[i].ground_ratio <= 0.0 and mech_views[i].plunge():
+		var r = world.robots[i]
+		var v: Vector3 = r.linear_velocity
+		r.linear_velocity = Vector3(v.x * PLUNGE_KEEP, -PLUNGE_SPEED, v.z * PLUNGE_KEEP)
+		return true
 	return mech_views[i].attack()
 
 
@@ -637,7 +648,7 @@ func _update_hud() -> void:
 		if mv.berserk.raging():
 			lines.append("双剣で連撃（%s）　制御不能！" % mv.twin.status_text())
 		else:
-			lines.append("J／左クリック 回転連撃　U／右クリック 強攻撃（竜巻・走りながら突き払い）（%s）" % mv.combo.status_text())
+			lines.append("J／左クリック 回転連撃（空中なら急降下突き）　U／右クリック 強攻撃（竜巻・走りながら突き払い）（%s）" % mv.combo.status_text())
 		lines.append("4→5→4→5 暴走モード（%s）" % mv.berserk.status_text())
 	lines.append("")
 	for i: int in world.robots.size():
@@ -755,3 +766,8 @@ func _add_lights() -> void:
 	sun.light_energy = 1.1
 	sun.shadow_enabled = true
 	add_child(sun)
+
+
+## 急降下突きで地面に着いた：画面を大きく揺らす（見た目だけ）
+func _on_plunge_landed(_pos: Vector3) -> void:
+	_shake = maxf(_shake, PLUNGE_SHAKE)

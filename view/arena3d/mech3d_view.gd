@@ -160,6 +160,17 @@ const GLOW_FALL: float = 3.0
 
 # ---- 暴走モード ----
 ## 双剣の段ごとの、当たって振りを止める長さ（秒）・軌跡の強さ・当たりの演出の大きさ
+## 急降下突き（空中で攻撃）：降りている間は突き払いの構え（STEP の進み PLUNGE_HOLD_U）で保ち、着いたら払いきる
+## （PLUNGE_STRIKE_U の範囲を PLUNGE_IMPACT_SEC 秒で）。着地の衝撃波の大きさ（m）・空気のゆがみ・土ぼこりの数・破片の数・画面の光
+const PLUNGE_HOLD_U: float = 0.42
+const PLUNGE_STRIKE_U := Vector2(0.45, 0.8)
+const PLUNGE_IMPACT_SEC: float = 0.45
+const PLUNGE_MIN_AIR_SEC: float = 0.05
+const PLUNGE_SHOCK: float = 8.0
+const PLUNGE_DISTORT: float = 0.035
+const PLUNGE_DUST: int = 36
+const PLUNGE_DEBRIS: int = 18
+const PLUNGE_FLASH: float = 3.0
 const TWIN_HITSTOP_SEC: Array[float] = [0.05, 0.05, 0.05, 0.05, 0.12]
 const TWIN_TRAIL_STRENGTH: Array[float] = [1.1, 1.1, 1.1, 1.1, 1.45]
 const TWIN_IMPACT: Array[float] = [0.9, 0.9, 1.0, 1.0, 1.6]
@@ -192,6 +203,8 @@ const STEAM_POINTS: Array[Vector3] = [Vector3(0.0, 2.25, -0.45), Vector3(0.55, 2
 
 ## 剣が相手のいる向きを通った（段の番号）。画面が届くかを確かめて、当たりの演出を返す
 signal swing_hit(step: int)
+## 急降下突きで地面に着いた（着いた所の地面の位置）
+signal plunge_landed(pos: Vector3)
 ## 暴走モードで起きたこと（"roar" "split" "rage" "overheat" "join" "ready"）。画面が揺れなどを返す
 signal berserk_event(name: String)
 
@@ -212,6 +225,9 @@ var weapon: Node3D
 var bits: WingBits
 ## 刃の軌跡と当たりの光（trail は右手の剣、trail_b は暴走で左手に持つ剣）
 var trail: BladeTrail
+## 急降下突きの段階（0：していない、1：降りている、2：着いて払っている）と、その段階に入ってからの秒数
+var plunge_state: int = 0
+var _plunge_t: float = 0.0
 var trail_b: BladeTrail
 ## 暴走モードの進み方と、双剣の5連撃の進み方
 var berserk := MechBerserk.new()
@@ -388,7 +404,54 @@ func heavy_attack() -> bool:
 
 ## 3段目の後のスキ・暴走の咆哮・オーバーヒートで動けないか
 func locked() -> bool:
-	return combo.locked() or berserk.locked()
+	return combo.locked() or berserk.locked() or plunge_state != 0
+
+
+## 空中で攻撃：急降下突きを始める。地面にいる・暴走中・技の途中なら出さない（出せたら true）
+func plunge() -> bool:
+	if not uses_model or plunge_state != 0 or berserk.locked() or berserk.raging() or combo.playing >= 0 or combo.locked():
+		return false
+	if body.ground_ratio > 0.0:
+		return false
+	plunge_state = 1
+	_plunge_t = 0.0
+	burst()
+	return true
+
+
+## 急降下突きで降りている途中か（背中の噴射を吹かす）
+func plunging() -> bool:
+	return plunge_state == 1
+
+
+## 急降下突きを進める：降りている間に地面に着いたら、着地の演出を出して払いきり、終わったら元に戻る
+func _update_plunge(delta: float) -> void:
+	if plunge_state == 0:
+		return
+	_plunge_t += delta
+	if plunge_state == 1:
+		if body.ground_ratio > 0.0 and _plunge_t > PLUNGE_MIN_AIR_SEC:
+			plunge_state = 2
+			_plunge_t = 0.0
+			_plunge_impact()
+	elif _plunge_t >= PLUNGE_IMPACT_SEC:
+		plunge_state = 0
+
+
+## 着地の一撃：剣先の光の閃光、地面を走る光の輪と空気のゆがみ、土ぼこりの輪、飛ぶ破片、強い照明
+func _plunge_impact() -> void:
+	var ground := Vector3(body.global_position.x, _ground_y if _ground_hit else body.global_position.y, body.global_position.z)
+	var kit = trail.kit if trail != null else null
+	if kit != null:
+		var col: Color = kit.energy_color
+		kit.flash(ground + Vector3.UP * 0.6, PLUNGE_FLASH, col, 0.18, 6.0, 0.9)
+		kit.ring(ground + Vector3.UP * 0.05, Vector3.UP, PLUNGE_SHOCK, 0.55, col)
+		kit.shockwave(ground + Vector3.UP * 0.1, Vector3.UP, PLUNGE_SHOCK * 1.3, 0.7, PLUNGE_DISTORT)
+		kit.dust_ring(ground + Vector3.UP * 0.1, 0.8, PLUNGE_DUST)
+		kit.debris(ground + Vector3.UP * 0.2, Vector3.UP, PLUNGE_DEBRIS, Vector2(5.0, 11.0))
+		kit.sparks(ground + Vector3.UP * 0.3, Vector3.UP, 30, Vector2(6.0, 14.0), col, 0.5, 70.0, 10.0, 0.04, 0.35)
+		kit.light(ground + Vector3.UP * 1.0, col, 6.0, PLUNGE_SHOCK * 1.2, 0.35)
+	plunge_landed.emit(ground)
 
 
 ## 暴走のコマンドの数字のキー（4 か 5）を押した。暴走に入ったら true
@@ -439,6 +502,7 @@ func reaches(step: int, pos: Vector3) -> bool:
 
 ## 攻撃を最初に戻す（やり直し）
 func reset_combo() -> void:
+	plunge_state = 0
 	combo.reset()
 	twin.reset()
 	berserk.reset()
@@ -483,6 +547,7 @@ func _physics_process(delta: float) -> void:
 	_prev_fwd_speed = fwd_speed
 	var want_lean: float = clampf(acc * ACCEL_LEAN, -ACCEL_LEAN_MAX, ACCEL_LEAN_MAX) * (1.0 - _air)
 	_acc_lean = lerpf(_acc_lean, want_lean, 1.0 - exp(-ACCEL_RATE * delta))
+	_update_plunge(delta)
 
 
 func _process(delta: float) -> void:
@@ -590,7 +655,9 @@ func _locomotion_pose(delta: float) -> Pose:
 ## 上半身の姿勢：暴走の咆哮・オーバーヒート、攻撃の段を振っている・スキ・攻撃のあと構えへ戻る
 func _upper_pose(loco: Pose, delta: float) -> Pose:
 	var seg: String = ""
-	if berserk.state == MechBerserk.ROAR:
+	if plunge_state != 0:
+		seg = "p%d" % plunge_state
+	elif berserk.state == MechBerserk.ROAR:
 		seg = "roar"
 	elif berserk.state == MechBerserk.OVERHEAT:
 		seg = "heat"
@@ -612,6 +679,11 @@ func _upper_pose(loco: Pose, delta: float) -> Pose:
 				_cur = MechMoves.roar(berserk.roar_progress(), _from)
 			"heat":
 				_cur = MechMoves.overheat(berserk.overheat_progress(), _from)
+			"p1":
+				_cur = MechMoves.sample(MechCombo.THRUST, PLUNGE_HOLD_U, _from)
+			"p2":
+				var u: float = clampf(_plunge_t / PLUNGE_IMPACT_SEC, 0.0, 1.0)
+				_cur = MechMoves.sample(MechCombo.THRUST, lerpf(PLUNGE_STRIKE_U.x, PLUNGE_STRIKE_U.y, u), _from)
 			_:
 				if seg.begins_with("t"):
 					_cur = MechMoves.twin_sample(twin.playing, twin.progress(), _from)

@@ -358,3 +358,34 @@ func test_agile_controls_for_ex_mech() -> void:
 	await tree.physics_frame
 	check(not sandbox.input.agile and not r.agile, "EXモードを切ると元の操縦に戻る")
 	sandbox.queue_free()
+
+
+func test_plunge_attack_from_the_air() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var sandbox: Node3D = (load("res://view/arena3d/sandbox_3d.tscn") as PackedScene).instantiate()
+	tree.root.add_child(sandbox)
+	sandbox._set_ex(0, true)
+	sandbox.world.set_brain(1, null)
+	for k: int in 30:
+		await tree.physics_frame
+	var mech = sandbox.mech_views[0]
+	var r = sandbox.world.robots[0]
+	var landed: Array[Vector3] = []
+	mech.plunge_landed.connect(func(p: Vector3) -> void: landed.append(p))
+	check(not mech.plunge(), "地面にいるときは急降下突きを出さない")
+	r.agile_jump(sandbox.input.agile_drive.try_jump(true))
+	for k: int in 10:
+		await tree.physics_frame
+	check(r.ground_ratio <= 0.0, "跳んで空中にいる")
+	check(sandbox._attack(0), "空中で攻撃すると急降下突きを出す")
+	check(mech.plunging() and mech.locked(), "降りている間は急降下突きの最中で、ほかの技は出ない")
+	check(r.linear_velocity.y < -10.0, "真下へ一気に降りる（%.1f m/s）" % r.linear_velocity.y)
+	for k: int in 60:
+		await tree.physics_frame
+		if not landed.is_empty():
+			break
+	check(landed.size() == 1, "地面に着いたら着地の一撃を1回出す")
+	for k: int in 40:
+		await tree.physics_frame
+	check(mech.plunge_state == 0 and not mech.locked(), "払いきったら元に戻る")
+	sandbox.queue_free()
