@@ -141,6 +141,12 @@ const DASH: Dictionary = {
 	"elbow": Vector3(-1.0, 0.2, -0.4), "larm": Vector3(-40.0, 15.0, 40.0),
 }
 
+## 倒れているとき：力を抜いて手足を少し開き、右手の剣は体の横へ投げ出す（左手は剣から離す）。片膝を軽く曲げる
+const DOWN: Dictionary = {
+	"hip": Vector3(0.0, -0.04, 0.0), "lfoot": Vector3(0.1, 0.0, 0.04), "rfoot": Vector3(-0.08, 0.16, 0.12),
+	"yaw": 0.0, "lean": -4.0, "hand": Vector3(-0.3, -0.46, 0.06), "tip": Vector3(-0.35, -0.93, 0.1), "edge": Vector3(0.0, 0.1, 1.0),
+	"elbow": Vector3(-1.0, -0.2, -0.3), "larm": Vector3(8.0, 25.0, 18.0), "lgrip": 0.0,
+}
 ## 暴走の構え：腰を深く落として大きく前へのめり、両手の剣を低く前へ突き出す獣の構え
 const BEAST: Dictionary = {
 	"hip": Vector3(0.0, -0.32, 0.06), "lfoot": Vector3(0.05, 0.0, -0.14), "rfoot": Vector3(-0.05, 0.0, 0.16),
@@ -401,6 +407,11 @@ static func overheat(u: float, from: Pose) -> Pose:
 
 
 ## 暴走の構え・走り
+## 倒れているときの姿勢
+static func down() -> Pose:
+	return _pose_of("down", DOWN)
+
+
 static func beast() -> Pose:
 	return _pose_of("beast", BEAST)
 

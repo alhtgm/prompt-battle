@@ -2,9 +2,11 @@
 # 人型メカが読めて体に付いていくこと、元の見た目が隠れること、剣 PHOTON EDGE を右手に持つこと、歩くと骨が動き数値が壊れないこと、
 # 背中の羽根（ビット）が飛び立ってビームを撃ち、翼に戻ることを確かめる。
 # 暴走モード（4→5→4→5）で剣が双剣に割れて左手に移り、赤く光り、操縦を奪って相手へ突撃し、オーバーヒートで剣を戻して止まることも確かめる。
+# ひっくり返ったら人型を地面に寝かせ（骨が地面にめり込まない）、起き上がったら立つことも確かめる。蟻型も、ひっくり返って胴体が地面に沈まないこと。
 extends "res://tests/support/test_case.gd"
 
 const Mech3DView := preload("res://view/arena3d/mech3d_view.gd")
+const StageBuilder := preload("res://battle3d/stage_builder.gd")
 
 
 func test_ex_mode_swaps_to_mech_and_walks() -> void:
@@ -302,4 +304,95 @@ func test_berserk_mode_in_sandbox() -> void:
 	mech.reset_combo()
 	check_eq(mech.berserk.state, Mech3DView.MechBerserk.IDLE, "やり直すと暴走も最初に戻る")
 	sandbox._set_ex(0, false)
+	sandbox.queue_free()
+
+
+## 物理の刻みを frames 回進める（見た目も毎回描き直す）
+func _wait_physics(frames: int) -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	for k: int in frames:
+		await tree.physics_frame
+		await tree.process_frame
+
+
+func _finite(v: Vector3) -> bool:
+	return is_finite(v.x) and is_finite(v.y) and is_finite(v.z)
+
+
+## 体の下の地面の高さ（見つからなければ -INF）
+func _ground_under(n: Node3D, p: Vector3) -> float:
+	var q := PhysicsRayQueryParameters3D.create(p + Vector3.UP * 3.0, p + Vector3.DOWN * 10.0, StageBuilder.LAYER_STAGE)
+	var h: Dictionary = n.get_world_3d().direct_space_state.intersect_ray(q)
+	return (h["position"] as Vector3).y if not h.is_empty() else -INF
+
+
+## 機体 0 を、前の向きのまわりに roll_deg 回して少し上に置き直す（ひっくり返す）
+func _flip(sandbox: Node3D, roll_deg: float) -> void:
+	var r: RigidBody3D = sandbox.world.robots[0]
+	var b: Basis = r.global_transform.basis
+	sandbox.world._teleport(r, Transform3D(Basis(b.x.normalized(), deg_to_rad(roll_deg)) * b, r.global_position + Vector3(0, 0.8, 0)))
+
+
+func test_fallen_mech_lies_on_ground_and_gets_up() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var sandbox: Node3D = (load("res://view/arena3d/sandbox_3d.tscn") as PackedScene).instantiate()
+	tree.root.add_child(sandbox)
+	sandbox._set_ex(0, true)
+	var mech: Mech3DView = sandbox.mech_views[0]
+	if mech == null or not mech.uses_model:
+		sandbox._set_ex(0, false)
+		sandbox.queue_free()
+		return
+	sandbox._watch = true
+	sandbox._apply_pilots()
+	sandbox.world.set_brain(0, null)
+	sandbox.world.set_brain(1, null)
+	await _wait_physics(30)
+	check(mech.global_transform.basis.y.dot(Vector3.UP) > 0.95, "はじめは立っている")
+	_flip(sandbox, 180.0)
+	await _wait_physics(60)
+	var body: Node3D = sandbox.world.robots[0]
+	check(body.global_transform.basis.y.dot(Vector3.UP) < -0.5, "体はひっくり返っている")
+	check(mech._down >= 1.0, "寝きっている（%.2f）" % mech._down)
+	check(absf(mech.global_transform.basis.y.normalized().dot(Vector3.UP)) < 0.3, "人型は寝ている（頭が横を向く）")
+	var ground: float = _ground_under(mech, body.global_position)
+	var sk: Skeleton3D = mech.skeleton
+	var low: float = INF
+	var high: float = -INF
+	for i: int in sk.get_bone_count():
+		var y: float = (sk.global_transform * sk.get_bone_global_pose(i).origin).y
+		low = minf(low, y)
+		high = maxf(high, y)
+	check(low > ground, "骨が地面にめり込まない（一番低い骨 %.2f m、地面 %.2f m）" % [low, ground])
+	check(high - ground < 1.6, "逆立ちせずに低く寝ている（一番高い骨 %.2f m）" % (high - ground))
+	check(not mech.attack() and not mech.heavy_attack(), "寝ている間は剣を振らない")
+	# 起き上がる（self_right の秒数がたつと体がまっすぐに戻る）
+	await _wait_physics(180)
+	await _wait_physics(40)
+	check(body.global_transform.basis.y.dot(Vector3.UP) > 0.9, "体は起き上がった")
+	check(mech._down <= 0.0, "立ち上がりきった（%.2f）" % mech._down)
+	check(mech.global_transform.basis.y.dot(Vector3.UP) > 0.95, "人型も立っている")
+	check(_finite(mech.global_position), "位置が壊れない")
+	sandbox._set_ex(0, false)
+	sandbox.queue_free()
+
+
+func test_flipped_ant_body_does_not_sink() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var sandbox: Node3D = (load("res://view/arena3d/sandbox_3d.tscn") as PackedScene).instantiate()
+	tree.root.add_child(sandbox)
+	sandbox._watch = true
+	sandbox._apply_pilots()
+	sandbox.world.set_brain(0, null)
+	sandbox.world.set_brain(1, null)
+	await _wait_physics(30)
+	_flip(sandbox, 180.0)
+	await _wait_physics(60)
+	var view: Node3D = sandbox.robot_views[0]
+	check(view.global_transform.basis.y.dot(Vector3.UP) < -0.5, "ひっくり返っている")
+	var ground: float = _ground_under(view, sandbox.world.robots[0].global_position)
+	var low: float = INF
+	for c: int in 8:
+		low = minf(low, (view.global_transform * view._shell.get_endpoint(c)).y)
+	check(low >= ground - 0.01, "見た目の胴体が地面に沈まない（一番低い所 %.2f m、地面 %.2f m）" % [low, ground])
 	sandbox.queue_free()
