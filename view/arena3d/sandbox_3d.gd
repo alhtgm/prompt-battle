@@ -1,5 +1,5 @@
 # 3D物理の実験の試走場（開発用。製品には出さない）。段丘ステージで、1体を手で運転し、もう1体はCPU（今の仮の頭脳）が動かす。
-# WASD：画面の向きへ進む（W 奥・A 左・W+A 左奥）、Q/E：カメラを回す、V：カメラの操作を替える（Q/E・マウス・前の設定）、
+# WASD：画面の向きへ進む（W 奥・A 左・W+A 左奥）、Q/E：カメラを回す、V：カメラの操作を替える（Q/E・マウス・前の設定・主観）、
 # Space：スキルを使う（自爆装置は HP が 0 になると自動で動く）、
 # Tab：運転する機体を替える、P：2体ともCPUにして見る、L：見ている機体の武器を替える、K：スキルを替える、G：ステージを替える、
 # R：運転中の機体を出る位置に戻す、Enter：やり直す、C：カメラ。武器は前の扇に相手が入ると自動で使う。
@@ -21,6 +21,7 @@ const DrumsView := preload("res://view/arena3d/drums3d_view.gd")
 const Robot3DView := preload("res://view/arena3d/robot3d_view.gd")
 const Robot3DFxView := preload("res://view/arena3d/robot3d_fx_view.gd")
 const Mech3DView := preload("res://view/arena3d/mech3d_view.gd")
+const WingBits := preload("res://view/arena3d/wing_bits.gd")
 const CinematicPost := preload("res://view/arena3d/cinematic_post.gd")
 const MechCombo := preload("res://view/arena3d/mech_combo.gd")
 const RobotRules := preload("res://battle3d/robot_rules.gd")
@@ -97,7 +98,9 @@ const CAM_KEYS: int = 0
 const CAM_MOUSE: int = 1
 ## 前の設定：W/S で前後、A/D で曲がる。カメラは機体の真後ろを追う
 const CAM_CLASSIC: int = 2
-const CAM_MODE_TEXT: Array[String] = ["今の設定（Q/E で回す）", "マウス", "前の設定（機体の後ろを追う）"]
+## 主観：機体の目線で見る。W/S で前後、A/D で曲がる。自分の機体の体は映さない（EXモードの剣と、剣の軌跡・飛ばす羽根など体から離れて動く効果は映す）
+const CAM_FIRST: int = 3
+const CAM_MODE_TEXT: Array[String] = ["今の設定（Q/E で回す）", "マウス", "前の設定（機体の後ろを追う）", "主観（機体の目線）"]
 static var _cam_mode: int = CAM_KEYS
 ## 機体ごとの見た目（赤、青）：胴体の番号（-1 は蟻型、0〜 は chassis3d.json の bodies）と、足回りの番号（locos）。
 ## ステージを替えても残す
@@ -116,6 +119,33 @@ const CLASSIC_BACK: float = 7.5
 const CLASSIC_UP: float = 4.0
 const CLASSIC_WALL_MARGIN: float = 0.6
 const CLASSIC_OVERVIEW_POS := Vector3(0, 26, 24)
+## 主観：目の位置（機体の中心から上・前・右へ）。EXモードの人型は、背が高いのと、両手で胸の前に構えた剣が画面に入るように、
+## 頭の後ろ・左に置く（剣が画面の真ん中の相手を隠さないように）
+const FPV_EYE_UP: float = 0.9
+const FPV_EYE_FWD: float = 0.5
+const FPV_EX_EYE_UP: float = 2.0
+const FPV_EX_EYE_FWD: float = -1.3
+const FPV_EX_EYE_SIDE: float = -0.45
+## 主観の視野角（度）。ほかのカメラは FOV_BASE。ブースト中はどちらも FOV_BOOST_ADD だけ広げ、FOV_FOLLOW の速さで寄せる
+const FPV_FOV: float = 75.0
+## 主観：機体の向きに追いつく速さ（1秒あたり）。機体の傾き（坂の上り下り・横の傾き）を写す割合と、追いつく速さ
+## （体当たりで機体が暴れても画面ごと回って酔わないように、傾きは弱めて滑らかにつなぐ）
+const FPV_TURN_FOLLOW: float = 12.0
+const FPV_TILT_RATIO: float = 0.4
+const FPV_TILT_FOLLOW: float = 6.0
+## 主観：機体がひっくり返ったら（機体の上の向きと真上の内積がこれ未満）か、試合が決着したら（落下を含む）、後ろ・上へ引いて機体を映す。引く距離と、引く・戻る速さ
+const FPV_OUT_UP_DOT: float = 0.5
+const FPV_OUT_BACK: float = 5.0
+const FPV_OUT_UP: float = 3.0
+const FPV_OUT_FOLLOW: float = 4.0
+## 主観：引いている割合がこれ以上なら、自分の機体の体を映す（引いた所から見て、転んだ・落ちた様子が分かるように。
+## 引き始めはまだ体の中にカメラがあるので、少し離れてから映す）
+const FPV_SHOW_BODY_OUT: float = 0.3
+## 主観の画面の揺れの倍率（目線は近いので弱める）
+const FPV_SHAKE_RATIO: float = 0.3
+## 主観で自分の機体の体を描かないための描画レイヤー（20番。カメラはこのレイヤーを映さない）
+const FPV_HIDDEN_LAYER: int = 1 << 19
+const DEFAULT_LAYER: int = 1
 ## 急降下突き：降りる速さ（m/s）と、横の速さを残す割合、着地の画面の揺れ
 const PLUNGE_SPEED: float = 22.0
 const PLUNGE_KEEP: float = 0.35
@@ -169,6 +199,13 @@ var _cam_yaw: float = 0.0
 ## マウスのモードの、見下ろす角度（度）と、機体からの距離
 var _cam_pitch_deg: float = rad_to_deg(atan2(CHASE_UP, CHASE_BACK))
 var _cam_dist: float = Vector2(CHASE_BACK, CHASE_UP).length()
+## 主観：今の傾き（カメラの上の向き）と前の上下の角度（ラジアン）、ひっくり返って引いている割合（0〜1）
+var _fpv_up: Vector3 = Vector3.UP
+var _fpv_pitch: float = 0.0
+var _fpv_out: float = 0.0
+## 主観で体を隠している機体の番号（-1 ならなし）。次のコマで向き・傾きを滑らかにせず合わせるか
+var _fpv_hidden: int = -1
+var _fpv_snap: bool = true
 
 
 func _ready() -> void:
@@ -218,6 +255,7 @@ func _ready() -> void:
 	_add_lights()
 	camera = Camera3D.new()
 	camera.fov = FOV_BASE
+	camera.cull_mask &= ~FPV_HIDDEN_LAYER
 	add_child(camera)
 	_face_camera_to(_followed)
 	camera.global_position = _overview_pos()
@@ -281,6 +319,7 @@ func _process(delta: float) -> void:
 		_log_read = 0
 		_lines.clear()
 		_face_camera_to(_followed)
+		_fpv_snap = true
 	var key_1: bool = _pressed(KEY_1)
 	if key_1 and Input.is_physical_key_pressed(KEY_SHIFT):
 		_set_ex(_followed, not _ex[_followed])
@@ -324,7 +363,8 @@ func _process(delta: float) -> void:
 		_shake = maxf(_shake, SHAKE_BOOST if _was_boosting else SHAKE_IGNITE)
 	_was_boosting = boost_now
 	speed_lines.active = boost_now
-	var want_fov: float = FOV_BASE + (FOV_BOOST_ADD if boost_now else 0.0)
+	var first_person: bool = _chase and _cam_mode == CAM_FIRST
+	var want_fov: float = (FPV_FOV if first_person else FOV_BASE) + (FOV_BOOST_ADD if boost_now else 0.0)
 	camera.fov = lerpf(camera.fov, want_fov, minf(1.0, FOV_FOLLOW * delta))
 	if input.air_jumped:
 		input.air_jumped = false
@@ -367,9 +407,10 @@ func _unhandled_input(event: InputEvent) -> void:
 ## カメラの操作のモードに合わせて、カーソルと手動運転の操作を切り替える
 func _apply_cam_mode() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if _cam_mode == CAM_MOUSE else Input.MOUSE_MODE_VISIBLE
-	input.tank_controls = _cam_mode == CAM_CLASSIC
+	input.tank_controls = _cam_mode == CAM_CLASSIC or _cam_mode == CAM_FIRST
 	if _cam_mode != CAM_CLASSIC:
 		_face_camera_to(_followed)  # 画面の向きで進むモードに入ったら、W が機体の前になるように
+	_fpv_snap = true
 
 
 func _exit_tree() -> void:
@@ -387,6 +428,7 @@ func _apply_pilots() -> void:
 			_seed += 1
 			world.set_brain(i, MockBrain.new(Rng.new(_seed)), CPU_PROMPTS[i])
 	robot_view = robot_views[_followed]
+	_fpv_snap = true
 
 
 ## i 番の機体の見た目を、選んでいる胴体と足回りで作り直す
@@ -646,6 +688,8 @@ func _update_hud() -> void:
 			lines.append("WASD 画面の向きへ進む　マウス カメラを回す（ホイールで寄る・引く、Esc でカーソルを出す、クリックで戻す）")
 		CAM_CLASSIC:
 			lines.append("W/S 前後　A/D 曲がる（カメラは機体の後ろを追う）")
+		CAM_FIRST:
+			lines.append("W/S 前後　A/D 曲がる（機体の目線で見る）")
 		_:
 			lines.append("WASD 画面の向きへ進む　Q/E カメラを回す")
 	var ex_manual: bool = input.robot_index >= 0 and _ex[input.robot_index]
@@ -705,6 +749,14 @@ func _update_hud() -> void:
 
 
 func _update_camera(delta: float) -> void:
+	var first: bool = _chase and _cam_mode == CAM_FIRST
+	# 視野角は _process で寄せる（主観なら広く、ブースト中はさらに広く）
+	if first:
+		_update_first_person(delta)
+	# 主観で目線にいる間だけ、自分の機体の体を隠す（転んだ・落ちたで引いている間は映す）
+	_update_fpv_hide(_followed if first and _fpv_out < FPV_SHOW_BODY_OUT else -1)
+	if first:
+		return
 	var target: Vector3 = robot_view.global_position
 	if not _chase:
 		var over: Vector3 = CLASSIC_OVERVIEW_POS if _cam_mode == CAM_CLASSIC else _overview_pos()
@@ -738,6 +790,81 @@ func _update_camera(delta: float) -> void:
 	if _shake > 0.0:
 		var t: float = float(Time.get_ticks_msec()) * 0.001
 		camera.global_position += Vector3(sin(t * 61.0), sin(t * 47.0 + 1.0), sin(t * 53.0 + 2.0)) * _shake * SHAKE_MAX
+
+
+## 主観：カメラを機体の目の位置に置き、機体の前を向かせる。向きは素早く、傾きは弱めて滑らかに追う。
+## ひっくり返ったか決着したら（落下を含む）、後ろ・上へ引いて機体を映す（起き上がったら目線に戻る）
+func _update_first_person(delta: float) -> void:
+	var xf: Transform3D = robot_view.global_transform
+	var fwd: Vector3 = xf.basis.x.normalized()
+	var up: Vector3 = xf.basis.y.normalized()
+	var snap: bool = _fpv_snap or delta <= 0.0
+	_fpv_snap = false
+	var k_turn: float = 1.0 if snap else minf(1.0, FPV_TURN_FOLLOW * delta)
+	var k_tilt: float = 1.0 if snap else minf(1.0, FPV_TILT_FOLLOW * delta)
+	var k_out: float = 1.0 if snap else minf(1.0, FPV_OUT_FOLLOW * delta)
+	if Vector2(fwd.x, fwd.z).length_squared() > 0.09:  # 前がほぼ真上・真下のときは向きを変えない
+		_cam_yaw = lerp_angle(_cam_yaw, atan2(fwd.z, fwd.x), k_turn)
+	var yaw_fwd: Vector3 = _cam_forward()
+	var upright: bool = up.dot(Vector3.UP) >= FPV_OUT_UP_DOT
+	var pull_out: bool = not upright or world.over
+	# 傾き：坂の上り下りは前の上下の角度、横の傾きはカメラの上の向きで写す（どちらも FPV_TILT_RATIO だけ）
+	var want_pitch: float = asin(clampf(fwd.y, -1.0, 1.0)) * FPV_TILT_RATIO if upright else 0.0
+	var want_up: Vector3 = Vector3.UP.lerp(up, FPV_TILT_RATIO).normalized() if upright else Vector3.UP
+	_fpv_pitch = lerpf(_fpv_pitch, want_pitch, k_tilt)
+	_fpv_up = _fpv_up.lerp(want_up, k_tilt).normalized()
+	_fpv_out = lerpf(_fpv_out, 1.0 if pull_out else 0.0, k_out)
+	var ex: bool = _ex[_followed] and mech_views[_followed] != null
+	var center: Vector3 = xf.origin
+	var side: Vector3 = yaw_fwd.cross(Vector3.UP)
+	var eye: Vector3 = center + Vector3.UP * (FPV_EX_EYE_UP if ex else FPV_EYE_UP) + yaw_fwd * (FPV_EX_EYE_FWD if ex else FPV_EYE_FWD)
+	eye += side * (FPV_EX_EYE_SIDE if ex else 0.0)
+	var look: Vector3 = yaw_fwd * cos(_fpv_pitch) + Vector3.UP * sin(_fpv_pitch)
+	var eye_q := Quaternion(Basis.looking_at(look, _fpv_up))
+	var pos: Vector3 = eye
+	var q: Quaternion = eye_q
+	if _fpv_out > 0.001:
+		var out: Vector3 = center - yaw_fwd * FPV_OUT_BACK + Vector3.UP * FPV_OUT_UP
+		pos = eye.lerp(out, _fpv_out)
+		q = eye_q.slerp(Quaternion(Basis.looking_at(center - out, Vector3.UP)), _fpv_out)
+	camera.global_transform = Transform3D(Basis(q), pos)
+	if _shake > 0.0:
+		var t: float = float(Time.get_ticks_msec()) * 0.001
+		camera.global_position += Vector3(sin(t * 61.0), sin(t * 47.0 + 1.0), sin(t * 53.0 + 2.0)) * _shake * SHAKE_MAX * FPV_SHAKE_RATIO
+
+
+## 主観で目線にしている機体 i（-1 ならなし）の体を、カメラに映さない描画レイヤーへ移す。前に隠していた機体は戻す。
+## 武器の付け替えなどで後から足された部品も隠すよう、毎コマ当て直す
+func _update_fpv_hide(i: int) -> void:
+	if _fpv_hidden >= 0 and _fpv_hidden != i:
+		_set_body_layers(_fpv_hidden, DEFAULT_LAYER)
+	_fpv_hidden = i
+	if i >= 0:
+		_set_body_layers(i, FPV_HIDDEN_LAYER)
+
+
+## 機体 i の見た目（元の機体と、EXモードの人型）の体の部品の描画レイヤーを替える。EXモードの剣は替えない（主観でも剣は見せる）。
+## 背中の羽根は、背中に付いている間だけ体として扱う（飛び立ったら映す）
+func _set_body_layers(i: int, layers: int) -> void:
+	_set_layers_rec(robot_views[i], layers, null)
+	var m: Mech3DView = mech_views[i]
+	if m == null:
+		return
+	_set_layers_rec(m, layers, m.weapon)
+	if m.bits != null:
+		var bit_layers: int = layers if m.bits.state == WingBits.State.DOCKED else DEFAULT_LAYER
+		for b: WingBits.Bit in m.bits.bits:
+			_set_layers_rec(b.node, bit_layers, null)
+
+
+## 体から離れて動く効果（top_level の部品：剣の軌跡・飛ばす羽根・当たりの火花など）と、keep（剣）と、その下は替えない
+static func _set_layers_rec(n: Node, layers: int, keep: Node) -> void:
+	if n is GeometryInstance3D:
+		(n as GeometryInstance3D).layers = layers
+	for c: Node in n.get_children():
+		if c == keep or (c is Node3D and (c as Node3D).top_level):
+			continue
+		_set_layers_rec(c, layers, keep)
 
 
 ## カメラの水平の向き（画面の奥）
