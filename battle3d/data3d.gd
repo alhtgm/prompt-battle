@@ -62,6 +62,8 @@ const NAV_NUMBERS: Dictionary = {
 	"cell_size": 0.01, "cell_height": 0.01, "agent_radius": 0.0, "agent_height": 0.01, "max_climb": 0.0,
 	"max_slope_deg": 0.0,
 }
+## ステージの外の景色（stages3d.json の horizon）
+const HORIZONS: Array[String] = ["wasteland", "meadow"]
 ## battle3d.barrier（マップを区切る光の障壁）に必要な数値と、その下限
 const BARRIER_NUMBERS: Dictionary = {"margin": 0.0, "height": 1.0, "depth": 0.0, "thickness": 0.05}
 ## battle3d.driver に必要な数値と、その下限
@@ -239,6 +241,10 @@ func _load_stages(stages_json: Variant) -> void:
 		_check_list(s, "props", where, false, _check_prop)
 		if s.has("terrain"):
 			_check_terrain(s["terrain"], where)
+		if s.has("horizon") and not (str(s["horizon"]) in HORIZONS):
+			errors.append("%s：horizon は %s のどれかにする" % [where, ", ".join(HORIZONS)])
+		if s.has("barrier_margin"):
+			_check_number(s, "barrier_margin", 0.0, where)
 		if s.has("sudden_death") and not (s["sudden_death"] is bool):
 			errors.append("%s：sudden_death は true か false にする" % where)
 		if s.get("spawns") is Array and (s["spawns"] as Array).size() != 2:

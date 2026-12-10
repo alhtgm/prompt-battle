@@ -116,3 +116,32 @@ func test_horizon_view_builds() -> void:
 	check(env.background_mode == Environment.BG_SKY and env.fog_enabled, "空と霞を設定する")
 	await (Engine.get_main_loop() as SceneTree).process_frame
 	v.queue_free()
+
+
+func test_meadow_has_only_the_barrier_at_the_ground_edge() -> void:
+	# 草原：障壁は地面の端（見えない壁の所）に、地面の高さから立つ。外の景色は障壁だけで、荒野は作らない
+	var data := _data()
+	var stage: Dictionary = data.get_stage("meadow")
+	check_eq(HorizonView.theme(stage), "meadow", "草原の外は草原")
+	var inner: float = StageBuilder.barrier_half(stage, data.cfg["barrier"])
+	check(is_equal_approx(inner, float(stage["terrain"]["half"])), "障壁は地面の端に立つ（%.1f m）" % inner)
+	var base: float = StageBuilder.barrier_base(stage, inner)
+	check(base > 2.0, "障壁の根元は土手の上の高さ（%.2f m）" % base)
+	var w := _world("meadow")
+	for b: StaticBody3D in w.barrier_bodies:
+		var top: float = b.position.y + ((b.get_child(0) as CollisionShape3D).shape as BoxShape3D).size.y * 0.5
+		check(is_equal_approx(top, base + float(data.cfg["barrier"]["height"])), "障壁の上は根元から height 上")
+	w.queue_free()
+	var v := HorizonView.new()
+	(Engine.get_main_loop() as SceneTree).root.add_child(v)
+	v.setup(stage, data.cfg)
+	var names: Array[String] = []
+	for c: Node in v.get_children():
+		names.append(str(c.name))
+	names.sort()
+	check_eq(names, ["BarrierWall0", "BarrierWall1", "BarrierWall2", "BarrierWall3"], "作るのは半透明の壁だけ")
+	var env := Environment.new()
+	HorizonView.configure_environment(env, "meadow")
+	check(env.fog_light_color.b > env.fog_light_color.r, "草原の霞は青みがかる")
+	await (Engine.get_main_loop() as SceneTree).process_frame
+	v.queue_free()

@@ -42,16 +42,27 @@ static func build(parent: Node3D, stage: Dictionary) -> Array[StaticBody3D]:
 
 ## マップを区切る光の障壁の、上から見た正方形の内側の半分の大きさ（中心から壁の内側の面まで）
 static func barrier_half(stage: Dictionary, barrier_cfg: Dictionary) -> float:
-	return float(stage["half_size"]) + float(barrier_cfg["margin"])
+	return float(stage["half_size"]) + float(stage.get("barrier_margin", barrier_cfg["margin"]))
+
+
+## 光の障壁の根元の高さ：起伏のある地面なら、障壁の所の地面の高さ（辺に沿って測った平均）。そうでなければ床の高さ 0
+static func barrier_base(stage: Dictionary, inner: float) -> float:
+	var t: Variant = stage.get("terrain")
+	if not (t is Dictionary):
+		return 0.0
+	var sum: float = 0.0
+	for k: int in 9:
+		sum += Terrain3D.height(t, inner, -inner + inner * 2.0 * float(k) / 8.0)
+	return sum / 9.0
 
 
 ## マップを区切る光の障壁の当たり判定（4枚の壁）を parent の下に組み立てる（rules.json の battle3d.barrier）。
-## 床の高さ 0 から height 上まで、落下線より depth 下まで。サドンデスで崩れる床とは別に持つ
+## 根元（barrier_base。ふつうは床の高さ 0）から height 上まで、落下線より depth 下まで。サドンデスで崩れる床とは別に持つ
 static func build_barrier(parent: Node3D, stage: Dictionary, barrier_cfg: Dictionary, fall_y: float) -> Array[StaticBody3D]:
 	var out: Array[StaticBody3D] = []
 	var inner: float = barrier_half(stage, barrier_cfg)
 	var t: float = float(barrier_cfg["thickness"])
-	var top: float = float(barrier_cfg["height"])
+	var top: float = barrier_base(stage, inner) + float(barrier_cfg["height"])
 	var bottom: float = fall_y - float(barrier_cfg["depth"])
 	var mid: float = inner + t * 0.5
 	var long: float = (inner + t) * 2.0

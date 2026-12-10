@@ -1,4 +1,5 @@
 # 3Dのアリーナの外側の見た目：地平線まで続く荒野（砂地・錆びた鉄板・岩・遠くの台地）と、マップを区切る光の障壁。
+# 草原のステージ（stages3d.json の horizon が meadow）は、障壁だけを作る（外の草地は view/arena3d/terrain3d_view.gd が地平線まで伸ばす）。
 # 障壁は青白く光る半透明の膜で、六角形の模様が流れ、機体が近づくとそこが濃く光る。当たり判定は battle3d/stage_builder.gd の
 # build_barrier が作る（ここは描くだけ）。空と霞（霧）は configure_environment で試走場の環境に設定する。乱数は core/rng.gd を決まった種で使う。
 extends Node3D
@@ -16,6 +17,12 @@ const SKY_HORIZON := Color(0.80, 0.68, 0.53)
 const SKY_GROUND := Color(0.36, 0.29, 0.22)
 const HAZE_COLOR := Color(0.74, 0.63, 0.50)
 const FOG_DENSITY: float = 0.0035
+## 草原の空と霞の色
+const MEADOW_SKY_TOP := Color(0.26, 0.45, 0.78)
+const MEADOW_SKY_HORIZON := Color(0.72, 0.82, 0.9)
+const MEADOW_SKY_GROUND := Color(0.3, 0.38, 0.22)
+const MEADOW_HAZE := Color(0.7, 0.79, 0.86)
+const MEADOW_FOG_DENSITY: float = 0.0022
 ## 荒野の色：砂、暗い砂、錆
 const SAND := Color(0.56, 0.45, 0.33)
 const SAND_DARK := Color(0.36, 0.29, 0.22)
@@ -186,10 +193,17 @@ func setup(stage: Dictionary, cfg: Dictionary) -> void:
 	var inner: float = StageBuilder.barrier_half(stage, barrier)
 	var outer: float = inner + float(barrier["thickness"])
 	var bottom: float = fall_y - float(barrier["depth"])
+	var base: float = StageBuilder.barrier_base(stage, inner)
 	_robots.resize(MAX_ROBOTS)
-	_build_ground(outer, bottom)
-	_build_barrier(inner + float(barrier["thickness"]) * 0.5, float(barrier["height"]), bottom)
-	_scatter(outer)
+	_build_barrier(inner + float(barrier["thickness"]) * 0.5, base, base + float(barrier["height"]), bottom)
+	if theme(stage) == "wasteland":
+		_build_ground(outer, bottom)
+		_scatter(outer)
+
+
+## ステージの外の景色（stages3d.json の horizon。省略で wasteland）
+static func theme(stage: Dictionary) -> String:
+	return str(stage.get("horizon", "wasteland"))
 
 
 ## 機体の位置を読んで、近くの障壁を光らせる（状態は書き換えない）
@@ -197,13 +211,14 @@ func follow(world: Node3D) -> void:
 	_world = world
 
 
-## 試走場の環境に、空と霞（遠くほどかすむ霧）を設定する
-static func configure_environment(env: Environment) -> void:
+## 試走場の環境に、空と霞（遠くほどかすむ霧）を設定する。horizon：ステージの外の景色（theme の値）
+static func configure_environment(env: Environment, horizon: String = "wasteland") -> void:
+	var meadow: bool = horizon == "meadow"
 	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = SKY_TOP
-	sky_mat.sky_horizon_color = SKY_HORIZON
-	sky_mat.ground_horizon_color = SKY_HORIZON
-	sky_mat.ground_bottom_color = SKY_GROUND
+	sky_mat.sky_top_color = MEADOW_SKY_TOP if meadow else SKY_TOP
+	sky_mat.sky_horizon_color = MEADOW_SKY_HORIZON if meadow else SKY_HORIZON
+	sky_mat.ground_horizon_color = MEADOW_SKY_HORIZON if meadow else SKY_HORIZON
+	sky_mat.ground_bottom_color = MEADOW_SKY_GROUND if meadow else SKY_GROUND
 	sky_mat.sky_curve = 0.12
 	sky_mat.sun_angle_max = 20.0
 	var sky := Sky.new()
@@ -211,8 +226,8 @@ static func configure_environment(env: Environment) -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.fog_enabled = true
-	env.fog_light_color = HAZE_COLOR
-	env.fog_density = FOG_DENSITY
+	env.fog_light_color = MEADOW_HAZE if meadow else HAZE_COLOR
+	env.fog_density = MEADOW_FOG_DENSITY if meadow else FOG_DENSITY
 	env.fog_sky_affect = 0.35
 
 
@@ -274,7 +289,7 @@ func _build_ground(hole: float, bottom: float) -> void:
 # ---- 光の障壁 ----
 
 ## 4枚の光る膜（当たり判定の壁の真ん中の面）
-func _build_barrier(mid: float, top: float, bottom: float) -> void:
+func _build_barrier(mid: float, base: float, top: float, bottom: float) -> void:
 	var sh := Shader.new()
 	sh.code = BARRIER_SHADER
 	_barrier_mat = ShaderMaterial.new()
@@ -282,7 +297,7 @@ func _build_barrier(mid: float, top: float, bottom: float) -> void:
 	_barrier_mat.set_shader_parameter("color", Color(BARRIER_COLOR.r, BARRIER_COLOR.g, BARRIER_COLOR.b))
 	_barrier_mat.set_shader_parameter("energy", BARRIER_ENERGY)
 	_barrier_mat.set_shader_parameter("hex_size", HEX_SIZE)
-	_barrier_mat.set_shader_parameter("base_y", 0.0)
+	_barrier_mat.set_shader_parameter("base_y", base)
 	_barrier_mat.set_shader_parameter("top_y", top)
 	_barrier_mat.set_shader_parameter("bottom_y", bottom)
 	_barrier_mat.set_shader_parameter("near_radius", NEAR_RADIUS)

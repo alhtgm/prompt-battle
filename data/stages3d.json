@@ -3,6 +3,8 @@
     "about": "3D物理の実験（docs/design-3d.md「ステージ」）のステージ。部品を並べて書き、battle3d/stage_builder.gd が組み立てる",
     "coords": "x が右、y が上、z が手前。角度は +x から +z へ回る向きが正（data/stages.json と同じ）。床の上面は高さ 0",
     "boxes": "箱（床・台・壁）{ pos: 中心 [x, y, z], size: [x, y, z], invisible: true なら見えない壁（省略で false） }",
+    "horizon": "マップの外の景色（view/arena3d/horizon_view.gd）。wasteland：地平線まで続く荒野（省略したとき）、meadow：地平線まで続く草原（地面は terrain の外の草地を伸ばし、ほかは光の障壁だけ）",
+    "barrier_margin": "光の障壁を外周（half_size）からどれだけ外に立てるか（m）。省略で rules.json の battle3d.barrier.margin。外へ落ちないステージは、地面の端に合わせる",
     "terrain": "起伏のある地面（省略できる）{ half: 格子の半分の大きさ（m。1 m おきの格子）, hills: 丘 [{ pos: [x, z], radius, height }], rim: 外周の土手 { width, height }, ripple: 細かいうねりの高さ }。高さは battle3d/terrain3d.gd の式で決まり、草が生える。出る位置の y と障害物の底は地面に合わせる",
     "ramps": "坂 { pos: 底面の中心 [x, y, z], size: [長さ, 高さ, 幅], dir_deg: 登る向き（0・90・180・270） }",
     "pits": "床のない所の印 { pos: 中心 [x, z], size: [x, z] }。床の箱をここに置かないことで穴になる。CPUが避けるための印",
@@ -148,6 +150,8 @@
       "name": "草原",
       "description": "なだらかな丘が続く広い草原。自然にできた岩の柱が立ち、陰に回り込める。仕掛けはない",
       "half_size": 26,
+      "horizon": "meadow",
+      "barrier_margin": 4,
       "terrain": {
         "half": 30,
         "ripple": 0.12,

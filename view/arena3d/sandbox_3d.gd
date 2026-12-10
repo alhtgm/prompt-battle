@@ -758,7 +758,7 @@ func _face_camera_to(i: int) -> void:
 
 func _add_lights() -> void:
 	var env := Environment.new()
-	HorizonView.configure_environment(env)  # 空と、遠くほどかすむ霞（地平線まで続く荒野）
+	HorizonView.configure_environment(env, HorizonView.theme(world.stage))  # 空と、遠くほどかすむ霞（地平線まで続く荒野か草原）
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.55, 0.58, 0.65)
 	env.ambient_light_energy = 0.6

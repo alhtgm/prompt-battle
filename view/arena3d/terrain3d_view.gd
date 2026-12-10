@@ -19,7 +19,7 @@ const GRASS_COLOR := Color(0.55, 0.78, 0.33)
 const GRASS_CLEAR: float = 0.4
 const GRASS_MAX_SLOPE: float = 42.0
 ## 外周の土手の外に、地平線まで続く草原（土手の高さの平らな面）の大きさ（m）
-const OUTSIDE_SIZE: float = 400.0
+const OUTSIDE_SIZE: float = 3200.0
 
 var grass: MultiMeshInstance3D
 
