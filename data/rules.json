@@ -218,6 +218,7 @@
       "gimmicks.drum": "危険マークのドラム缶（stages3d.json の prop_types で movable: true の障害物）。重さ mass で、機体で押すと動く。耐久 hp が武器でなくなると爆発する。近づく武器（削る・叩く・持ち上げる・バンパー・炎）は前の扇の届く所にあるドラム缶へ 1 秒あたり melee_dps 削り、弾は当たった分、ロケットの爆発は爆風の分削る。爆発は半径 radius の中の機体へ、敵味方を問わず damage（full_radius 以内は全部、その外は遠いほど弱い）と、外向きに knockback（m/s。重さで割る）と上へ pop（m/s）。ほかのドラム缶も同じだけ削り、壊れたら chain_delay_sec 秒あとに誘爆する。落ちたドラム缶（fall_y より下）は消える",
       "gimmicks.sudden_death": "サドンデス（stages3d.json で sudden_death: true のステージだけ）。残り start_left_sec 秒から、warn_sec 秒の予告のあと、外周が幅 step だけ崩れて床がなくなる。interval_sec 秒ごとに繰り返し、安全な範囲（中心からの距離）が min_half より狭くなるなら止める（今のバトルの battle.gimmicks.sudden_death と同じ値）。CPU は予告が出たら、崩れたあとの範囲の内側 keep_in 以上に行き先を収める",
       "gimmicks": "ステージのギミック（docs/design-3d.md「ギミック」）。boost：加速板（跳ね板）。機体の中心が板の上（板の高さとの差が height_tolerance 以内）に入ると、入ったときに進んでいた向き（速さが min_entry_speed 未満なら機体の前）へ放物線を描いて跳ねる。最高 jump_height 上がり、最高速度（battle3d.robot.max_speed）で入ると jump_distance 先に着地する。速く入るほど遠くへ飛び、最低でも min_distance は飛ぶ。跳んでいる間は重力を jump_gravity_mult 倍にする（高さと距離は同じまま、強く踏み切って速く落ちる。大きいほどきびきび動く）。跳び立つ間（takeoff_sec 秒）は操縦と横滑り止めを切る。跳ねたあとは、板の外の地面に着くまでと cooldown_sec 秒は跳ねない",
+      "barrier": "マップを区切る光の障壁（docs/design-3d.md「マップの外」）。ステージの外周（中心から half_size）の margin m 外側に、上から見て正方形に4枚の壁を立てる。壁は床の高さ 0 から height m 上まで、落下線（fall_y）より depth m 下まで届き、厚さ thickness m。ステージ（LAYER_STAGE）の当たり判定で、機体・弾・ロケットはぶつかって外へ出られない（跳ね板や爆風で飛んでも）。サドンデスで崩れる床の箱には入らない。壁と外周の間（margin）は穴なので、外周から落ちたら負けのまま。経路探索の網には載らない（厚さが agent_radius より薄い）",
       "nav": "経路探索の網（docs/design-3d.md「CPU操縦」）。ステージの当たり判定から焼く。agent_radius は機体が通れる幅の半分、max_climb は登れる段差、max_slope は登れる坂の角度。cell_* は網の細かさ（Godot の経路探索の世界の既定 0.25 に合わせる）",
       "driver": "CPUの実行役（battle3d/driver_3d.gd）。waypoint_reach：道の点にこれだけ近づいたら次の点へ。repath_sec / repath_move：道を引き直す間隔と、目標がこれだけ動いたら引き直す距離。steer_gain：向きのずれ（ラジアン）からハンドルへの倍率。sharp_turn_*：ずれがこの角度を超えたらアクセルをこの割合に絞る。arrive_dist：目標にこれだけ近づいたら止まる。corner_*：道の次の点で曲がる角度が大きいほど、その点の corner_brake_sec 秒手前から、曲がれる速さ（最高速度 × cos(曲がる角度)、最低 corner_min_speed）まで落とす。lookahead*：進む向きのこれだけ先（+速さ×per_speed＋止まるまでに要る距離 速さ²÷2÷加速の上限）に床がないか確かめ、lethal_drop より深く落ちるなら止まる（前へ進むときも、下がるときも）。stuck_*：踏んでいる（曲がろうとしている）のに、速さ stuck_speed 未満で曲がる速さも毎秒 stuck_turn_deg 未満が stuck_sec 続いたら、unstuck_sec 秒バックしながら曲がって抜け出す。near_pit_dist：穴の縁からこの距離なら「穴の近く」。high_min_top / high_min_size：上面がこの高さ以上・この幅以上の箱を高台とみなす。intent：方針ごとの距離（初めは今のバトルの battle.intent と同じ値）",
       "match": "決着。time_limit_sec は制限時間、draw_hp_ratio_diff は時間切れで引き分けにする残りHPの割合の差",
@@ -360,6 +361,12 @@
         "pop": 5.0,
         "accel_mult": 2.0
       }
+    },
+    "barrier": {
+      "margin": 5.0,
+      "height": 14.0,
+      "depth": 4.0,
+      "thickness": 0.4
     },
     "nav": {
       "cell_size": 0.25,
