@@ -6,7 +6,7 @@
 |---|---|---|
 | `test` | 全テスト（画面なし） | Godot 4.5.1 |
 | `server` | 通信対戦の専用サーバー（UDP 7350） | Godot 4.5.1 |
-| `llm` | 操縦士の頭脳（llama-server、TCP 8399） | llama.cpp b12400（CPU 版）、モデル Qwen3.5-2B |
+| `llm` | 操縦士の頭脳（llama-server、TCP 8399）。ふだんは Spark の GPU で動かす（`tools/spark_llm.sh`） | llama.cpp b12400、モデル Qwen3.5-2B |
 | `blender` | モデル作りのスクリプト（画面なし） | Blender 5.2.3 LTS、Python 3（numpy・Pillow） |
 
 ゲームの画面（エディタ・試走場・観戦画面）は、今までどおり各自の PC の Godot 4.5.1 で開く。Docker の中では画面を出さない。
@@ -26,7 +26,8 @@ AI でモデルの形と色を作る部分（Hunyuan3D・Z-Image）は GPU の�
 道具の版を上げるときは、これらのファイルの版と SHA を書き換えてプルリクエストにする。全員が `docker compose build` し直せば、同じ版にそろう。
 
 プロジェクトのフォルダはそのまま `/project` に共有する。コードはいつものエディタで直し、保存したものがすぐコンテナから見える。
-`.godot`（取り込んだモデルなどのキャッシュ）は Windows の Godot と混ざらないよう、Docker の保存領域（`godot-cache`）に分けて置く。
+`test` と `server` は、プロジェクトのフォルダを読むだけにして、Docker の保存領域（`godot-work`・`godot-server`）へ写してから動かす。
+Windows のフォルダの上で Godot に取り込ませると細かい読み書きがとても遅いため。取り込みで出来るもの（`.godot`・`.import`・`.uid`・モデルから取り出した画像）も保存領域にだけ残り、手元のフォルダは汚れない。
 
 ## はじめに
 
@@ -47,9 +48,8 @@ docker compose --profile llm --profile tools build
 docker compose run --rm test
 ```
 
-- 最初の1回は、モデルなどの取り込みに時間がかかる。2回目からは変わった分だけ（取り込んだものは `godot-cache` に残る）
-  - 今の main（モデルの少ない2D中心の版）：取り込みとテストで約6分
-  - 3Dの機体・武器モデルが入った版（PR #31）：初回は約4時間かかった（テストそのものは約21分）。Windows のフォルダを Docker に共有すると、ファイルの読み書きが遅いため。初回だけ、時間のあるときに流しておく
+- 全部で約13〜14分（3D の機体・武器モデルが入った版、261 件）。最初の1回だけ、モデルなどの取り込みに1分ほど足される
+  - 取り込んだものは保存領域（`godot-work`）に残るので、2回目からは変わった分だけ取り込む
 - 1つのテストのファイルだけ回す：`docker compose run --rm test test --only=test_ex_mode`
 - 最後に `結果：成功 N / 失敗 0` と出れば全部通った。失敗があると `[失敗]` と、確かめた内容が出る
 
@@ -66,21 +66,40 @@ docker compose up -d server
 
 ## 操縦士の頭脳（llama-server）を動かす
 
+### おすすめ：Spark の GPU で動かし、みんなで共有する
+
+Spark で1つ動かしておけば、全員が LAN でつなげる。GPU で動くので、1回の答えが約 0.3 秒（Docker の CPU 版は 2〜8 秒）。
+
+1. 誰か1人が Spark で起動する（動いていれば不要。`status` で確かめる）：
+
+```powershell
+scp tools/spark_llm.sh <ユーザー名>@<Spark の IP アドレス>:
+ssh <ユーザー名>@<Spark の IP アドレス> "bash spark_llm.sh start"
+```
+
+2. 各自、プロジェクトに `data/llm.local.json` を作る（このファイルは Git に入らない）：
+
+```json
+{ "external_server": true, "external_label": "Spark の頭脳", "host": "<Spark の IP アドレス>", "port": 8399 }
+```
+
+- `tools/spark_llm.sh` は、llama.cpp b12400（CUDA 13 の arm64 版）とモデル（Qwen3.5-2B）を `~/prompt-battle-llm` に取り、SHA-256 で確かめてから、tmux のセッション `pb-llm` で起動する
+- 止める：`bash spark_llm.sh stop`　動いているか：`bash spark_llm.sh status`
+- 同時に 16 個の頭脳まで答える（`PB_LLM_PARALLEL` で変えられる）。6人の試合で全員がつないでも足りる
+- 起動した人のアカウントで動き続ける。Spark はほかの研究にも使うので、使わない期間は止める
+
+### Spark が使えないとき：Docker の CPU 版
+
 ```powershell
 docker compose up -d llm
 ```
 
-- 初回は、モデル（Qwen3.5-2B、約1.3GB）を Docker の保存領域（`llm-models`）に取る。2回目からは取らない
+- 初回は、モデル（約1.3GB）を Docker の保存領域（`llm-models`）に取る。2回目からは取らない
 - 記録を見る：`docker compose logs -f llm`（`listening on http://0.0.0.0:8399` と出れば使える）
-- ゲームから使うには、プロジェクトに `data/llm.local.json` を作り、自分で llama-server を起動せずにこのサーバーへつなぐようにする（このファイルは Git に入らない）：
-
-```json
-{ "external_server": true, "external_label": "Docker の頭脳", "host": "127.0.0.1", "port": 8399 }
-```
-
+- `data/llm.local.json` の `host` を `127.0.0.1` にする
 - 別のモデルを使う：`$env:LLM_MODEL="lfm-jp"; docker compose up -d llm`（`qwen2b` / `qwen0.8b` / `lfm-jp`。tools/fetch_llm.ps1 と同じもの）
 - 止める：`docker compose stop llm`
-- CPU だけで動くので、GPU で動かすより遅い。速さを比べるときは各自の PC の llama-server と同じ条件か確かめる
+- CPU だけで動くので遅く、時間切れになることがある
 
 ## Blender でモデル作りのスクリプトを動かす
 

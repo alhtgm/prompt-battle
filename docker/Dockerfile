@@ -1,6 +1,6 @@
 # 開発環境のイメージ：Godot 4.5.1（Linux 版を画面なしで使う）。
 # テスト（tests/run_all.gd）と、通信対戦の専用サーバー（net/server_main.tscn）を動かす。使い方は docs/docker.md
-# apt を使わない（大学などの回線では Ubuntu のパッケージ置き場に届かないことがある）。Godot は Docker が公式のリリースから取る
+# Godot は Docker が公式のリリースから取る。apt はつながりにくい回線のため、取り直しを多めにする
 
 # 1. Godot を取り、公開されている SHA-512 で確かめて展開する
 FROM busybox:1.37 AS godot
@@ -19,9 +19,12 @@ RUN set -eux; \
 
 # 2. 動かすイメージ
 FROM ubuntu:24.04
+RUN apt-get -o Acquire::Retries=5 update \
+	&& apt-get -o Acquire::Retries=5 install -y --no-install-recommends rsync \
+	&& rm -rf /var/lib/apt/lists/*
 COPY --from=godot /tmp/godot /usr/local/bin/godot
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
-WORKDIR /project
+WORKDIR /work
 ENTRYPOINT ["entrypoint.sh"]
 CMD ["test"]

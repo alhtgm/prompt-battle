@@ -3,15 +3,15 @@
 #   docker compose up -d server         … 通信対戦の専用サーバー（UDP 7350）
 #   docker compose up -d llm            … 操縦士の頭脳（llama-server、TCP 8399）
 #   docker compose run --rm blender ... … Blender を画面なしで動かす（モデル作りのスクリプト）
-# .godot（取り込んだもののキャッシュ）は Windows の Godot と混ざらないよう、Docker の保存領域に分けて置く
+# test と server は、プロジェクトのフォルダを読むだけ（:ro）にし、Docker の保存領域（godot-work）へ写してから動かす（速さのため）
 services:
   test:
     build:
       context: ./docker
     image: prompt-battle-dev:godot-4.5.1
     volumes:
-      - .:/project
-      - godot-cache:/project/.godot
+      - .:/project:ro
+      - godot-work:/work
     command: ["test"]
 
   server:
@@ -19,8 +19,8 @@ services:
       context: ./docker
     image: prompt-battle-dev:godot-4.5.1
     volumes:
-      - .:/project
-      - godot-cache:/project/.godot
+      - .:/project:ro
+      - godot-server:/work
     command: ["server", "--port=7350"]
     ports:
       - "7350:7350/udp"
@@ -50,5 +50,6 @@ services:
     profiles: ["tools"]
 
 volumes:
-  godot-cache:
+  godot-work:
+  godot-server:
   llm-models:
