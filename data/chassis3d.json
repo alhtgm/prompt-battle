@@ -1,0 +1,40 @@
+{
+  "_notes": {
+    "about": "3D試走場の、人型でない機体（胴体と足回りの組み合わせ）。見た目と、物理の性能の違い（battle3d/chassis3d.gd が rules.json の battle3d.robot にかける）",
+    "scale": "この機体たちの大きさ（当たり判定の箱・車高・段差の削り）を基本の何倍にするか。重さも同じ倍率",
+    "length_ratio": "胴体のモデルの長さを、当たり判定の箱の長さのこの倍率にそろえる",
+    "stats": "性能の倍率（胴体と足回りの値をかけ合わせる）。size：[長さ, 高さ, 幅]、mass：重さ（押し合いと体当たりに効く）、max_hp：HP、max_speed：最高速度、max_accel：加速の上限、turn_rate_deg：曲がる速さ、grip：横滑りの止まりやすさ（小さいと滑る）、ride_height：車高、ray_extra：足が地面を探す長さ（大きいと段差で浮きにくい）、friction：当たったときの摩擦（大きいと押し負けにくい）、chamfer：底の角の削り（大きいと段差や相手に乗り上げやすい）、angular_damp：回転の止まりやすさ（大きいと転がりにくい）、com_height_ratio：重心の高さ（小さいと倒れにくい）、spring_hz：足のバネの固さ、ram_mult：体当たりで与えるダメージ",
+    "bodies": "胴体。model は assets/models/chassis/ の .glb（置き方は docs/models.md）。feature は画面に出す特徴",
+    "locos": "足回り。side_extra：キャタピラーを前後の付け根の間よりこれだけ長くする（胴体の長さに対する割合）。spin：進んだ分だけ車輪を回す。bob_amp・bob_hz：ホバーの上下の揺れ（m、1秒あたりの回数）。step_deg・step_hz：脚を前後に振る角度と、速さ 1 m/s あたりの回数"
+  },
+  "scale": 1.3,
+  "length_ratio": 1.05,
+  "bodies": [
+    {"id": "body_brick", "name": "箱型", "feature": "硬くて重い。押し合いと体当たりに強いが、曲がるのが遅い",
+     "model": "res://assets/models/chassis/body_brick.glb",
+     "stats": {"max_hp": 1.4, "mass": 1.4, "max_speed": 0.9, "turn_rate_deg": 0.8, "friction": 1.2, "ram_mult": 1.2}},
+    {"id": "body_disc", "name": "円盤", "feature": "平たく幅広。よく回り、ひっくり返されにくい",
+     "model": "res://assets/models/chassis/body_disc.glb",
+     "stats": {"size": [0.95, 0.8, 1.15], "turn_rate_deg": 1.35, "com_height_ratio": 0.5, "angular_damp": 1.5}},
+    {"id": "body_wedge", "name": "楔", "feature": "軽くて速い。相手や段差に乗り上げやすく、体当たりが痛い",
+     "model": "res://assets/models/chassis/body_wedge.glb",
+     "stats": {"size": [1.1, 0.9, 0.9], "max_hp": 0.85, "mass": 0.85, "max_speed": 1.1, "chamfer": 1.6, "ram_mult": 1.4}},
+    {"id": "body_dome", "name": "ドーム", "feature": "粘り強い。HPが多く、転がされても起き上がりやすい",
+     "model": "res://assets/models/chassis/body_dome.glb",
+     "stats": {"max_hp": 1.25, "max_speed": 0.9, "angular_damp": 2.5, "com_height_ratio": 0.3}}
+  ],
+  "locos": [
+    {"id": "loco_wheel", "name": "タイヤ", "feature": "いちばん速い。少し滑る",
+     "model": "res://assets/models/chassis/loco_wheel.glb", "spin": true,
+     "stats": {"max_speed": 1.3, "grip": 0.8}},
+    {"id": "loco_track", "name": "キャタピラー", "feature": "遅いが力強い。滑らず、押し負けにくい",
+     "model": "res://assets/models/chassis/loco_track.glb", "side_extra": 0.375,
+     "stats": {"max_speed": 0.8, "max_accel": 1.3, "grip": 1.8, "mass": 1.25, "friction": 1.6, "turn_rate_deg": 0.9}},
+    {"id": "loco_leg", "name": "4本脚", "feature": "遅いが段差や坂に強く、小回りが利く",
+     "model": "res://assets/models/chassis/loco_leg.glb", "step_deg": 18.0, "step_hz": 0.45,
+     "stats": {"max_speed": 0.75, "turn_rate_deg": 1.25, "grip": 1.3, "ride_height": 1.6, "ray_extra": 2.0, "chamfer": 1.3}},
+    {"id": "loco_hover", "name": "ホバー", "feature": "加速は鈍いが速く、よく滑る。高く浮いて段差を越えやすいが軽い",
+     "model": "res://assets/models/chassis/loco_hover.glb", "bob_amp": 0.06, "bob_hz": 1.2,
+     "stats": {"max_speed": 1.15, "max_accel": 0.6, "grip": 0.3, "mass": 0.75, "friction": 0.3, "ride_height": 1.5, "ray_extra": 2.5, "spring_hz": 0.8}}
+  ]
+}

@@ -1,0 +1,192 @@
+{
+  "_notes": {
+    "about": "3D物理の実験（docs/design-3d.md「ステージ」）のステージ。部品を並べて書き、battle3d/stage_builder.gd が組み立てる",
+    "coords": "x が右、y が上、z が手前。角度は +x から +z へ回る向きが正（data/stages.json と同じ）。床の上面は高さ 0",
+    "boxes": "箱（床・台・壁）{ pos: 中心 [x, y, z], size: [x, y, z], invisible: true なら見えない壁（省略で false） }",
+    "horizon": "マップの外の景色（view/arena3d/horizon_view.gd）。wasteland：地平線まで続く荒野（省略したとき）、meadow：地平線まで続く草原（地面は terrain の外の草地を伸ばし、ほかは光の障壁だけ）",
+    "barrier_margin": "光の障壁を外周（half_size）からどれだけ外に立てるか（m）。省略で rules.json の battle3d.barrier.margin。外へ落ちないステージは、地面の端に合わせる",
+    "terrain": "起伏のある地面（省略できる）{ half: 格子の半分の大きさ（m。1 m おきの格子）, hills: 丘 [{ pos: [x, z], radius, height }], rim: 外周の土手 { width, height }, ripple: 細かいうねりの高さ }。高さは battle3d/terrain3d.gd の式で決まり、草が生える。出る位置の y と障害物の底は地面に合わせる",
+    "ramps": "坂 { pos: 底面の中心 [x, y, z], size: [長さ, 高さ, 幅], dir_deg: 登る向き（0・90・180・270） }",
+    "pits": "床のない所の印 { pos: 中心 [x, z], size: [x, z] }。床の箱をここに置かないことで穴になる。CPUが避けるための印",
+    "spawns": "出る位置 { x, z, y（地面の高さ。省略で 0）, facing_deg } を2つ",
+    "sudden_death": "true なら、試合の終盤に外周の床が崩れる（rules.json の battle3d.gimmicks.sudden_death）。省略で false",
+    "boost_pads": "加速板（跳ね板）{ pos: 板の中心 [x, 板の高さ, z], size: [x, z] }。乗ると、入った向きへ放物線を描いて跳ねる。省略できる",
+    "props": "障害物 { type: prop_types の名前, pos: 底面の中心 [x, y, z], yaw_deg: 向き（省略で 0） }。movable でない種類は動かない（壁と同じ当たり判定）で、CPU は経路探索でよける。movable の種類は押すと動き、攻撃すると爆発する（rules.json の battle3d.gimmicks.drum）。サドンデスで崩れる外周（中心から min_half より外）には置かない。省略できる",
+    "prop_types": "障害物の種類。model：見た目の3Dモデル（底が高さ0・高さ1にそろえたもの。height 倍して置く）、height：高さ（m）、radius：当たり判定の円柱の半径（m）、movable：true なら押せて爆発するドラム缶（省略で false）"
+  },
+  "prop_types": {
+    "drums": { "model": "res://assets/models/props/obstacle_drums.glb", "height": 1.6, "radius": 0.8 },
+    "drum": { "model": "res://assets/models/props/drum_hazard.glb", "height": 1.1, "radius": 0.38, "movable": true },
+    "rock_pillar_a": { "model": "res://assets/models/props/rock_pillar_a.glb", "height": 6.5, "radius": 1.3 },
+    "rock_pillar_b": { "model": "res://assets/models/props/rock_pillar_b.glb", "height": 4.5, "radius": 1.0 },
+    "rock_pillar_c": { "model": "res://assets/models/props/rock_pillar_c.glb", "height": 8.5, "radius": 1.6 }
+  },
+  "stages": [
+    {
+      "id": "terrace",
+      "name": "段丘",
+      "description": "中央に高台があり、四方の坂で登れる。対角の2つの角は床がなく、落ちたら負け。",
+      "half_size": 15,
+      "sudden_death": true,
+      "boxes": [
+        { "pos": [0, -0.5, 0], "size": [30, 1, 18] },
+        { "pos": [-3, -0.5, 12], "size": [24, 1, 6] },
+        { "pos": [3, -0.5, -12], "size": [24, 1, 6] },
+        { "pos": [0, 1, 0], "size": [10, 2, 10] },
+        { "pos": [15.5, 1.25, 0], "size": [1, 2.5, 32] },
+        { "pos": [-15.5, 1.25, 0], "size": [1, 2.5, 32] },
+        { "pos": [0, 1.25, 15.5], "size": [30, 2.5, 1] },
+        { "pos": [0, 1.25, -15.5], "size": [30, 2.5, 1] }
+      ],
+      "ramps": [
+        { "pos": [-7.5, 0, 0], "size": [5, 2, 4], "dir_deg": 0 },
+        { "pos": [7.5, 0, 0], "size": [5, 2, 4], "dir_deg": 180 },
+        { "pos": [0, 0, -7.5], "size": [5, 2, 4], "dir_deg": 90 },
+        { "pos": [0, 0, 7.5], "size": [5, 2, 4], "dir_deg": 270 }
+      ],
+      "pits": [
+        { "pos": [12, 12], "size": [6, 6] },
+        { "pos": [-12, -12], "size": [6, 6] }
+      ],
+      "props": [
+        { "type": "drum", "pos": [-7.54, 0, -7], "yaw_deg": 0 },
+        { "type": "drum", "pos": [-8.23, 0, -6.6], "yaw_deg": 70 },
+        { "type": "drum", "pos": [-8.23, 0, -7.4], "yaw_deg": 140 },
+        { "type": "drum", "pos": [7.54, 0, 7], "yaw_deg": 180 },
+        { "type": "drum", "pos": [8.23, 0, 6.6], "yaw_deg": 250 },
+        { "type": "drum", "pos": [8.23, 0, 7.4], "yaw_deg": 320 }
+      ],
+      "spawns": [
+        { "x": -11, "z": 6, "facing_deg": 0 },
+        { "x": 11, "z": -6, "facing_deg": 180 }
+      ]
+    },
+    {
+      "id": "bowl",
+      "name": "すり鉢",
+      "description": "高さ2の縁から、4つの坂で内側の低い輪へ下る。真ん中は穴で、落ちたら負け。坂と坂の間の角は縁と同じ高さの台で、内側は崖。",
+      "half_size": 15,
+      "boxes": [
+        { "pos": [0, 1, 13.25], "size": [30, 2, 3.5] },
+        { "pos": [0, 1, -13.25], "size": [30, 2, 3.5] },
+        { "pos": [13.25, 1, 0], "size": [3.5, 2, 23] },
+        { "pos": [-13.25, 1, 0], "size": [3.5, 2, 23] },
+        { "pos": [9, 1, 9], "size": [5, 2, 5] },
+        { "pos": [-9, 1, 9], "size": [5, 2, 5] },
+        { "pos": [9, 1, -9], "size": [5, 2, 5] },
+        { "pos": [-9, 1, -9], "size": [5, 2, 5] },
+        { "pos": [0, -0.5, 4.25], "size": [13, 1, 4.5] },
+        { "pos": [0, -0.5, -4.25], "size": [13, 1, 4.5] },
+        { "pos": [4.25, -0.5, 0], "size": [4.5, 1, 4] },
+        { "pos": [-4.25, -0.5, 0], "size": [4.5, 1, 4] },
+        { "pos": [15.5, 2.25, 0], "size": [1, 4.5, 32] },
+        { "pos": [-15.5, 2.25, 0], "size": [1, 4.5, 32] },
+        { "pos": [0, 2.25, 15.5], "size": [30, 4.5, 1] },
+        { "pos": [0, 2.25, -15.5], "size": [30, 4.5, 1] }
+      ],
+      "ramps": [
+        { "pos": [0, 0, 9], "size": [5, 2, 13], "dir_deg": 90 },
+        { "pos": [0, 0, -9], "size": [5, 2, 13], "dir_deg": 270 },
+        { "pos": [9, 0, 0], "size": [5, 2, 13], "dir_deg": 0 },
+        { "pos": [-9, 0, 0], "size": [5, 2, 13], "dir_deg": 180 }
+      ],
+      "pits": [
+        { "pos": [0, 0], "size": [4, 4] }
+      ],
+      "props": [
+        { "type": "drum", "pos": [9.33, 2, 9.33], "yaw_deg": 45 },
+        { "type": "drum", "pos": [8.56, 2, 9.12], "yaw_deg": 115 },
+        { "type": "drum", "pos": [9.12, 2, 8.56], "yaw_deg": 185 },
+        { "type": "drum", "pos": [-9.33, 2, -9.33], "yaw_deg": 225 },
+        { "type": "drum", "pos": [-8.56, 2, -9.12], "yaw_deg": 295 },
+        { "type": "drum", "pos": [-9.12, 2, -8.56], "yaw_deg": 5 }
+      ],
+      "spawns": [
+        { "x": -9, "y": 2, "z": 9, "facing_deg": -45 },
+        { "x": 9, "y": 2, "z": -9, "facing_deg": 135 }
+      ]
+    },
+    {
+      "id": "boost",
+      "name": "跳ね板",
+      "description": "平らな床に低い箱（高さ1）が4つ。跳ね板に乗ると、入った向きへ相手1台を飛び越える放物線で跳ねる（速く入るほど遠くへ）。落ちる所はサドンデスの崩れた縁だけ。",
+      "half_size": 15,
+      "sudden_death": true,
+      "boxes": [
+        { "pos": [0, -0.5, 0], "size": [30, 1, 30] },
+        { "pos": [-4, 0.5, -4], "size": [2, 1, 2] },
+        { "pos": [4, 0.5, -4], "size": [2, 1, 2] },
+        { "pos": [-4, 0.5, 4], "size": [2, 1, 2] },
+        { "pos": [4, 0.5, 4], "size": [2, 1, 2] },
+        { "pos": [15.5, 1.75, 0], "size": [1, 3.5, 32] },
+        { "pos": [-15.5, 1.75, 0], "size": [1, 3.5, 32] },
+        { "pos": [0, 1.75, 15.5], "size": [30, 3.5, 1] },
+        { "pos": [0, 1.75, -15.5], "size": [30, 3.5, 1] }
+      ],
+      "boost_pads": [
+        { "pos": [0, 0, 0], "size": [3, 3] },
+        { "pos": [-7, 0, 0], "size": [2.5, 2.5] },
+        { "pos": [7, 0, 0], "size": [2.5, 2.5] },
+        { "pos": [0, 0, -7], "size": [2.5, 2.5] },
+        { "pos": [0, 0, 7], "size": [2.5, 2.5] },
+        { "pos": [-9, 0, -9], "size": [2.5, 2.5] },
+        { "pos": [9, 0, 9], "size": [2.5, 2.5] }
+      ],
+      "props": [
+        { "type": "drum", "pos": [-7.6, 0, 6.23], "yaw_deg": 30 },
+        { "type": "drum", "pos": [-8.4, 0, 6.23], "yaw_deg": 100 },
+        { "type": "drum", "pos": [-8, 0, 5.54], "yaw_deg": 170 },
+        { "type": "drum", "pos": [7.6, 0, -6.23], "yaw_deg": 210 },
+        { "type": "drum", "pos": [8.4, 0, -6.23], "yaw_deg": 280 },
+        { "type": "drum", "pos": [8, 0, -5.54], "yaw_deg": 350 }
+      ],
+      "spawns": [
+        { "x": -11, "z": 9, "facing_deg": 0 },
+        { "x": 11, "z": -9, "facing_deg": 180 }
+      ]
+    },
+    {
+      "id": "meadow",
+      "name": "草原",
+      "description": "なだらかな丘が続く広い草原。自然にできた岩の柱が立ち、陰に回り込める。仕掛けはない",
+      "half_size": 26,
+      "horizon": "meadow",
+      "barrier_margin": 4,
+      "terrain": {
+        "half": 30,
+        "ripple": 0.12,
+        "rim": { "width": 5, "height": 3.5 },
+        "hills": [
+          { "pos": [0, -15], "radius": 10, "height": 1.92 },
+          { "pos": [-13, 13], "radius": 9, "height": 2.24 },
+          { "pos": [14, 14], "radius": 8, "height": 1.6 },
+          { "pos": [5, 4], "radius": 6, "height": 0.88 },
+          { "pos": [-7, -4], "radius": 5, "height": 0.64 },
+          { "pos": [19, -15], "radius": 7, "height": 1.84 },
+          { "pos": [-20, -16], "radius": 7, "height": 1.44 },
+          { "pos": [-2, 19], "radius": 6, "height": 1.12 }
+        ]
+      },
+      "boxes": [
+        { "pos": [30.5, 3, 0], "size": [1, 14, 62], "invisible": true },
+        { "pos": [-30.5, 3, 0], "size": [1, 14, 62], "invisible": true },
+        { "pos": [0, 3, 30.5], "size": [62, 14, 1], "invisible": true },
+        { "pos": [0, 3, -30.5], "size": [62, 14, 1], "invisible": true }
+      ],
+      "props": [
+        { "type": "rock_pillar_c", "pos": [-3, 0, 9], "yaw_deg": 20 },
+        { "type": "rock_pillar_a", "pos": [9, 0, -7], "yaw_deg": 140 },
+        { "type": "rock_pillar_b", "pos": [-11, 0, -9], "yaw_deg": 75 },
+        { "type": "rock_pillar_a", "pos": [13, 0, 7], "yaw_deg": 260 },
+        { "type": "rock_pillar_b", "pos": [-16, 0, 6], "yaw_deg": 310 },
+        { "type": "rock_pillar_b", "pos": [2, 0, -4], "yaw_deg": 200 },
+        { "type": "rock_pillar_c", "pos": [21, 0, 19], "yaw_deg": 95 },
+        { "type": "rock_pillar_a", "pos": [-21, 0, -6], "yaw_deg": 35 }
+      ],
+      "spawns": [
+        { "x": -20, "z": 2, "facing_deg": 0 },
+        { "x": 20, "z": -2, "facing_deg": 180 }
+      ]
+    }
+  ]
+}

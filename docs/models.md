@@ -82,3 +82,40 @@ assets/models/parts/weapon_spike.glb
 
 - 自動テスト：`tests/test_part_models.gd`（テストの中で小さな `.glb` を作って、読み込み・目印・大きさ・材質・箱への戻りを確かめる）
 - 見た目：ゲームを起動してバトルを見る。モデルが使われないときは、出力に「モデルを読めない」と出ていないか、`parts.json` の名前と合っているかを見る
+
+## 人型でない機体：胴体と足回り（assets/models/chassis/）
+
+胴体と足回り（移動の仕方）を別々のモデルにして、自由に組み合わせられるようにしたもの。3D試走場（`view/arena3d/sandbox_3d.tscn`）で B（胴体）と N（足回り）で選べる。性能の違い（重さ・HP・速さ・曲がりやすさ・滑りやすさ・車高など）と全体の大きさ（基本の 1.3 倍）は `data/chassis3d.json` にあり、`battle3d/chassis3d.gd` が rules.json の battle3d.robot にかける。通常の試合（`data/parts.json`）にはまだ入れていない。組み合わせの見本は `art_source/chassis/preview_combinations.png`。
+
+- 胴体：`body_brick`（箱型の装甲）、`body_disc`（円盤）、`body_wedge`（三角の楔）、`body_dome`（ドーム）
+- 足回り：`loco_wheel`（タイヤ）、`loco_track`（キャタピラー）、`loco_leg`（4本脚。蟻型の脚の部品を太くして流用。AI に脚だけを描かせると機体全体を描いてしまうため）、`loco_hover`（ホバー）
+
+胴体のモデル（前は +x、上は +y、右は +z。底が y=0）：
+- `body`：胴体の形
+- `weapon_0`〜`weapon_2`：武器の付け根（前の左右と、上の前寄り）。`skill_0`〜`skill_1`：スキルの付け根（上の後ろ寄り）。`lamp_0`〜`lamp_1`：前のライト
+- `drive_0`〜`drive_3`：足回りの付け根（後ろ左、後ろ右、前左、前右）。底の横の縁にある
+
+足回りのモデル：
+- `ride`：その足回りに載せたときの胴体の底の高さ（`ride.position.y`）。胴体をこの高さに置く
+- `unit_corner`：`drive_N` のそれぞれに1つずつ置く（タイヤ、脚、ホバー）
+- `unit_side`：左右に1つずつ置く（キャタピラー）。長さ 1（x）で作ってあるので、後ろと前の `drive_N` の間の長さ＋0.9 に x だけ伸ばし、その真ん中に置く
+- どちらも右側（+z）向けに作ってあり、左側（drive_0 と drive_2）には y 軸で 180° 回して置く。部品の位置は付け根の目印からの相対
+
+作り方：Spark の Hunyuan3D で形と色（`paint_hq.py`）→ Blender で法線を焼く（`bake_blender.py`）→ `art_source/chassis/chassis_build_blender.py` で向き・大きさ・目印をそろえ、色を蟻型の平均に寄せ、金属らしさを 0.2 にする（Compatibility で黒くつぶれないように）。確かめるテストは `tests/test_chassis_models.gd`。
+
+### ブースター（assets/models/chassis/booster.glb）
+
+2本のジェットを並べたブースター。前は +x、底が y=0、長さ 1。`nozzle_0`（左）・`nozzle_1`（右）が後ろ向きの噴射口の中心。3D試走場ではスキルの付け根（`skill_0`、蟻型は腹の上の後ろ）に、機体の長さの半分の大きさで載せる（`view/arena3d/robot3d_view.gd`）。噴射の見た目は `view/arena3d/boost_flame_view.gd`（雑音を流すシェーダーの炎＝青白い芯と衝撃波の節・橙から赤へ透ける外側、後ろの景色が揺れる陽炎、噴射口の光、周りを照らす光と点火の瞬間の閃光、熱気、火の粉）、ブースト中の画面の風の線・放射状のぶれ・色ずれは `view/arena3d/speed_lines_view.gd`。炎の芯は明るさが 1 を超える色で、試走場の環境の光のにじみ（glow。Compatibility でも使える）で光が溢れる。作り方は `art_source/chassis/booster_build_blender.py`（プロンプトは `booster_prompts.json` の booster、4枚目の種 s3 を使用）。
+
+### 武器（assets/models/chassis/weapon_*.glb）
+
+前のバトルの武器8つ（ドリル・丸ノコ・スパイク・バンパー・機関銃・火炎放射器・リフター・ロケット）。ハンマーと銛は別のブランチで作る。どれも前は +x、後ろの面が x=0、底が y=0、左右は真ん中、長さ（x）1 にそろえてある。
+
+- `tip`：武器の先（火花・炎・弾が出る所）。いちばん前の頂点の中心
+- `spin`（ドリルだけ）：削っている間に x 軸のまわりで回る刃。原点が回る軸の上にある。丸ノコの刃は台と前後に重なっていて切り離せないので回らない
+
+付け方（`view/arena3d/robot3d_view.gd` の `WEAPON_LOOKS`）：ドリル・丸ノコ・スパイク・火炎放射器は前の左右の付け根（`weapon_0・1`）に、機体の長さに対する大きさで。リフターとバンパーは前の下に、バンパーは機体の幅に合わせて。機関銃とロケットは上の付け根（`weapon_2`）に。モデルがないときは仮の形で描く。
+
+作り方：プロンプトは `art_source/chassis/weapon_prompts.json`。Spark の Z-Image で4枚ずつ描かせて選び（ドリル s3・丸ノコ s1・スパイク s2・機関銃 s2・火炎放射器 s3・ロケット s2・リフター s7・バンパー s14）、`run_weapons.sh`・`run_weapons_b.sh`・`run_weapons_c.sh` で形と色（40k 面）→ Blender で法線を焼く（`bake_blender.py`）→ `art_source/chassis/weapon_build_blender.py` で向き・大きさ・目印をそろえ、色を蟻型の胴体の平均に寄せ、金属らしさを 0.2 にする。向き（yaw）はドリル・丸ノコ・スパイク・機関銃が 90、ほかは 0。ドリルは刃を 0.58 から前で切り離す。バンパーは傾いた板を起こし（pitch 35）、高さを 0.55 倍に縮める。
+
+バンパーは「bulldozer blade」と書くとブルドーザーごと、リフターは「lifter arm」と書くとクレーンの腕を描くので、板だけ・低いくさびだけを描かせる言葉にしてある。
