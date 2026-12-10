@@ -6,6 +6,7 @@
 # 暴走モード（mech_berserk.gd）：咆哮して剣を持ち手の真ん中で外し、片刃の剣2本（双剣）にする。刃先から赤い光の刃が伸びる。
 # 獣のように前のめりで走り、双剣の5連撃を振る。体の光・剣・軌跡・当たりの光・噴射は赤くなり、羽根は背中で大きく広がる。
 # 時間切れでオーバーヒートし、双剣を1本に戻して力尽きる。
+# 吹き飛ばされると、飛ぶ向きへ胸から傾いて手足を取り残し、倒れたら手足を投げ出して寝る。起き上がるときは手をついて片膝立ちから立つ。
 extends Node3D
 
 const RobotBody := preload("res://battle3d/robot_body.gd")
@@ -130,6 +131,34 @@ const FOOT_RAY_UP: float = 1.0
 const FOOT_RAY_LEN: float = 2.4
 const FOOT_ADJUST_MAX: float = 0.6
 const FOOT_ADJUST_RATE: float = 16.0
+
+# ---- 吹き飛びと起き上がり ----
+## 吹き飛ばされたと見なす：物理の1刻みで横の速さがこれ以上変わり（m/s）、変わったあとの横の速さがこれ以上で、変わった向きへ進んでいる
+## （自分のブースト・ダッシュ・急降下の間は見ない。壁や相手に当たって止まったときは、変わった向きと進む向きが合わないので外れる）
+const KNOCK_DV: float = 3.0
+const KNOCK_SPEED: float = 3.5
+## 吹き飛びの姿勢を保つ最短の時間（秒）と長くても（秒）。入る速さと、着地して抜ける速さ（1秒あたり）
+const KNOCK_MIN_SEC: float = 0.35
+const KNOCK_MAX_SEC: float = 3.0
+const KNOCK_IN_RATE: float = 18.0
+const KNOCK_OUT_RATE: float = 5.0
+## 体を飛ぶ向きへ傾ける角度（度。胸から先に飛び、足が残る）。横から打たれたときに胴をひねる角度（度）
+const KNOCK_TILT_DEG: float = 35.0
+const KNOCK_TWIST_DEG: float = 25.0
+## 宙で手足がばたつく大きさ（腕は度、足は m）と速さ（1秒あたりのラジアン）
+const FLAIL_DEG: float = 14.0
+const FLAIL_FOOT: float = 0.08
+const FLAIL_RATE: float = 11.0
+## 倒れて寝ている姿勢へ移る速さ（1秒あたり）。寝ていると見なす、体の中心から地面までの高さ（体の対角の長さに対する割合）
+const DOWN_RATE: float = 6.0
+const DOWN_NEAR: float = 0.6
+## 寝ている置き方：仰向けで、頭を体の傾いた向きへ。足元から腰までの長さ（m。腰を体の中心に置く）と、背中の厚み（m）
+const LIE_HIP: float = 1.1
+const LIE_BACK: float = 0.3
+## 起き上がり：これより長く寝ていたら起き上がりの動きをする（秒）。動きの長さ（秒）と、体を起こし始める・起こし終わる進み
+const GETUP_MIN_DOWN: float = 0.25
+const GETUP_SEC: float = 1.1
+const GETUP_ROT := Vector2(0.12, 0.7)
 
 # ---- 攻撃 ----
 ## 攻撃をやめたあと構えへ戻る速さ（1秒あたり）
@@ -260,6 +289,24 @@ var _land_drop: float = 0.0
 var _land_t: float = 99.0
 ## 大きく傾いて、見た目も一緒に倒しているか
 var _fallen: bool = false
+## 吹き飛び：姿勢の重み（0〜1）、吹き飛んでいる最中か、始まってからの時間（秒）、飛ぶ向き（世界の水平）、前の刻みの速さ
+var _knock: float = 0.0
+var _knocked: bool = false
+var _knock_t: float = 99.0
+var _knock_dir: Vector3 = Vector3.ZERO
+var _prev_vel: Vector3 = Vector3.ZERO
+var _vel_ready: bool = false
+## 寝ている姿勢の重み（0〜1）と、寝ている時間（秒）。寝ていたときの見た目の向き（起き上がりの始まり）
+var _down: float = 0.0
+var _down_time: float = 0.0
+var _down_basis: Basis = Basis.IDENTITY
+var _down_pos: Vector3 = Vector3.ZERO
+var _lying: bool = false
+## 起き上がり：始まってからの時間（秒。負なら起き上がっていない）と、始めたときの姿勢
+var _getup_t: float = -1.0
+var _getup_from: Pose
+## 吹き飛び・寝ている・起き上がりの重み（歩きや速さの前傾を止める）
+var _react: float = 0.0
 ## 光線で見つけた地面の高さ（物理の刻みで更新）と、見つかったか
 var _ground_y: float = 0.0
 var _ground_hit: bool = false
@@ -503,6 +550,13 @@ func reaches(step: int, pos: Vector3) -> bool:
 ## 攻撃を最初に戻す（やり直し）
 func reset_combo() -> void:
 	plunge_state = 0
+	_knocked = false
+	_knock = 0.0
+	_vel_ready = false
+	_down = 0.0
+	_down_time = 0.0
+	_getup_t = -1.0
+	_react = 0.0
 	combo.reset()
 	twin.reset()
 	berserk.reset()
@@ -548,6 +602,99 @@ func _physics_process(delta: float) -> void:
 	var want_lean: float = clampf(acc * ACCEL_LEAN, -ACCEL_LEAN_MAX, ACCEL_LEAN_MAX) * (1.0 - _air)
 	_acc_lean = lerpf(_acc_lean, want_lean, 1.0 - exp(-ACCEL_RATE * delta))
 	_update_plunge(delta)
+	_detect_knock()
+
+
+## 横の速さが急に、その向きへ変わったら吹き飛ばされたと見なす（ルールの側は速さを書き換えて吹き飛ばすので、見た目の側で見分ける）
+func _detect_knock() -> void:
+	var v: Vector3 = body.linear_velocity
+	if _vel_ready and not boosting and plunge_state == 0:
+		var dv := Vector3(v.x - _prev_vel.x, 0.0, v.z - _prev_vel.z)
+		var hv := Vector3(v.x, 0.0, v.z)
+		if dv.length() >= KNOCK_DV and hv.length() >= KNOCK_SPEED and dv.dot(hv) > 0.5 * dv.length() * hv.length():
+			knock(dv)
+	_prev_vel = v
+	_vel_ready = true
+
+
+## 吹き飛ばされた見た目を始める。dir は飛ぶ向き（世界の座標。水平にして使う）。振っている技は打ち切る
+func knock(dir: Vector3) -> void:
+	var flat := Vector3(dir.x, 0.0, dir.z)
+	if flat.length_squared() < 1e-6:
+		flat = -global_transform.basis.z
+		flat.y = 0.0
+	_knock_dir = flat.normalized() if flat.length_squared() > 1e-6 else Vector3.BACK
+	_knocked = true
+	_knock_t = 0.0
+	_getup_t = -1.0
+	if combo.playing >= 0 or combo.locked() or twin.playing >= 0 or twin.locked():
+		combo.reset()
+		twin.reset()
+		_seg = ""
+		if trail != null:
+			trail.emitting = false
+		if trail_b != null:
+			trail_b.emitting = false
+
+
+## 吹き飛んでいるか・寝ているか・起き上がっている最中か（テスト用）
+func knocked() -> bool:
+	return _knocked
+
+
+func lying() -> bool:
+	return _lying
+
+
+func getting_up() -> bool:
+	return _getup_t >= 0.0
+
+
+## 吹き飛び・寝ている・起き上がりを進める。体が倒れているか（_fallen）は先に決めておく
+func _update_reaction(delta: float) -> void:
+	_knock_t += delta
+	if _knocked and ((_knock_t >= KNOCK_MIN_SEC and (_air < 0.3 or _lying)) or _knock_t >= KNOCK_MAX_SEC):
+		_knocked = false
+	var want: float = 1.0 if _knocked else 0.0
+	_knock = lerpf(_knock, want, 1.0 - exp(-(KNOCK_IN_RATE if want > _knock else KNOCK_OUT_RATE) * delta)) if delta > 0.0 else want
+	if _lying:
+		_down_time += delta
+		_getup_t = -1.0
+	else:
+		if _down_time >= GETUP_MIN_DOWN:
+			# 寝ていたのが起きた（ルールの起き上がりで、体がまっすぐに戻った）：手をついて起き上がる
+			_getup_t = 0.0
+			_getup_from = Pose.mix(_cur, MechMoves.down(), _down)
+			_land_t = 99.0
+		_down_time = 0.0
+	_down = lerpf(_down, 1.0 if _lying else 0.0, 1.0 - exp(-DOWN_RATE * delta)) if not _lying or delta > 0.0 else 1.0
+	if _getup_t >= 0.0:
+		_getup_t += delta
+		_down = 0.0
+		if _getup_t >= GETUP_SEC:
+			_getup_t = -1.0
+	_react = maxf(maxf(_knock, _down), 1.0 if _getup_t >= 0.0 else 0.0)
+
+
+## 吹き飛び・寝ている・起き上がりの姿勢を、ふだんの姿勢 p に重ねる
+func _reaction_pose(p: Pose) -> Pose:
+	if _getup_t >= 0.0:
+		return MechMoves.get_up(clampf(_getup_t / GETUP_SEC, 0.0, 1.0), _getup_from)
+	var out: Pose = p
+	if _down > 0.001:
+		out = Pose.mix(out, MechMoves.down(), _down)
+	if _knock > 0.001:
+		var local: Vector3 = global_transform.basis.orthonormalized().inverse() * _knock_dir
+		var b: Pose = MechMoves.blown(0.5 - 0.5 * local.z).copy()
+		# 横から打たれたら胴をひねる。宙で手足をばたつかせる
+		b.yaw += -local.x * KNOCK_TWIST_DEG
+		b.larm += Vector3(sin(_time * FLAIL_RATE), 0.0, cos(_time * FLAIL_RATE * 1.3)) * FLAIL_DEG
+		b.hand.y += sin(_time * FLAIL_RATE * 0.9 + 1.0) * 0.05
+		b.lfoot.y += FLAIL_FOOT * sin(_time * FLAIL_RATE * 0.8)
+		b.rfoot.y += FLAIL_FOOT * sin(_time * FLAIL_RATE * 0.8 + 2.0)
+		b.root = 0.0
+		out = Pose.mix(out, b, _knock)
+	return out
 
 
 func _process(delta: float) -> void:
@@ -572,9 +719,12 @@ func _process(delta: float) -> void:
 	twin.hits.clear()
 	var loco: Pose = _locomotion_pose(delta)
 	var upper: Pose = _upper_pose(loco, delta)
-	_place(delta, upper.root)
+	_lying = _is_lying()
+	_update_reaction(delta)
+	var shown: Pose = _reaction_pose(upper)
+	_place(delta, shown.root)
 	_gait(delta)
-	_apply(upper)
+	_apply(shown)
 	_place_half_b()
 	_update_spin_fx(delta)
 	if trail != null:
@@ -702,6 +852,14 @@ func _upper_pose(loco: Pose, delta: float) -> Pose:
 	return _cur
 
 
+## 体が倒れて地面の近くに寝ているか
+func _is_lying() -> bool:
+	var xf: Transform3D = follow.global_transform if is_instance_valid(follow) else body.global_transform
+	if xf.basis.y.normalized().dot(Vector3.UP) >= FALL_DOT:
+		return false
+	return _ground_hit and xf.origin.y - _ground_y < body.size.length() * DOWN_NEAR
+
+
 ## 体の位置と向きから、見た目の置き場所を決める。立っているときは真上を向けて足を地面に置く。spin_deg は回転切りで体ごと回す角度
 func _place(delta: float, spin_deg: float) -> void:
 	var xf: Transform3D = follow.global_transform if is_instance_valid(follow) else body.global_transform
@@ -740,6 +898,29 @@ func _place(delta: float, spin_deg: float) -> void:
 	var b := Basis(up.cross(fwd), up, fwd)
 	if spin_deg != 0.0:
 		b = Basis(up, deg_to_rad(spin_deg)) * b
+	if _lying:
+		# 仰向けに寝かせる：頭は体の上が傾いた向き（真下を向いていれば鼻先の向き）、胸は真上。腰を体の中心の下に置く
+		var h := Vector3(body_up.x, 0.0, body_up.z)
+		if h.length_squared() < 0.04:
+			h = Vector3(xf.basis.x.x, 0.0, xf.basis.x.z)
+		h = h.normalized() if h.length_squared() > 1e-6 else Vector3.FORWARD
+		b = Basis(h.cross(Vector3.UP), h, Vector3.UP)
+		var gy: float = _ground_y if _ground_hit else xf.origin.y - body.size.y * 0.5
+		pos = Vector3(xf.origin.x, gy + LIE_BACK, xf.origin.z) - h * LIE_HIP
+		_down_basis = b
+		_down_pos = pos
+	# 吹き飛び：体の中心のまわりに、胸から飛ぶ向きへ傾ける
+	if _knock > 0.001 and _knock_dir != Vector3.ZERO:
+		var axis: Vector3 = Vector3.UP.cross(_knock_dir)
+		if axis.length_squared() > 1e-6:
+			var r := Basis(axis.normalized(), deg_to_rad(KNOCK_TILT_DEG * _knock))
+			b = r * b
+			pos = xf.origin + r * (pos - xf.origin)
+	# 起き上がり：寝ていた向きから、足元を支点にまっすぐへ起こす
+	if _getup_t >= 0.0:
+		var k: float = smoothstep(GETUP_ROT.x, GETUP_ROT.y, _getup_t / GETUP_SEC)
+		b = Basis(_down_basis.get_rotation_quaternion().slerp(b.get_rotation_quaternion(), k))
+		pos = _down_pos.lerp(pos, k)
 	global_transform = Transform3D(b, pos)
 
 
@@ -783,7 +964,7 @@ func _apply(p: Pose) -> void:
 	var v: Vector3 = body.linear_velocity
 	var flat: float = Vector2(v.x, v.z).length()
 	var ground: float = 1.0 - _air
-	var a: float = _amp
+	var a: float = _amp * (1.0 - _react)
 	var fl: Vector2 = _foot_cycle(_phase)
 	var fr: Vector2 = _foot_cycle(_phase + PI)
 	var swing: float = (fl.x - fr.x) / maxf(2.0 * _stride, 0.01)  # 左足が前で +1
@@ -794,7 +975,7 @@ func _apply(p: Pose) -> void:
 		breathe = sin(_time * 7.0) * 4.5  # 力尽きて、大きく肩で息をする
 	elif berserk.raging():
 		breathe += sin(_time * 13.0) * 1.5  # 荒い息
-	var lean: float = p.lean + (minf(LEAN_MAX, flat * LEAN_PER_SPEED) + _acc_lean) * ground + BOOST_LEAN * _boost
+	var lean: float = p.lean + ((minf(LEAN_MAX, flat * LEAN_PER_SPEED) + _acc_lean) * ground + BOOST_LEAN * _boost) * (1.0 - _react)
 	# 腰：沈み（構え・攻撃・歩きの上下・着地）と前後
 	var land: float = 0.0
 	if _land_t < LAND_SEC:
@@ -802,7 +983,7 @@ func _apply(p: Pose) -> void:
 		land = _land_drop * (lk / 0.2 if lk < 0.2 else (1.0 - smoothstep(0.2, 1.0, lk)))
 	var foot_low: float = maxf(0.0, -minf(_foot_adj[0], _foot_adj[1]))
 	var bob: float = lerpf(BOB, RUN_BOB, _run) * a * (0.5 + 0.5 * cos(2.0 * _phase)) / MODEL_SCALE
-	var hip: Vector3 = Vector3(p.hip.x, p.hip.y * lerpf(1.0, 0.6, a), p.hip.z * (1.0 - a)) * ground
+	var hip: Vector3 = Vector3(p.hip.x, p.hip.y * lerpf(1.0, 0.6, a), p.hip.z * (1.0 - a)) * maxf(ground, _react)
 	hip.y -= bob + land / MODEL_SCALE + foot_low
 	var pelvis: int = _bones.get("pelvis", -1)
 	if pelvis >= 0:
@@ -832,7 +1013,7 @@ func _apply(p: Pose) -> void:
 		rp.hand.y += RUN_HAND_SWING * 0.3 * absf(swing) * _run * a * (1.0 - _boost)
 	_right_arm(rp)
 	_left_grip(p.lgrip * (1.0 - berserk.split()))
-	_legs(p, fl, fr, ground)
+	_legs(p, fl, fr, ground, a)
 	# 翼：ブースト中は広げる
 	# 暴走中は、獣が毛を逆立てるように大きく広げて持ち上げる
 	var heat: float = berserk.heat()
@@ -1146,9 +1327,9 @@ func heat_shown() -> float:
 
 
 ## 脚：足首を、立ちの位置＋構えや踏み込みの位置＋歩きの動き＋地面の高さ合わせ の所へ置く。空中では膝を抱える
-func _legs(p: Pose, fl: Vector2, fr: Vector2, ground: float) -> void:
-	var a: float = _amp
+func _legs(p: Pose, fl: Vector2, fr: Vector2, ground: float, a: float) -> void:
 	var hold: float = 1.0 - a  # 止まっているほど、構えや攻撃の足の位置を使う
+	var air: float = _air * (1.0 - _react)  # 吹き飛び・寝ている・起き上がりの間は、空中の足ではなく姿勢の足を使う
 	var width: float = lerpf(FOOT_STANCE.x, lerpf(FOOT_WALK_X, FOOT_RUN_X, _run), a)
 	for k: int in 2:
 		var side: float = 1.0 if k == 0 else -1.0
@@ -1162,11 +1343,11 @@ func _legs(p: Pose, fl: Vector2, fr: Vector2, ground: float) -> void:
 		var cyc: Vector2 = fl if k == 0 else fr
 		var t := Vector3(side * width, FOOT_STANCE.y, FOOT_STANCE.z) + pose_off * hold + Vector3(0.0, cyc.y, cyc.x) * a
 		var air_off: Vector3 = (AIR_FOOT_L if k == 0 else AIR_FOOT_R).lerp(DASH_FOOT_L if k == 0 else DASH_FOOT_R, _boost)
-		t = t.lerp(Vector3(side * FOOT_STANCE.x, FOOT_STANCE.y, FOOT_STANCE.z) + air_off, _air)
+		t = t.lerp(Vector3(side * FOOT_STANCE.x, FOOT_STANCE.y, FOOT_STANCE.z) + air_off, air)
 		t.y += _foot_adj[k] * ground
 		var shin_g: Basis = _two_bone(thigh, shin, foot, t, Vector3(side * 0.25, 0.0, 1.0))
 		# 足の裏は地面と平らに。上げている間はつま先を少し下げる
-		var toe: float = deg_to_rad(-25.0 * (cyc.y / maxf(_lift, 1e-3)) * a - 30.0 * _air)
+		var toe: float = deg_to_rad(-25.0 * (cyc.y / maxf(_lift, 1e-3)) * a - 30.0 * air)
 		var foot_g: Basis = Basis(Vector3.RIGHT, -toe) * skeleton.get_bone_global_rest(foot).basis.orthonormalized()
 		skeleton.set_bone_pose_rotation(foot, (shin_g.inverse() * foot_g).get_rotation_quaternion())
 

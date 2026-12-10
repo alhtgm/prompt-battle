@@ -1,10 +1,12 @@
 # 3D試走場の EXモード（Shift+1 で見た目を人型メカに替える）のテスト。
 # 人型メカが読めて体に付いていくこと、元の見た目が隠れること、剣 PHOTON EDGE を右手に持つこと、歩くと骨が動き数値が壊れないこと、
 # 背中の羽根（ビット）が飛び立ってビームを撃ち、翼に戻ることを確かめる。
+# 打たれて吹き飛ぶと傾いて手足が流れ、倒れたら寝て、起こされたら手をついて起き上がることも確かめる。
 # 暴走モード（4→5→4→5）で剣が双剣に割れて左手に移り、赤く光り、操縦を奪って相手へ突撃し、オーバーヒートで剣を戻して止まることも確かめる。
 extends "res://tests/support/test_case.gd"
 
 const Mech3DView := preload("res://view/arena3d/mech3d_view.gd")
+const BattleWorld := preload("res://battle3d/battle_world.gd")
 
 
 func test_ex_mode_swaps_to_mech_and_walks() -> void:
@@ -388,4 +390,75 @@ func test_plunge_attack_from_the_air() -> void:
 	for k: int in 40:
 		await tree.physics_frame
 	check(mech.plunge_state == 0 and not mech.locked(), "払いきったら元に戻る")
+	sandbox.queue_free()
+
+
+## 吹き飛ばされると、飛ぶ向きへ傾いて手足を取り残し、倒れたら寝て、ルールで起こされたら手をついて起き上がる
+func test_mech_is_blown_back_and_gets_up() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var sandbox: Node3D = (load("res://view/arena3d/sandbox_3d.tscn") as PackedScene).instantiate()
+	tree.root.add_child(sandbox)
+	sandbox._set_ex(0, true)
+	# 手で運転していると機敏な操作が横の速さを決めてしまうので、CPU（頭脳なし）にしてどちらも動かさない
+	sandbox._watch = true
+	sandbox._apply_pilots()
+	sandbox.world.set_brain(0, null)
+	sandbox.world.set_brain(1, null)
+	var mech = sandbox.mech_views[0]
+	if mech == null or not mech.uses_model:
+		check(false, "人型メカのモデルが読める")
+		sandbox.queue_free()
+		return
+	for k: int in 40:
+		await tree.physics_frame
+	var r = sandbox.world.robots[0]
+	check(not mech.knocked() and not mech.lying() and not mech.getting_up(), "ふだんは吹き飛び・寝ている・起き上がりのどれでもない")
+	var chest: int = mech.skeleton.find_bone("chest")
+	var before: Quaternion = mech.skeleton.get_bone_pose_rotation(chest)
+	# 機体の後ろへ強く打ち上げる（ルールの側の吹き飛ばしと同じく、速さを書き換える）
+	var back: Vector3 = -r.global_transform.basis.x
+	r.linear_velocity += back * 9.0 + Vector3.UP * 5.0
+	var tilt_max: float = 0.0
+	var chest_max: float = 0.0
+	var ok: bool = true
+	for k: int in 20:
+		await tree.physics_frame
+		await tree.process_frame
+		tilt_max = maxf(tilt_max, rad_to_deg(mech.global_transform.basis.y.normalized().angle_to(Vector3.UP)))
+		chest_max = maxf(chest_max, rad_to_deg(before.angle_to(mech.skeleton.get_bone_pose_rotation(chest))))
+		for i: int in mech.bone_count():
+			var q: Quaternion = mech.skeleton.get_bone_pose_rotation(i)
+			if not (is_finite(q.x) and is_finite(q.y) and is_finite(q.z) and is_finite(q.w)):
+				ok = false
+	check(mech.knocked(), "急に打たれて飛ぶと、吹き飛んでいる")
+	check(tilt_max > 20.0, "胸から飛ぶ向きへ傾く（最大 %.0f°）" % tilt_max)
+	check(chest_max > 10.0, "胴がのけぞる（胸の骨が最大 %.0f° 回る。背骨と分けて曲げる）" % chest_max)
+	check(ok, "吹き飛んでいる間も骨の回転が NaN にならない")
+	var landed: bool = false
+	for k: int in 180:
+		await tree.physics_frame
+		if not mech.knocked():
+			landed = true
+			break
+	check(landed, "着地すると吹き飛びが終わる")
+	# 仰向けにひっくり返す → 寝る → ルールの起き上がりで体がまっすぐに戻る → 手をついて起き上がる
+	var p: Vector3 = r.global_position
+	BattleWorld._teleport(r, Transform3D(Basis(r.global_transform.basis.z, deg_to_rad(150.0)) * Basis(Vector3.UP, 0.3), p + Vector3.UP * 1.0))
+	var lay: bool = false
+	var rose: bool = false
+	var stood: bool = false
+	for k: int in 420:
+		await tree.physics_frame
+		await tree.process_frame
+		lay = lay or mech.lying()
+		if lay and mech.getting_up():
+			rose = true
+		if rose and not mech.getting_up():
+			stood = true
+			break
+	check(lay, "ひっくり返ると寝る")
+	check(rose, "ルールで起こされたら、起き上がりの動きをする")
+	check(stood, "起き上がりの動きが終わる")
+	check(mech.global_transform.basis.y.normalized().dot(Vector3.UP) > 0.95, "起き上がったらまっすぐ立つ")
+	sandbox._set_ex(0, false)
 	sandbox.queue_free()

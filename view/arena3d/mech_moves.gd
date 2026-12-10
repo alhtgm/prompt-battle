@@ -2,6 +2,7 @@
 # 「右手の位置・剣の向き・胴のひねり・腰と足の位置」で書き、時刻で混ぜて取り出す。骨への当てはめは mech3d_view.gd がする。
 # 座標はメカのモデルの座標（前 +z、上 +y、機体の左 +x、倍率をかける前の m）。右手と剣の向きは胸の座標（胸と一緒に回る）。
 # 暴走モードの姿勢（獣のような前のめりの構えと走り・咆哮・オーバーヒート）と、双剣の5連撃もここに書く。双剣のときは左手も剣を持つ（twin = 1）。
+# 吹き飛ばされた姿勢（後ろへ・前へ）、倒れて寝ている姿勢、手をついて起き上がる動きもここに書く。
 extends RefCounted
 
 const MechCombo := preload("res://view/arena3d/mech_combo.gd")
@@ -184,6 +185,36 @@ const OVERHEAT_KEYS: Array = [
 	[1.0, EASE_SMOOTH, {"hip": Vector3(0.0, -0.42, 0.05), "lean": 40.0, "yaw": 6.0, "lfoot": Vector3(0.06, 0.0, -0.1), "rfoot": Vector3(-0.04, 0.0, 0.14),
 		"hand": Vector3(0.12, -0.55, 0.3), "tip": Vector3(0.08, -0.9, 0.42), "edge": Vector3(0.0, 0.42, 0.9), "elbow": Vector3(-1.0, -0.4, -0.2),
 		"larm": Vector3(8.0, -2.0, 12.0), "twin": 0.0}],
+]
+
+## 吹き飛ばされたとき（前から打たれて後ろへ飛ぶ）：胸から先に飛んでのけぞり、手足と剣は打たれた側（前）へ取り残される
+const BLOWN_BACK: Dictionary = {
+	"hip": Vector3(0.0, -0.06, -0.08), "lfoot": Vector3(0.06, 0.34, 0.42), "rfoot": Vector3(-0.04, 0.16, 0.3),
+	"yaw": 0.0, "lean": -30.0, "hand": Vector3(0.3, 0.1, 0.5), "tip": Vector3(0.1, 0.75, 0.65), "edge": Vector3(0.0, 0.65, -0.75),
+	"elbow": Vector3(-1.0, -0.2, 0.0), "larm": Vector3(70.0, -35.0, 25.0), "lgrip": 0.0,
+}
+## 後ろから打たれて前へ飛ぶ：体を丸めて前へのめり、手足と剣は後ろへ流れる
+const BLOWN_FRONT: Dictionary = {
+	"hip": Vector3(0.0, -0.1, 0.08), "lfoot": Vector3(0.06, 0.3, -0.4), "rfoot": Vector3(-0.04, 0.42, -0.25),
+	"yaw": 0.0, "lean": 32.0, "hand": Vector3(0.1, -0.15, -0.35), "tip": Vector3(0.2, -0.3, -0.93), "edge": Vector3(0.0, 1.0, -0.3),
+	"elbow": Vector3(-1.0, 0.3, 0.2), "larm": Vector3(-55.0, -30.0, 20.0), "lgrip": 0.0,
+}
+## 倒れて寝ている：力が抜けて、手足と剣を投げ出す
+const DOWN: Dictionary = {
+	"hip": Vector3(0.0, -0.2, 0.0), "lfoot": Vector3(0.12, 0.18, 0.22), "rfoot": Vector3(-0.1, 0.05, -0.06),
+	"yaw": 6.0, "lean": 8.0, "hand": Vector3(0.55, -0.15, 0.15), "tip": Vector3(0.6, -0.2, 0.77), "edge": Vector3(0.0, 1.0, 0.0),
+	"elbow": Vector3(-1.0, -0.6, 0.0), "larm": Vector3(15.0, -60.0, 25.0), "lgrip": 0.0,
+}
+## 起き上がり：寝ている → 左手と剣を地面について上体を起こし、片膝立ちになる → 腰を落としたまま立ち上がる → 構える。進み u（0〜1）
+const GETUP_KEYS: Array = [
+	[0.0, EASE_SMOOTH, {}],
+	[0.32, EASE_OUT, {"hip": Vector3(0.0, -0.5, -0.05), "lean": 40.0, "yaw": 0.0, "lfoot": Vector3(0.04, 0.0, 0.3), "rfoot": Vector3(-0.04, 0.12, -0.3),
+		"hand": Vector3(0.35, -0.6, 0.35), "tip": Vector3(0.1, -0.95, 0.3), "edge": Vector3(0.0, 0.3, 0.95), "elbow": Vector3(-1.0, 0.0, -0.3),
+		"larm": Vector3(55.0, -15.0, 10.0), "lgrip": 0.0}],
+	[0.62, EASE_SMOOTH, {"hip": Vector3(0.0, -0.32, 0.0), "lean": 22.0, "yaw": 4.0, "lfoot": Vector3(0.02, 0.0, 0.12), "rfoot": Vector3(-0.02, 0.0, -0.1),
+		"hand": Vector3(0.38, -0.3, 0.35), "tip": Vector3(-0.3, -0.9, 0.3), "edge": Vector3(-0.9, 0.4, 0.0), "elbow": Vector3(-1.0, -0.6, -0.2),
+		"larm": Vector3(30.0, -20.0, 50.0), "lgrip": 0.0}],
+	[1.0, EASE_SMOOTH, STANCE],
 ]
 
 ## 双剣の技（右手で振る形で書き、左手の技はこれを左右反転して使う）
@@ -398,6 +429,21 @@ static func roar(u: float, from: Pose) -> Pose:
 
 static func overheat(u: float, from: Pose) -> Pose:
 	return _sample_keys(OVERHEAT_KEYS, "heat", false, u, from)
+
+
+## 吹き飛ばされた姿勢。back は後ろへ飛ばされている度合い（0：前へ飛ぶ → 1：後ろへ飛ぶ）
+static func blown(back: float) -> Pose:
+	return Pose.mix(_pose_of("blown_front", BLOWN_FRONT), _pose_of("blown_back", BLOWN_BACK), clampf(back, 0.0, 1.0))
+
+
+## 倒れて寝ている姿勢
+static func down() -> Pose:
+	return _pose_of("down", DOWN)
+
+
+## 起き上がりの姿勢（進み u）。from は起き上がり始めたときの姿勢
+static func get_up(u: float, from: Pose) -> Pose:
+	return _sample_keys(GETUP_KEYS, "getup", false, u, from)
 
 
 ## 暴走の構え・走り
