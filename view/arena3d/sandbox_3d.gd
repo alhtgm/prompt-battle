@@ -132,6 +132,8 @@ const TWIN_HIT_SHAKE: Array[float] = [0.14, 0.14, 0.16, 0.16, 0.5]
 const RAGE_ATTACK_RANGE: float = 4.6
 var world: BattleWorld
 var robot_views: Array[Robot3DView] = []
+## 武器の弾・爆発・発射の見た目（撃っているかを機体の見た目へ渡す）
+var _fx: Weapon3DFxView
 ## 運転している機体の見た目（カメラが追う）
 var robot_view: Robot3DView
 ## EXモードの人型メカの見た目（機体ごと。初めて EX にしたときに作る）
@@ -192,9 +194,10 @@ func _ready() -> void:
 	for i: int in world.robots.size():
 		if _ex[i]:
 			_set_ex(i, true)
-	var fx := Weapon3DFxView.new()
-	add_child(fx)
-	fx.setup(world)
+	_fx = Weapon3DFxView.new()
+	add_child(_fx)
+	_fx.setup(world)
+	_fx.robot_views = robot_views
 
 	input = ManualInput.new()
 	add_child(input)
@@ -301,6 +304,7 @@ func _process(delta: float) -> void:
 	for i: int in robot_views.size():
 		robot_views[i].boosting = world.skills.boosting(i)
 		robot_views[i].spinning = world.weapons.grinding[i]
+		robot_views[i].firing = _fx.firing(i)
 		if mech_views[i] != null:
 			var dash: bool = i == input.robot_index and input.agile and input.agile_drive != null and input.agile_drive.dashing
 			mech_views[i].boosting = robot_views[i].boosting or dash or mech_views[i].plunging()

@@ -30,11 +30,35 @@ const IMPACT_SEC: float = 0.18
 const IMPACT_SIZE: float = 1.4
 const IMPACT_SPARKS: int = 40
 ## 機関銃：曳光弾の長さと太さ、銃口の光の秒数と大きさ、着弾の火花の数
-const TRACER_LEN: float = 1.4
-const TRACER_WIDTH: float = 0.07
-const MUZZLE_SEC: float = 0.06
-const MUZZLE_SIZE: float = 0.55
+const TRACER_LEN: float = 1.6
+const TRACER_WIDTH: float = 0.05
+## 曳光弾の外側のにじみ（太さと明るさ）
+const TRACER_GLOW_WIDTH: float = 0.16
+const TRACER_GLOW_COLOR := Color(1.4, 0.7, 0.2, 0.5)
+## 弾の見た目を、見た目の銃口から撃った弾の通り道へ寄せ終えるまでの秒数（試合の弾は機体の前から出る）
+const TRACER_CONVERGE_SEC: float = 0.12
+## 機関銃の発射（ゲームの作り方にならって重ねる）：銃口の光の円錐（長さの幅 m）、星形の閃光（大きさの幅 m）、
+## 秒数、照らす光、まれに出る火花の割合、煙、薬莢の速さ（m/s）と落ちるまでの秒数
+const MUZZLE_SEC: float = 0.05
+const MUZZLE_CONE := Vector2(0.35, 0.65)
+const MUZZLE_CONE_RADIUS: float = 0.09
+const MUZZLE_SIZE := Vector2(0.45, 0.75)
+const MUZZLE_LIGHT: float = 0.8
+const MUZZLE_SPARK_CHANCE: float = 0.3
+const MUZZLE_SMOKE := Vector2(0.25, 0.55)
+const CASING_SPEED := Vector2(2.0, 3.5)
+const CASING_SEC: float = 0.9
+const CASING_COLOR := Color(0.85, 0.6, 0.2)
+## 撃っていると見なす、最後に撃ってからの秒数（ガトリングの銃身を回す）
+const FIRE_HOLD_SEC: float = 0.3
+## 着弾：機体（金属）は白い閃光・速い火花・遅れて舞う遅い火花・金属片。床や壁は土煙・土の破片・まれに跳ね返りの火花・弾の跡
 const BULLET_SPARKS: int = 10
+const SLOW_SPARKS: int = 6
+const RICOCHET_CHANCE: float = 0.35
+const DIRT_COLOR := Color(0.55, 0.48, 0.38)
+const MARK_SIZE: float = 0.16
+const MARK_SEC: float = 5.0
+const MARK_MAX: int = 48
 ## 衝撃波・EMP の輪と球が広がる秒数
 const SHOCK_SEC: float = 0.5
 const EMP_SEC: float = 0.55
@@ -67,6 +91,14 @@ var _log_read: int = 0
 static var _spark_mesh: Mesh
 ## 人型メカと同じエフェクトの部品箱（空気のゆがみ・石・火花）
 var kit: VfxKit
+## 機体の見た目（Robot3DView。見た目の銃口と薬莢の出口を聞く）。なければ試合の弾の位置から出す
+var robot_views: Array = []
+## 機体ごとの、最後に撃った時刻（試合の時間）
+var _last_shot: Array[float] = [-100.0, -100.0]
+## 曳光弾の見た目のずれ（弾の ID → {"off": 見た目の銃口との差, "age": 経った秒数}）
+var _tracer_off: Dictionary = {}
+## 床や壁に残る弾の跡（古いものから消す）
+var _marks: Array[Dictionary] = []
 ## EMP の稲妻：{"node", "t", "sec", "pos", "reach", "seed", "redraw"}
 var _bolts: Array[Dictionary] = []
 
@@ -86,7 +118,8 @@ func _process(delta: float) -> void:
 		var e: Dictionary = world.log[_log_read]
 		_log_read += 1
 		_on_event(e)
-	_update_rockets()
+	_update_rockets(delta)
+	_update_marks(delta)
 	for k: int in range(_flashes.size() - 1, -1, -1):
 		var fl: Dictionary = _flashes[k]
 		fl["t"] = float(fl["t"]) + delta
@@ -121,6 +154,8 @@ func _process(delta: float) -> void:
 				node.scale = Vector3.ONE * lerpf(SHOCK_DUST_SIZE.x, SHOCK_DUST_SIZE.y, sqrt(u))
 				var pm := (node as MeshInstance3D).material_override as StandardMaterial3D
 				pm.albedo_color.a = DUST_COLOR.a * minf(1.0, u * 10.0) * (1.0 - u)
+			"fade":
+				_fade(node, 1.0 - u)
 			"crack":
 				# 地割れ：一気に走り、しばらく残って薄れる
 				node.scale = Vector3(clampf(u * 8.0, 0.001, 1.0), 1.0, 1.0)
@@ -151,12 +186,12 @@ func _on_event(e: Dictionary) -> void:
 			_light(e["pos"], SPARK_COLOR, 0.2, 1.0)
 		"shot":
 			if str(e.get("kind", "rocket")) == "mg" and e.has("pos"):
-				_flash(e["pos"], MUZZLE_COLOR, MUZZLE_SEC, MUZZLE_SIZE)
+				var who: int = int(e["robot"])
+				if who >= 0 and who < _last_shot.size():
+					_last_shot[who] = float(e["t"])
+				_muzzle_fx(e)
 		"bullet_hit":
-			var dir: Vector3 = e.get("dir", Vector3.FORWARD)
-			_sparks(e["pos"], -dir + Vector3.UP * 0.5, BULLET_SPARKS, 50.0, 3.0, 8.0)
-			if bool(e.get("direct", false)):
-				_flash(e["pos"], IMPACT_COLOR, 0.08, 0.6)
+			_bullet_impact(e)
 		"skill":
 			match str(e["behavior"]):
 				"shockwave":
@@ -168,7 +203,7 @@ func _on_event(e: Dictionary) -> void:
 # ---- 飛んでいる弾 ----
 
 ## 飛んでいる弾の数だけ見た目を置き、なくなったものは消す
-func _update_rockets() -> void:
+func _update_rockets(delta: float) -> void:
 	var alive: Dictionary = {}
 	for r in world.weapons.rockets:
 		alive[r.id] = true
@@ -177,13 +212,22 @@ func _update_rockets() -> void:
 			node = _make_tracer() if r.kind == "mg" else _make_rocket()
 			add_child(node)
 			_rocket_views[r.id] = node
-		node.global_position = r.pos
+			var mz: Variant = _visual_muzzle(r.owner, r.kind)
+			if mz != null:
+				_tracer_off[r.id] = {"off": (mz as Vector3) - r.pos, "age": 0.0}
+		var shown: Vector3 = r.pos
+		if _tracer_off.has(r.id):
+			var to: Dictionary = _tracer_off[r.id]
+			to["age"] = float(to["age"]) + delta
+			shown += (to["off"] as Vector3) * maxf(0.0, 1.0 - float(to["age"]) / TRACER_CONVERGE_SEC)
+		node.global_position = shown
 		if r.vel.length_squared() > 1e-4:
 			node.look_at(r.pos + r.vel, Vector3.UP if absf(r.vel.normalized().y) < 0.99 else Vector3.RIGHT)
 	for id: Variant in _rocket_views.keys():
 		if not alive.has(id):
 			(_rocket_views[id] as Node3D).queue_free()
 			_rocket_views.erase(id)
+			_tracer_off.erase(id)
 
 
 func _make_rocket() -> Node3D:
@@ -208,16 +252,173 @@ func _make_rocket() -> Node3D:
 
 
 ## 機関銃の弾：進む向き（-z）に細長く光る棒。先が明るく、後ろへ尾を引く
+## 曳光弾：白く熱い芯と、その周りの橙のにじみ（後ろへ伸びる）
 func _make_tracer() -> Node3D:
 	var root := Node3D.new()
-	var mi := MeshInstance3D.new()
-	var box := BoxMesh.new()
-	box.size = Vector3(TRACER_WIDTH, TRACER_WIDTH, TRACER_LEN)
-	mi.mesh = box
-	mi.position = Vector3(0, 0, TRACER_LEN * 0.5)
-	mi.material_override = _glow(TRACER_COLOR)
-	root.add_child(mi)
+	for layer: Array in [[TRACER_WIDTH, TRACER_COLOR, 1.0], [TRACER_GLOW_WIDTH, TRACER_GLOW_COLOR, 0.8]]:
+		var mi := MeshInstance3D.new()
+		var cap := CapsuleMesh.new()
+		cap.radius = float(layer[0]) * 0.5
+		cap.height = TRACER_LEN * float(layer[2])
+		cap.radial_segments = 8
+		cap.rings = 2
+		mi.mesh = cap
+		mi.rotation = Vector3(PI * 0.5, 0, 0)  # カプセルの長い向きを、進む向きの逆（+z、後ろ）へ
+		mi.position = Vector3(0, 0, TRACER_LEN * float(layer[2]) * 0.5)
+		mi.material_override = _glow(layer[1])
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(mi)
 	return root
+
+
+## 見た目の銃口（世界の位置）。kind は "mg" か "rocket"。見た目がなければ null
+func _visual_muzzle(robot: int, kind: String) -> Variant:
+	if robot < 0 or robot >= robot_views.size() or robot_views[robot] == null or not is_instance_valid(robot_views[robot]):
+		return null
+	return robot_views[robot].muzzle_global("weapon_" + kind)
+
+
+## 機体 i が今撃っているか（最後に撃ってから FIRE_HOLD_SEC 秒以内）
+func firing(i: int) -> bool:
+	return i >= 0 and i < _last_shot.size() and world != null and world.time - _last_shot[i] < FIRE_HOLD_SEC
+
+
+# ---- 機関銃の発射と着弾 ----
+
+## 発射：銃口から前へ伸びる光の円錐（毎回長さと向きの回りを変える）、星形の閃光、照らす光、閃光の後ろの煙、まれに火花、
+## 横の出口から飛び出す薬莢
+func _muzzle_fx(e: Dictionary) -> void:
+	var id: float = float(e.get("id", 0))
+	var dir: Vector3 = (e.get("dir", Vector3.FORWARD) as Vector3).normalized()
+	var mz: Variant = _visual_muzzle(int(e["robot"]), "mg")
+	var at: Vector3 = mz if mz != null else e["pos"]
+	var cone := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	var length: float = lerpf(MUZZLE_CONE.x, MUZZLE_CONE.y, 0.5 + 0.5 * _hash(id, 1.0))
+	cm.top_radius = 0.0
+	cm.bottom_radius = MUZZLE_CONE_RADIUS * (0.8 + 0.4 * absf(_hash(id, 2.0)))
+	cm.height = length
+	cm.radial_segments = 5  # 角のある円錐にして、炎の筋に見せる
+	cone.mesh = cm
+	cone.material_override = _glow(MUZZLE_COLOR)
+	cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(cone)
+	var up: Vector3 = Vector3.UP if absf(dir.y) < 0.95 else Vector3.RIGHT
+	var basis := Basis.looking_at(dir, up) * Basis(Vector3.RIGHT, -PI * 0.5)  # 円柱の上（細い先）を前へ
+	basis = basis * Basis(Vector3.UP, _hash(id, 3.0) * PI)
+	cone.global_transform = Transform3D(basis, at + dir * length * 0.5)
+	_flashes.append({"node": cone, "t": 0.0, "sec": MUZZLE_SEC, "size": 1.0, "kind": "fade"})
+	var rays: float = 4.0 + float(int(absf(_hash(id, 4.0)) * 3.0))
+	kit.flash(at, lerpf(MUZZLE_SIZE.x, MUZZLE_SIZE.y, absf(_hash(id, 5.0))), Color(1.0, 0.75, 0.35), MUZZLE_SEC, rays, 0.35)
+	_light(at, MUZZLE_COLOR, MUZZLE_SEC * 1.5, MUZZLE_LIGHT)
+	kit.smoke(at + dir * 0.15, 1, MUZZLE_SMOKE, 0.9, Color(0.7, 0.68, 0.65))
+	if absf(_hash(id, 6.0)) < MUZZLE_SPARK_CHANCE:
+		kit.sparks(at, dir, 4, Vector2(8.0, 14.0), Color(1.0, 0.6, 0.2), 0.18, 25.0, 4.0, 0.02, 0.18)
+	var ej: Variant = robot_views[int(e["robot"])].eject_global("weapon_mg") if mz != null else null
+	if ej != null:
+		_casing(ej, dir)
+
+
+## 薬莢1つ：出口から横・上へ回りながら飛び出し、落ちる
+func _casing(at: Vector3, fwd: Vector3) -> void:
+	var p := CPUParticles3D.new()
+	p.one_shot = true
+	p.amount = 1
+	p.lifetime = CASING_SEC
+	p.explosiveness = 1.0
+	p.local_coords = false
+	var side: Vector3 = fwd.cross(Vector3.UP).normalized()
+	p.direction = (side + Vector3.UP * 0.9 - fwd * 0.3).normalized()
+	p.spread = 18.0
+	p.initial_velocity_min = CASING_SPEED.x
+	p.initial_velocity_max = CASING_SPEED.y
+	p.gravity = Vector3(0, -9.8, 0)
+	p.angular_velocity_min = 600.0
+	p.angular_velocity_max = 1100.0
+	p.particle_flag_rotate_y = true
+	var c := CylinderMesh.new()
+	c.top_radius = 0.014
+	c.bottom_radius = 0.014
+	c.height = 0.06
+	c.radial_segments = 6
+	var m := StandardMaterial3D.new()
+	m.albedo_color = CASING_COLOR
+	m.metallic = 1.0
+	m.roughness = 0.3
+	c.material = m
+	p.mesh = c
+	add_child(p)
+	p.global_position = at
+	p.emitting = true
+	_flashes.append({"node": p, "t": 0.0, "sec": CASING_SEC + 0.2, "size": 1.0, "kind": "free"})
+
+
+## 着弾：当たった物で変える。機体（金属）は白い閃光・速い火花・遅れて舞う遅い火花・金属片・照らす光。
+## 床や壁は土煙・土の破片・まれに跳ね返りの火花と、しばらく残る弾の跡
+func _bullet_impact(e: Dictionary) -> void:
+	var pos: Vector3 = e["pos"]
+	var dir: Vector3 = (e.get("dir", Vector3.FORWARD) as Vector3).normalized()
+	var id: float = float(e.get("id", 0))
+	var normal: Vector3 = _surface_normal(pos, dir)
+	var bounce: Vector3 = dir.bounce(normal) if normal.length_squared() > 0.5 else -dir
+	if bool(e.get("direct", false)):
+		kit.flash(pos, 0.45, Color(1.0, 0.95, 0.85), 0.05, 4.0, 0.2)
+		kit.sparks(pos, bounce + normal * 0.3, BULLET_SPARKS, Vector2(6.0, 14.0), Color(1.0, 0.55, 0.15), 0.25, 60.0, 12.0, 0.025, 0.22)
+		kit.sparks(pos, normal + Vector3.UP * 0.5, SLOW_SPARKS, Vector2(1.5, 4.0), Color(1.0, 0.45, 0.1), 0.7, 90.0, 9.0, 0.02, 0.1)
+		kit.debris(pos, bounce, 2, Vector2(3.0, 6.0))
+		_light(pos, SPARK_COLOR, 0.06, 0.6)
+		return
+	var n: Vector3 = normal if normal.length_squared() > 0.5 else Vector3.UP
+	kit.smoke(pos + n * 0.1, 2, Vector2(0.3, 0.7), 0.8, DIRT_COLOR)
+	kit.debris(pos, n, 3, Vector2(2.0, 5.0))
+	if absf(_hash(id, 7.0)) < RICOCHET_CHANCE:
+		kit.sparks(pos, bounce, 4, Vector2(6.0, 12.0), Color(1.0, 0.6, 0.2), 0.2, 30.0, 8.0, 0.02, 0.18)
+	_add_mark(pos, n, id)
+
+
+## 当たった面の外向き（弾の進む線の前後に光線を当てて調べる。見つからなければ 0）
+func _surface_normal(pos: Vector3, dir: Vector3) -> Vector3:
+	if not is_inside_tree():
+		return Vector3.ZERO
+	var q := PhysicsRayQueryParameters3D.create(pos - dir * 0.4, pos + dir * 0.4, 1 | 2)
+	var hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(q)
+	return hit["normal"] if not hit.is_empty() else Vector3.ZERO
+
+
+## 弾の跡：面に貼り付く暗い丸。MARK_SEC 秒で薄れて消え、MARK_MAX を超えたら古いものから消す
+func _add_mark(pos: Vector3, n: Vector3, id: float) -> void:
+	var mi := MeshInstance3D.new()
+	var q := QuadMesh.new()
+	q.size = Vector2.ONE * MARK_SIZE * (0.8 + 0.4 * absf(_hash(id, 8.0)))
+	mi.mesh = q
+	var m := StandardMaterial3D.new()
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.albedo_texture = _soft_dot()
+	m.albedo_color = Color(0.05, 0.04, 0.03, 0.85)
+	m.roughness = 1.0
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	var ref: Vector3 = Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT
+	var x: Vector3 = ref.cross(n).normalized()
+	mi.global_transform = Transform3D(Basis(x, n.cross(x), n), pos + n * 0.01)
+	_marks.append({"node": mi, "t": 0.0})
+	while _marks.size() > MARK_MAX:
+		(_marks[0]["node"] as Node3D).queue_free()
+		_marks.remove_at(0)
+
+
+func _update_marks(delta: float) -> void:
+	for k: int in range(_marks.size() - 1, -1, -1):
+		var mk: Dictionary = _marks[k]
+		mk["t"] = float(mk["t"]) + delta
+		var u: float = float(mk["t"]) / MARK_SEC
+		if u >= 1.0:
+			(mk["node"] as Node3D).queue_free()
+			_marks.remove_at(k)
+			continue
+		var m := (mk["node"] as MeshInstance3D).material_override as StandardMaterial3D
+		m.albedo_color.a = 0.85 * (1.0 - smoothstep(0.6, 1.0, u))
 
 
 # ---- 一瞬の見た目 ----

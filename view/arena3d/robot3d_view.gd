@@ -43,7 +43,7 @@ const WEAPON_LOOKS: Dictionary = {
 	"weapon_flamethrower": {"place": "front", "size": 0.5},
 	"weapon_lifter": {"place": "low", "size": 0.5},
 	"weapon_bumper": {"place": "low", "size": 1.05, "by_width": true},
-	"weapon_mg": {"place": "top", "size": 0.5},
+	"weapon_mg": {"place": "top", "size": 0.55, "spin_axis": Vector3.RIGHT, "spin_on": "fire"},
 	"weapon_rocket": {"place": "top", "size": 0.42},
 }
 const WEAPON_MODEL_DIR: String = "res://assets/models/chassis/"
@@ -65,6 +65,13 @@ const HEAT_DOWN: float = 0.35
 const HEAT_COLOR := Color(2.4, 0.75, 0.2)
 ## 丸ノコの刃が速く回るときの残像の円盤（濃さの最大）
 const BLUR_ALPHA: float = 0.45
+## ガトリングの銃身：撃っている間の回る速さ（ラジアン/秒）、回り始めの早さと、止まるまでの遅さ（1秒あたり）。
+## 撃ち続けると銃身が焼け（1秒で FIRE_HEAT_UP）、止めると冷める
+const FIRE_SPIN_SPEED: float = 40.0
+const FIRE_SPIN_UP: float = 6.0
+const FIRE_SPIN_DOWN: float = 1.1
+const FIRE_HEAT_UP: float = 0.22
+const FIRE_HEAT_DOWN: float = 0.18
 
 var body: RobotBody
 var legs: AntLegs
@@ -78,11 +85,13 @@ var _tips: Dictionary = {}
 ## ふだんは空回りし、spinning（削っている）の間は速く回って震え、刃が焼ける
 var _spin_parts: Array[Dictionary] = []
 var spinning: bool = false
-var _spin_rate: float = 0.0
+## 撃っている（ガトリングの銃身を回す）
+var firing: bool = false
 var _spin_clock: float = 0.0
-## 刃の焼け具合（0〜1）と、刃に重ねる焼けた色
+## 削る刃の焼け具合（0〜1。一番焼けている部品）
 var heat: float = 0.0
-var _heat_mat: StandardMaterial3D
+## 武器の ID ごとの、薬莢の出口（モデルの eject。この見た目から見た位置）
+var _ejects: Dictionary = {}
 ## 見た目の本体（爆発で部品をばらすもの）。人型でない機体は chassis、蟻型は胴体のモデル
 var look: Node3D
 ## 蟻型の前の武器の付け根（モデルの weapon_N。なければ空）
@@ -209,6 +218,7 @@ func set_weapons(ids: Array) -> void:
 	for c: Node in _weapon_marks.get_children():
 		c.queue_free()
 	_tips.clear()
+	_ejects.clear()
 	_spin_parts.clear()
 	var size: Vector3 = body.size
 	var fronts: Array = []
@@ -296,7 +306,10 @@ func _place_weapon(id: String, look: Dictionary, at: Vector3) -> void:
 	_tips[id] = at + model.position + tip * s
 	var spin: Node = model.find_child("spin", true, false)
 	if spin is Node3D:
-		_add_spin(spin as Node3D, look.get("spin_axis", Vector3.RIGHT))
+		_add_spin(spin as Node3D, look.get("spin_axis", Vector3.RIGHT), str(look.get("spin_on", "grind")))
+	var eject: Node = model.find_child("eject", true, false)
+	if eject is Node3D:
+		_ejects[id] = at + model.position + (eject as Node3D).position * s
 
 
 ## モデルがないときの仮の形を holder に組み、先の位置（holder から見た位置）を返す
@@ -331,12 +344,13 @@ func _fallback_weapon(id: String, holder: Node3D) -> Vector3:
 			mi.rotation = Vector3(0, 0, -PI * 0.5) if id != "weapon_saw" else Vector3(PI * 0.5, 0, 0)
 	mi.reparent(holder, false)
 	if WEAPON_LOOKS[id].has("spin_axis"):
-		_add_spin(mi, Vector3.UP)  # 仮の形は円柱を倒して置いているので、円柱の軸（上）で回す
+		_add_spin(mi, Vector3.UP, str(WEAPON_LOOKS[id].get("spin_on", "grind")))  # 仮の形は円柱を倒して置いているので、円柱の軸（上）で回す
 	return Vector3(l, 0, 0)
 
 
-## 回る部分を登録する。円盤の刃（丸ノコ）には、速く回るときの残像の円盤を重ねる。刃には焼けた色を重ねる
-func _add_spin(node: Node3D, axis: Vector3) -> void:
+## 回る部分を登録する。trigger は回すきっかけ（"grind"：削っている間、"fire"：撃っている間）。
+## 円盤の刃（丸ノコ）には、速く回るときの残像の円盤を重ねる。回る部分には焼けた色を重ねる
+func _add_spin(node: Node3D, axis: Vector3, trigger: String = "grind") -> void:
 	var blur: MeshInstance3D = null
 	if axis == Vector3.BACK and node is MeshInstance3D:
 		var box: AABB = (node as MeshInstance3D).get_aabb()
@@ -358,14 +372,15 @@ func _add_spin(node: Node3D, axis: Vector3) -> void:
 		blur.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.get_parent().add_child(blur)
 		blur.position = node.position
-	if node is GeometryInstance3D:
-		if _heat_mat == null:
-			_heat_mat = StandardMaterial3D.new()
-			_heat_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			_heat_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-			_heat_mat.albedo_color = Color(0, 0, 0)
-		(node as GeometryInstance3D).material_overlay = _heat_mat
-	_spin_parts.append({"node": node, "axis": axis, "blur": blur})
+	var heat_mat := StandardMaterial3D.new()
+	heat_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	heat_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	heat_mat.albedo_color = Color(0, 0, 0)
+	for g: Node in [node] + node.find_children("*", "GeometryInstance3D", true, false):
+		if g is GeometryInstance3D:
+			(g as GeometryInstance3D).material_overlay = heat_mat
+	_spin_parts.append({"node": node, "axis": axis, "blur": blur, "trigger": trigger, "rate": 0.0, "heat": 0.0,
+		"mat": heat_mat})
 
 
 ## 付けているスキル（parts.json のスキルのID）の印を作り直す。ブースターは後ろ向きのジェット（モデル）と、使っている間の噴射
@@ -439,30 +454,52 @@ func _process(delta: float) -> void:
 	_animate_spin(delta)
 
 
-## 刃を回す（ふだんは空回り、削っている間は速く）。削っている間は武器を震わせ、刃を焼く
+## 回る部分を回す。削る刃はふだん空回りし、削っている間は速く回って焼け、武器が震える。
+## ガトリングの銃身は撃っている間だけ回り（止めるとゆっくり止まる）、撃ち続けると焼ける
 func _animate_spin(delta: float) -> void:
 	if _spin_parts.is_empty():
 		_weapon_marks.position = Vector3.ZERO
 		return
-	var want: float = 0.0 if body.disabled else (SPIN_SPEED if spinning else SPIN_IDLE)
-	_spin_rate = lerpf(_spin_rate, want, minf(1.0, SPIN_RAMP * delta))
 	_spin_clock += delta
-	heat = clampf(heat + (HEAT_UP if spinning else -HEAT_DOWN) * delta, 0.0, 1.0)
-	if _heat_mat != null:
-		_heat_mat.albedo_color = HEAT_COLOR * (heat * heat)
-	var fast: float = clampf((_spin_rate - SPIN_IDLE) / (SPIN_SPEED - SPIN_IDLE), 0.0, 1.0)
+	var grind_fast: float = 0.0
+	heat = 0.0
 	for sp: Dictionary in _spin_parts:
-		var node: Node3D = sp["node"]
-		node.rotate_object_local(sp["axis"], _spin_rate * delta)
-		var blur: MeshInstance3D = sp["blur"]
-		if blur != null:
-			var m := blur.material_override as StandardMaterial3D
-			m.albedo_color.a = BLUR_ALPHA * fast
-			blur.visible = fast > 0.02
+		var fire: bool = str(sp["trigger"]) == "fire"
+		var on: bool = firing if fire else spinning
+		var want: float = 0.0
+		if not body.disabled:
+			want = (FIRE_SPIN_SPEED if on else 0.0) if fire else (SPIN_SPEED if on else SPIN_IDLE)
+		var rate_k: float = (FIRE_SPIN_UP if on else FIRE_SPIN_DOWN) if fire else SPIN_RAMP
+		var rate: float = lerpf(float(sp["rate"]), want, minf(1.0, rate_k * delta))
+		sp["rate"] = rate
+		var up: float = FIRE_HEAT_UP if fire else HEAT_UP
+		var down: float = FIRE_HEAT_DOWN if fire else HEAT_DOWN
+		var h: float = clampf(float(sp["heat"]) + (up if on else -down) * delta, 0.0, 1.0)
+		sp["heat"] = h
+		(sp["mat"] as StandardMaterial3D).albedo_color = HEAT_COLOR * (h * h)
+		(sp["node"] as Node3D).rotate_object_local(sp["axis"], rate * delta)
+		if not fire:
+			heat = maxf(heat, h)
+			var fast: float = clampf((rate - SPIN_IDLE) / (SPIN_SPEED - SPIN_IDLE), 0.0, 1.0)
+			grind_fast = maxf(grind_fast, fast)
+			var blur: MeshInstance3D = sp["blur"]
+			if blur != null:
+				var m := blur.material_override as StandardMaterial3D
+				m.albedo_color.a = BLUR_ALPHA * fast
+				blur.visible = fast > 0.02
 	# 削っている間は武器が細かく震える（向きの違う2つの揺れを重ねる。乱数は使わない）
-	var shake: float = GRIND_SHAKE * fast if spinning else 0.0
+	var shake: float = GRIND_SHAKE * grind_fast if spinning else 0.0
 	_weapon_marks.position = Vector3(sin(_spin_clock * GRIND_SHAKE_HZ), sin(_spin_clock * GRIND_SHAKE_HZ * 1.37 + 1.0),
 		sin(_spin_clock * GRIND_SHAKE_HZ * 0.83 + 2.0)) * shake
+
+
+## 武器 id の銃口（先）と薬莢の出口の、世界での位置。付けていなければ null
+func muzzle_global(id: String) -> Variant:
+	return to_global(_tips[id]) if _tips.has(id) else null
+
+
+func eject_global(id: String) -> Variant:
+	return to_global(_ejects[id]) if _ejects.has(id) else null
 
 
 ## 削る武器の種類（火花の出し方を変える）："saw"・"drill"・""（付けていない）
