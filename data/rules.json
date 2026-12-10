@@ -170,6 +170,23 @@
       "about": "3D物理の実験（docs/design-3d.md）の数値。本流のバトルは使わない",
       "gravity": "重力の強さ（m/s²）",
       "fall_y": "機体の中心がこの高さより下になったら落ちた扱い",
+      "ex_agile": "試走場の EXモード（人型メカ）を手で運転するときだけの機敏な操作。加速なしで押した向きへすぐ動き、離すとすぐ止まる。Shift で走る（ダッシュ）、Space で跳ぶ（空中でもう一度跳べる）。ダッシュと跳ぶのはスタミナがあるときだけ",
+      "ex_agile.move_speed": "ふつうに動く速さ（m/s）",
+      "ex_agile.dash_speed": "Shift を押している間の速さ（m/s）",
+      "ex_agile.rage_speed": "暴走して相手へ突撃するときの速さ（m/s）。暴走中も加速なしでこの速さですぐ動く",
+      "ex_agile.turn_rate_deg": "体を進む向きへ向ける速さの上限（度/秒）",
+      "ex_agile.turn_gain": "向きのずれ（ラジアン）から回る速さへの倍率（1秒あたり）",
+      "ex_agile.air_response": "空中で押した向きの速さへ近づく割合（1秒あたり）",
+      "ex_agile.jump_speed": "地面から跳ぶときの上向きの速さ（m/s）",
+      "ex_agile.air_jump_speed": "空中でもう一度跳ぶときの上向きの速さ（m/s）",
+      "ex_agile.air_jumps": "空中で跳べる回数",
+      "ex_agile.stamina_max": "スタミナの最大",
+      "ex_agile.dash_drain": "ダッシュ中に減るスタミナ（1秒あたり）",
+      "ex_agile.dash_min": "ダッシュを始めるのに要るスタミナ",
+      "ex_agile.jump_cost": "地面から跳ぶのに使うスタミナ",
+      "ex_agile.air_jump_cost": "空中で跳ぶのに使うスタミナ",
+      "ex_agile.regen_rate": "スタミナが戻る速さ（1秒あたり）",
+      "ex_agile.regen_delay": "使い終わってから戻り始めるまでの時間（秒）",
       "robot.mass": "機体の重さ。段階1は全機体で共通（あとでフレームの重さを掛ける）",
       "robot.size": "機体の当たり判定の箱 [長さ（前後）, 高さ, 幅]。前は +x",
       "robot.com_height_ratio": "重心の高さ。箱の底から高さのこの割合",
@@ -195,11 +212,13 @@
       "robot.max_hp": "機体のHP。全機体で共通（あとでフレームのHPを使う）。120では破壊での決着がほぼ出なかったので80にした",
       "hit": "ダメージの共通の決まり。すべてのダメージに damage_scale をかけ、正面から back_angle_deg より後ろから受けたら back_mult 倍（今のバトルの battle.hit と同じ値）",
       "ram": "体当たり。ぶつかる向きの速さ（2体の中心を結ぶ向き）が min_speed を超えた分 × damage_coef × 相手の重さの割合 × 2 を基にし、距離を詰めた側が与える：受ける側は「相手が詰めた割合 + self_share × 自分が詰めた割合」を受ける（止まっている相手にぶつけたら、相手は全部、自分は self_share だけ）。cooldown_sec は次に入るまでの秒数、impact_full_speed は演出の強さが最大になる速さ",
-      "weapons": "武器（docs/design-3d.md「武器とダメージ」）。ダメージ・ノックバック・連射間隔・角度・届く距離・射程・弾数・弾の速さは data/parts.json の値を使う（抽選するステータスは範囲の真ん中）。lift：前の扇（arc_deg）と届く距離（機体の半分の長さ + enemy_radius + reach）に、高さの差 max_height_diff 以内の相手がいたら、上へ up_speed、自分の前の向きへ knockback ÷ 相手の重さの速さを足し、遠ざかる向きへ倒れる回転 spin（ラジアン/秒）を足す。rocket：重力（battle3d.gravity × gravity_scale）で弧を描く。相手に届く打ち出しの角度（低い方、max_elevation_deg まで）がなければ撃たない。弾は機体の前 muzzle_forward・上 muzzle_up から出る。相手の中心から hit_radius 以内を通るか地形に当たったら爆発し、splash_radius まで（hit_radius より外は離れるほど弱く）ダメージ、ノックバック ÷ 相手の重さの速さで吹き飛ばし、上へ pop を足す",
+      "weapons": "武器（docs/design-3d.md「武器とダメージ」）。ダメージ・ノックバック・連射間隔・角度・届く距離・射程・弾数・弾の速さは data/parts.json の値を使う（抽選するステータスは範囲の真ん中）。lift：前の扇（arc_deg）と届く距離（機体の半分の長さ + enemy_radius + reach）に、高さの差 max_height_diff 以内の相手がいたら、上へ up_speed、自分の前の向きへ knockback ÷ 相手の重さの速さを足し、遠ざかる向きへ倒れる回転 spin（ラジアン/秒）を足す。rocket：重力（battle3d.gravity × gravity_scale）で弧を描く。相手に届く打ち出しの角度（低い方、max_elevation_deg まで）がなければ撃たない。弾は機体の前 muzzle_forward・上 muzzle_up から出る。相手の中心から hit_radius 以内を通るか地形に当たったら爆発し、splash_radius まで（hit_radius より外は離れるほど弱く）ダメージ、ノックバック ÷ 相手の重さの速さで吹き飛ばし、上へ pop を足す。mg（機関銃）も rocket と同じ形の撃つ武器で、重さのない真っすぐの弾（gravity_scale 0）、splash_radius 0 は直撃だけ。parts.json の spread_deg の範囲で、試合の種から作る乱数で左右にばらつく。melee：ぶつける武器（ドリル・ノコギリ・スパイク・バンパー・火炎放射器）の届く距離は「機体の半分の長さ + enemy_radius + parts.json の reach（火炎放射器は range）」、相手との高さの差は max_height_diff まで。grind（ドリル・ノコギリ）：届いている間、1秒あたり damage のダメージと knockback ÷ 相手の重さの速さで押す。strike（スパイク）：cooldown_sec ごとに damage、knockback ÷ 相手の重さの速さで突き飛ばし、上へ pop。ram（バンパー）：近づく速さが min_speed 以上で当たると damage ×（近づく速さ ÷ min_speed、1〜2倍）、knockback ÷ 相手の重さの速さで突き飛ばし、上へ pop。flame（火炎放射器）：前の扇の range まで、燃料（fuel_sec 秒）がある間、1秒あたり damage。浴びている間、1秒あたり burn_chance の割合で火傷（burn_sec 秒、1秒あたり burn_dps）。燃料が切れたら cooldown_sec で満タン、撃っていない間は cooldown_sec で満タンになる速さで戻る。シールド中は火傷にならない",
       "ram.chaos": "体当たりで暴れる動き（docs/design-3d.md「機体」の暴れ具合）。強さ（ぶつかる速さ ÷ impact_full_speed、最大1）に比例して、相手を突き飛ばす速さ knock、浮かせる速さ pop、ぶつかった向きへ転がす回転 tumble（ラジアン/秒）を足す。spin_coef はかすめた速さ（m/s）1あたりの横回転。ぶつけた側にも recoil の割合で同じものが返る（止まっている相手にぶつけたとき）。軽い機体ほど大きく動く。当たったあと slide_sec 秒は、走る・曲がる・横滑りを止めるが slide_control の割合しか効かない（滑る）",
-      "skills": "スキル（docs/design-3d.md「スキル」）。待ち時間・続く時間・倍率は data/parts.json の値（抽選するステータスは範囲の真ん中）。booster：使った瞬間に前（上から見た向き）へ kick_speed の速さを足し、続く間は最高速度に speed_mult、加速の上限と詰める速さに accel_mult をかける",
+      "skills": "スキル（docs/design-3d.md「スキル」）。待ち時間・続く時間・倍率は data/parts.json の値（抽選するステータスは範囲の真ん中）。booster：使った瞬間に前（上から見た向き）へ kick_speed の速さを足し、続く間は最高速度に speed_mult、加速の上限と詰める速さに accel_mult をかける。shield：続く間、受けるダメージを damage_cut の割合だけ減らし、火傷にならない。overclock：続く間、与えるダメージに damage_mult をかける。repair：HP を heal 回復（最大HPまで、charges 回まで）。shockwave：相手が range（機体の半分の長さ + enemy_radius を足す）以内なら、外へ knockback ÷ 相手の重さの速さで吹き飛ばし、上へ pop。emp：相手が range 以内なら stun_sec 秒止める（操縦・武器・スキルが効かない）。self_destruct：自分では使えない。HP が 0 になると導火線に火がつき（fuse_sec 秒）、その間はダメージを受けず、最高速度に speed_mult、加速に accel_mult をかけて突撃する。燃え尽きると（または時間切れで）爆発し、相手が range 以内なら blast_damage と knockback ÷ 相手の重さの速さの吹き飛ばし、上へ pop。自爆した機体は壊れる。両方壊れたら引き分け（自爆の道連れ）",
+      "gimmicks.drum": "危険マークのドラム缶（stages3d.json の prop_types で movable: true の障害物）。重さ mass で、機体で押すと動く。耐久 hp が武器でなくなると爆発する。近づく武器（削る・叩く・持ち上げる・バンパー・炎）は前の扇の届く所にあるドラム缶へ 1 秒あたり melee_dps 削り、弾は当たった分、ロケットの爆発は爆風の分削る。爆発は半径 radius の中の機体へ、敵味方を問わず damage（full_radius 以内は全部、その外は遠いほど弱い）と、外向きに knockback（m/s。重さで割る）と上へ pop（m/s）。ほかのドラム缶も同じだけ削り、壊れたら chain_delay_sec 秒あとに誘爆する。落ちたドラム缶（fall_y より下）は消える",
       "gimmicks.sudden_death": "サドンデス（stages3d.json で sudden_death: true のステージだけ）。残り start_left_sec 秒から、warn_sec 秒の予告のあと、外周が幅 step だけ崩れて床がなくなる。interval_sec 秒ごとに繰り返し、安全な範囲（中心からの距離）が min_half より狭くなるなら止める（今のバトルの battle.gimmicks.sudden_death と同じ値）。CPU は予告が出たら、崩れたあとの範囲の内側 keep_in 以上に行き先を収める",
       "gimmicks": "ステージのギミック（docs/design-3d.md「ギミック」）。boost：加速板（跳ね板）。機体の中心が板の上（板の高さとの差が height_tolerance 以内）に入ると、入ったときに進んでいた向き（速さが min_entry_speed 未満なら機体の前）へ放物線を描いて跳ねる。最高 jump_height 上がり、最高速度（battle3d.robot.max_speed）で入ると jump_distance 先に着地する。速く入るほど遠くへ飛び、最低でも min_distance は飛ぶ。跳んでいる間は重力を jump_gravity_mult 倍にする（高さと距離は同じまま、強く踏み切って速く落ちる。大きいほどきびきび動く）。跳び立つ間（takeoff_sec 秒）は操縦と横滑り止めを切る。跳ねたあとは、板の外の地面に着くまでと cooldown_sec 秒は跳ねない",
+      "barrier": "マップを区切る光の障壁（docs/design-3d.md「マップの外」）。ステージの外周（中心から half_size）の margin m 外側に、上から見て正方形に4枚の壁を立てる。壁は床の高さ 0 から height m 上まで、落下線（fall_y）より depth m 下まで届き、厚さ thickness m。ステージ（LAYER_STAGE）の当たり判定で、機体・弾・ロケットはぶつかって外へ出られない（跳ね板や爆風で飛んでも）。サドンデスで崩れる床の箱には入らない。壁と外周の間（margin）は穴なので、外周から落ちたら負けのまま。経路探索の網には載らない（厚さが agent_radius より薄い）",
       "nav": "経路探索の網（docs/design-3d.md「CPU操縦」）。ステージの当たり判定から焼く。agent_radius は機体が通れる幅の半分、max_climb は登れる段差、max_slope は登れる坂の角度。cell_* は網の細かさ（Godot の経路探索の世界の既定 0.25 に合わせる）",
       "driver": "CPUの実行役（battle3d/driver_3d.gd）。waypoint_reach：道の点にこれだけ近づいたら次の点へ。repath_sec / repath_move：道を引き直す間隔と、目標がこれだけ動いたら引き直す距離。steer_gain：向きのずれ（ラジアン）からハンドルへの倍率。sharp_turn_*：ずれがこの角度を超えたらアクセルをこの割合に絞る。arrive_dist：目標にこれだけ近づいたら止まる。corner_*：道の次の点で曲がる角度が大きいほど、その点の corner_brake_sec 秒手前から、曲がれる速さ（最高速度 × cos(曲がる角度)、最低 corner_min_speed）まで落とす。lookahead*：進む向きのこれだけ先（+速さ×per_speed＋止まるまでに要る距離 速さ²÷2÷加速の上限）に床がないか確かめ、lethal_drop より深く落ちるなら止まる（前へ進むときも、下がるときも）。stuck_*：踏んでいる（曲がろうとしている）のに、速さ stuck_speed 未満で曲がる速さも毎秒 stuck_turn_deg 未満が stuck_sec 続いたら、unstuck_sec 秒バックしながら曲がって抜け出す。near_pit_dist：穴の縁からこの距離なら「穴の近く」。high_min_top / high_min_size：上面がこの高さ以上・この幅以上の箱を高台とみなす。intent：方針ごとの距離（初めは今のバトルの battle.intent と同じ値）",
       "match": "決着。time_limit_sec は制限時間、draw_hp_ratio_diff は時間切れで引き分けにする残りHPの割合の差",
@@ -270,6 +289,28 @@
         "hit_radius": 1.1,
         "splash_radius": 2.8,
         "pop": 2.5
+      },
+      "mg": {
+        "gravity_scale": 0.0,
+        "max_elevation_deg": 25.0,
+        "muzzle_forward": 0.3,
+        "muzzle_up": 0.6,
+        "hit_radius": 1.1,
+        "splash_radius": 0.0,
+        "pop": 0.0
+      },
+      "melee": {
+        "enemy_radius": 1.0,
+        "max_height_diff": 1.2
+      },
+      "strike": {
+        "pop": 1.5
+      },
+      "ram": {
+        "pop": 2.0
+      },
+      "flame": {
+        "muzzle_forward": 0.2
       }
     },
     "gimmicks": {
@@ -282,6 +323,17 @@
         "takeoff_sec": 0.25,
         "cooldown_sec": 0.5,
         "height_tolerance": 1.0
+      },
+      "drum": {
+        "mass": 0.3,
+        "hp": 12.0,
+        "melee_dps": 24.0,
+        "radius": 4.0,
+        "full_radius": 1.2,
+        "damage": 22.0,
+        "knockback": 10.0,
+        "pop": 4.5,
+        "chain_delay_sec": 0.25
       },
       "sudden_death": {
         "start_left_sec": 25.0,
@@ -296,7 +348,25 @@
       "booster": {
         "kick_speed": 4.0,
         "accel_mult": 2.5
+      },
+      "shockwave": {
+        "enemy_radius": 1.0,
+        "pop": 3.0
+      },
+      "emp": {
+        "enemy_radius": 1.0
+      },
+      "self_destruct": {
+        "enemy_radius": 1.0,
+        "pop": 5.0,
+        "accel_mult": 2.0
       }
+    },
+    "barrier": {
+      "margin": 5.0,
+      "height": 14.0,
+      "depth": 4.0,
+      "thickness": 0.4
     },
     "nav": {
       "cell_size": 0.25,
@@ -305,6 +375,24 @@
       "agent_height": 1.0,
       "max_climb": 0.25,
       "max_slope_deg": 35.0
+    },
+    "ex_agile": {
+      "move_speed": 9.0,
+      "dash_speed": 16.0,
+      "rage_speed": 14.0,
+      "turn_rate_deg": 720.0,
+      "turn_gain": 14.0,
+      "air_response": 6.0,
+      "jump_speed": 8.5,
+      "air_jump_speed": 7.5,
+      "air_jumps": 1,
+      "stamina_max": 100.0,
+      "dash_drain": 30.0,
+      "dash_min": 10.0,
+      "jump_cost": 18.0,
+      "air_jump_cost": 25.0,
+      "regen_rate": 35.0,
+      "regen_delay": 0.8
     },
     "driver": {
       "waypoint_reach": 0.7,

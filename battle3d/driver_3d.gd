@@ -19,6 +19,8 @@ var stuck_count: int = 0
 var stuck_t: float = 0.0
 ## 最後に出した目標地点（画面やテストで見る用）
 var target: Vector3 = Vector3.ZERO
+## 最後の drive で進もうとした水平の向き（長さ 1。止まるべきときは ZERO）。機敏な操作の暴走で、この向きへ加速なしで動かす
+var move_dir: Vector3 = Vector3.ZERO
 
 var _cfg: Dictionary = {}
 var _path: PackedVector3Array = PackedVector3Array()
@@ -53,12 +55,14 @@ func drive(delta: float, intent_override: String = "") -> Dictionary:
 	var en = world.robots[1 - index]
 	if me.disabled or me.tilt() > 0.5:
 		stuck_t = 0.0
+		move_dir = Vector3.ZERO
 		return {"steer": 0.0, "throttle": 0.0}  # 壊れた・ひっくり返っている間は何もしない
 	if _unstuck_t > 0.0:
 		_unstuck_t -= delta
 		# 抜け出すためにバックする。後ろに床がなければ下がらない
 		var back: Vector3 = -_flat(me.global_transform.basis.x).normalized()
 		var behind_lethal: bool = _lethal_ahead(me, me.global_position, back, _flat(me.linear_velocity).length())
+		move_dir = Vector3.ZERO if behind_lethal else back
 		return {"steer": side, "throttle": 0.0 if behind_lethal else -0.8}
 
 	var it: Dictionary = _cfg["intent"]
@@ -185,6 +189,9 @@ func drive(delta: float, intent_override: String = "") -> Dictionary:
 			_repath_t = 0.0
 	else:
 		stuck_t = 0.0
+	move_dir = Vector3.ZERO
+	if throttle > 0.0 and dir.length_squared() > 1e-6 and not _lethal_ahead(me, p, dir.normalized(), speed):
+		move_dir = dir.normalized()
 	return {"steer": steer, "throttle": throttle}
 
 
@@ -220,7 +227,7 @@ func _corner_throttle(me: Node3D, p: Vector3) -> float:
 	if inn.length_squared() < 1e-6 or out.length_squared() < 1e-6:
 		return 1.0
 	var turn: float = inn.angle_to(out)
-	var max_speed: float = float(world.data.robot_cfg()["max_speed"])
+	var max_speed: float = float(world.robot_cfg(index)["max_speed"])
 	var corner_speed: float = maxf(float(_cfg["corner_min_speed"]), max_speed * cos(minf(turn, PI * 0.5)))
 	var speed: float = _flat(me.linear_velocity).length()
 	if speed <= corner_speed or inn.length() > speed * float(_cfg["corner_brake_sec"]):
@@ -233,7 +240,7 @@ func _corner_throttle(me: Node3D, p: Vector3) -> float:
 ## 加速板やブーストで速いときも、縁の手前で止まれるように
 ## 跳ね板：進む先に跳ね板があれば、そこから跳んだ先（今の速さで入ったときの着地点）にも床があるかを確かめる
 func _lethal_ahead(me: Node3D, p: Vector3, fwd: Vector3, speed: float) -> bool:
-	var brake: float = speed * speed / (2.0 * maxf(0.1, float(world.data.robot_cfg()["max_accel"])))
+	var brake: float = speed * speed / (2.0 * maxf(0.1, float(world.robot_cfg(index)["max_accel"])))
 	var reach: float = float(_cfg["lookahead"]) + speed * float(_cfg["lookahead_per_speed"]) + brake
 	var q: Vector3 = p + fwd * reach
 	if _no_floor(me, q):

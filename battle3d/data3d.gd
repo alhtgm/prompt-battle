@@ -5,6 +5,8 @@ extends RefCounted
 ## 登る向きに使える角度（坂の模様と経路探索をそろえるため、4方向だけにする）
 const RAMP_DIRS: Array[int] = [0, 90, 180, 270]
 const GameData := preload("res://core/game_data.gd")
+const Chassis3D := preload("res://battle3d/chassis3d.gd")
+const Terrain3D := preload("res://battle3d/terrain3d.gd")
 
 ## battle3d.robot に必要な数値と、その下限
 const ROBOT_NUMBERS: Dictionary = {
@@ -27,9 +29,17 @@ const WEAPON_NUMBERS: Dictionary = {
 	"lift.enemy_radius": 0.0, "lift.max_height_diff": 0.0, "lift.up_speed": 0.0, "lift.spin": 0.0,
 	"rocket.gravity_scale": 0.0, "rocket.max_elevation_deg": 0.0, "rocket.muzzle_forward": 0.0,
 	"rocket.muzzle_up": 0.0, "rocket.hit_radius": 0.01, "rocket.splash_radius": 0.01, "rocket.pop": 0.0,
+	"mg.gravity_scale": 0.0, "mg.max_elevation_deg": 0.0, "mg.muzzle_forward": 0.0, "mg.muzzle_up": 0.0,
+	"mg.hit_radius": 0.01, "mg.splash_radius": 0.0, "mg.pop": 0.0,
+	"melee.enemy_radius": 0.0, "melee.max_height_diff": 0.0, "strike.pop": 0.0, "ram.pop": 0.0,
+	"flame.muzzle_forward": 0.0,
 }
 ## battle3d.skills に必要な数値と、その下限
-const SKILL_NUMBERS: Dictionary = {"booster.kick_speed": 0.0, "booster.accel_mult": 0.0}
+const SKILL_NUMBERS: Dictionary = {
+	"booster.kick_speed": 0.0, "booster.accel_mult": 0.0, "shockwave.enemy_radius": 0.0, "shockwave.pop": 0.0,
+	"emp.enemy_radius": 0.0, "self_destruct.enemy_radius": 0.0, "self_destruct.pop": 0.0,
+	"self_destruct.accel_mult": 0.0,
+}
 ## battle3d.gimmicks に必要な数値と、その下限
 const GIMMICK_NUMBERS: Dictionary = {
 	"boost.jump_height": 0.0, "boost.jump_distance": 0.0, "boost.min_distance": 0.0, "boost.min_entry_speed": 0.0,
@@ -37,6 +47,8 @@ const GIMMICK_NUMBERS: Dictionary = {
 	"boost.takeoff_sec": 0.0, "boost.cooldown_sec": 0.0, "boost.height_tolerance": 0.0,
 	"sudden_death.start_left_sec": 0.0, "sudden_death.warn_sec": 0.0, "sudden_death.interval_sec": 0.1,
 	"sudden_death.step": 0.01, "sudden_death.min_half": 0.0, "sudden_death.keep_in": 0.0,
+	"drum.mass": 0.01, "drum.hp": 0.1, "drum.melee_dps": 0.0, "drum.radius": 0.1, "drum.full_radius": 0.0,
+	"drum.damage": 0.0, "drum.knockback": 0.0, "drum.pop": 0.0, "drum.chain_delay_sec": 0.0,
 }
 ## battle3d.match に必要な数値と、その下限（"self_right.sec" は match.self_right.sec）
 const MATCH_NUMBERS: Dictionary = {
@@ -50,7 +62,17 @@ const NAV_NUMBERS: Dictionary = {
 	"cell_size": 0.01, "cell_height": 0.01, "agent_radius": 0.0, "agent_height": 0.01, "max_climb": 0.0,
 	"max_slope_deg": 0.0,
 }
+## ステージの外の景色（stages3d.json の horizon）
+const HORIZONS: Array[String] = ["wasteland", "meadow"]
+## battle3d.barrier（マップを区切る光の障壁）に必要な数値と、その下限
+const BARRIER_NUMBERS: Dictionary = {"margin": 0.0, "height": 1.0, "depth": 0.0, "thickness": 0.05}
 ## battle3d.driver に必要な数値と、その下限
+## 試走場の EXモードの機敏な操作（battle3d.ex_agile）。書いてある数が最小
+const AGILE_NUMBERS: Dictionary = {
+	"move_speed": 0.1, "dash_speed": 0.1, "rage_speed": 0.1, "turn_rate_deg": 1.0, "turn_gain": 0.1, "air_response": 0.0,
+	"jump_speed": 0.0, "air_jump_speed": 0.0, "air_jumps": 0.0, "stamina_max": 1.0, "dash_drain": 0.0, "dash_min": 0.0,
+	"jump_cost": 0.0, "air_jump_cost": 0.0, "regen_rate": 0.0, "regen_delay": 0.0,
+}
 const DRIVER_NUMBERS: Dictionary = {
 	"waypoint_reach": 0.01, "repath_sec": 0.0, "repath_move": 0.0, "steer_gain": 0.0, "sharp_turn_deg": 0.0,
 	"sharp_turn_throttle": 0.0, "arrive_dist": 0.0, "corner_min_speed": 0.0, "corner_brake_sec": 0.0, "lookahead": 0.0, "lookahead_per_speed": 0.0,
@@ -72,6 +94,10 @@ var cfg: Dictionary = {}
 ## ステージ（stages3d.json の順）と、ID からの引き当て
 var stages: Array[Dictionary] = []
 var stages_by_id: Dictionary = {}
+## 人型でない機体の胴体と足回り（chassis3d.json。_notes を除く。ファイルがなければ空で、機体はみな蟻型）
+var chassis: Dictionary = {}
+## 障害物の種類（stages3d.json の prop_types。ステージを読むときに使う）
+var _prop_types: Variant = {}
 
 
 func load_dir(dir: String = "res://data") -> bool:
@@ -82,6 +108,18 @@ func load_dir(dir: String = "res://data") -> bool:
 	var b3: Variant = (rules as Dictionary).get("battle3d") if rules is Dictionary else null
 	var ok: bool = load_from_values(b3, stages_json)
 	rules_all = (rules as Dictionary).duplicate(true) if rules is Dictionary else {}
+	var ch_path: String = dir.path_join("chassis3d.json")
+	if FileAccess.file_exists(ch_path):
+		var ch: Variant = _read_json(ch_path)
+		if ch is Dictionary:
+			chassis = (ch as Dictionary).duplicate(true)
+			chassis.erase("_notes")
+			var ch_errs: PackedStringArray = Chassis3D.validate(chassis)
+			if not ch_errs.is_empty():
+				errors.append_array(ch_errs)
+				ok = false
+		else:
+			ok = false
 	game_data = GameData.new()
 	if not game_data.load_dir(dir):
 		errors.append_array(game_data.errors)
@@ -162,7 +200,9 @@ func _load_cfg(battle3d: Variant) -> void:
 	_check_group("gimmicks", GIMMICK_NUMBERS)
 	_check_group("match", MATCH_NUMBERS)
 	_check_group("nav", NAV_NUMBERS)
+	_check_group("barrier", BARRIER_NUMBERS)
 	_check_group("driver", DRIVER_NUMBERS)
+	_check_group("ex_agile", AGILE_NUMBERS)
 	var size: Variant = robot.get("size")
 	if not _is_vec(size, 3, 0.01):
 		errors.append("rules.json：battle3d.robot.size は 0.01 以上の数3つ [長さ, 高さ, 幅] にする")
@@ -173,6 +213,13 @@ func _load_stages(stages_json: Variant) -> void:
 			or ((stages_json as Dictionary)["stages"] as Array).is_empty():
 		errors.append("stages3d.json：{ \"stages\": [ ... ] } の形にし、ステージを1つ以上書く")
 		return
+	var prop_types: Variant = (stages_json as Dictionary).get("prop_types", {})
+	if not (prop_types is Dictionary):
+		errors.append("stages3d.json：prop_types は { } にする")
+		prop_types = {}
+	for t: String in (prop_types as Dictionary):
+		_check_prop_type((prop_types as Dictionary)[t], "stages3d.json：prop_types.%s" % t)
+	_prop_types = prop_types
 	for raw: Variant in stages_json["stages"]:
 		if not (raw is Dictionary):
 			errors.append("stages3d.json：ステージは { } にする")
@@ -191,13 +238,67 @@ func _load_stages(stages_json: Variant) -> void:
 		_check_list(s, "pits", where, false, _check_pit)
 		_check_list(s, "spawns", where, true, _check_spawn)
 		_check_list(s, "boost_pads", where, false, _check_boost_pad)
+		_check_list(s, "props", where, false, _check_prop)
+		if s.has("terrain"):
+			_check_terrain(s["terrain"], where)
+		if s.has("horizon") and not (str(s["horizon"]) in HORIZONS):
+			errors.append("%s：horizon は %s のどれかにする" % [where, ", ".join(HORIZONS)])
+		if s.has("barrier_margin"):
+			_check_number(s, "barrier_margin", 0.0, where)
 		if s.has("sudden_death") and not (s["sudden_death"] is bool):
 			errors.append("%s：sudden_death は true か false にする" % where)
 		if s.get("spawns") is Array and (s["spawns"] as Array).size() != 2:
 			errors.append("%s：spawns は2つにする" % where)
 		if errors.size() == before:
+			_resolve_props(s)
+			_fit_to_terrain(s)
 			stages.append(s)
 			stages_by_id[id] = s
+
+
+## 起伏のある地面 { half: 格子の半分の大きさ（m。1 m おきの格子）, hills: [{ pos: [x, z], radius, height }],
+## rim: { width, height }（外周の土手。省略できる）, ripple: 細かいうねりの高さ（省略で 0） }
+func _check_terrain(t: Variant, where: String) -> void:
+	var w: String = "%s：terrain" % where
+	if not (t is Dictionary):
+		errors.append("%s は { } にする" % w)
+		return
+	var d: Dictionary = t
+	_check_number(d, "half", 2.0, w)
+	if _is_finite_number(d.get("half")) and float(d["half"]) != floorf(float(d["half"])):
+		errors.append("%s：half は整数（m）にする" % w)
+	if d.has("ripple"):
+		_check_number(d, "ripple", 0.0, w)
+	if d.has("rim"):
+		if not (d["rim"] is Dictionary):
+			errors.append("%s：rim は { width, height } にする" % w)
+		else:
+			_check_number(d["rim"], "width", 0.1, w + ".rim")
+			_check_number(d["rim"], "height", 0.0, w + ".rim")
+	var hills: Variant = d.get("hills", [])
+	if not (hills is Array):
+		errors.append("%s：hills は [ ] にする" % w)
+		return
+	for i: int in (hills as Array).size():
+		var h: Variant = hills[i]
+		var hw: String = "%s.hills[%d]" % [w, i]
+		if not (h is Dictionary) or not _is_vec((h as Dictionary).get("pos"), 2, -INF):
+			errors.append("%s：pos は数2つ [x, z] にする" % hw)
+			continue
+		_check_number(h, "radius", 0.1, hw)
+		_check_number(h, "height", -INF, hw)
+
+
+## 起伏のある地面のステージで、出る位置の高さ（y）を地面に合わせ、障害物の底を地面に少し埋める（坂に置いても浮かないように）
+func _fit_to_terrain(s: Dictionary) -> void:
+	var t: Variant = s.get("terrain")
+	if not (t is Dictionary):
+		return
+	for sp: Dictionary in s["spawns"]:
+		sp["y"] = Terrain3D.height(t, float(sp["x"]), float(sp["z"]))
+	for p: Dictionary in s.get("props", []):
+		var pos: Array = p["pos"]
+		pos[1] = Terrain3D.lowest_under(t, float(pos[0]), float(pos[2]), float(p["radius"])) - 0.15
 
 
 func _check_box(e: Dictionary, w: String) -> void:
@@ -222,6 +323,41 @@ func _check_boost_pad(e: Dictionary, w: String) -> void:
 		errors.append("%s：pos は数3つ [x, 板の高さ, z] にする" % w)
 	if not _is_vec(e.get("size"), 2, 0.01):
 		errors.append("%s：size は 0.01 以上の数2つ [x, z] にする" % w)
+
+
+## 障害物の種類を調べる
+func _check_prop_type(t: Variant, w: String) -> void:
+	if not (t is Dictionary):
+		errors.append("%s は { } にする" % w)
+		return
+	var d: Dictionary = t
+	if not (d.get("model") is String) or str(d["model"]).is_empty():
+		errors.append("%s：model は3Dモデルの場所（文字）にする" % w)
+	_check_number(d, "height", 0.01, w)
+	_check_number(d, "radius", 0.01, w)
+	if d.has("movable") and not (d["movable"] is bool):
+		errors.append("%s：movable は true か false にする" % w)
+
+
+func _check_prop(e: Dictionary, w: String) -> void:
+	if not _is_vec(e.get("pos"), 3, -INF):
+		errors.append("%s：pos は数3つ [x, 底の高さ, z] にする" % w)
+	var t: Variant = e.get("type")
+	if not (t is String) or not (_prop_types as Dictionary).has(t) or not ((_prop_types as Dictionary)[t] is Dictionary):
+		errors.append("%s：type は prop_types にある名前にする" % w)
+	if e.has("yaw_deg") and not _is_finite_number(e["yaw_deg"]):
+		errors.append("%s：yaw_deg は数にする" % w)
+
+
+## 障害物に種類の値（model・height・radius）を写す。組み立てと見た目がステージだけで扱えるように
+func _resolve_props(s: Dictionary) -> void:
+	for e: Dictionary in s.get("props", []):
+		var t: Dictionary = (_prop_types as Dictionary)[e["type"]]
+		e["model"] = str(t["model"])
+		e["height"] = float(t["height"])
+		e["radius"] = float(t["radius"])
+		e["movable"] = bool(t.get("movable", false))
+		e["yaw_deg"] = float(e.get("yaw_deg", 0.0))
 
 
 func _check_pit(e: Dictionary, w: String) -> void:

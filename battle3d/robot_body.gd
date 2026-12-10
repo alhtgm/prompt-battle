@@ -1,5 +1,7 @@
 # 機体1体の物理（docs/design-3d.md「機体（アーケード式）」）。箱1つの剛体を、四隅から下へ飛ばす光線とバネで浮かせ、
 # 接地しているときだけ「走る・曲がる・横滑りを止める」を効かせる。空中では物理のまま飛び、転がる。前は +x。
+# 機敏な操作（agile。試走場の EXモードを手で運転するときだけ）では、加速なしで move_dir の向きへすぐ動き、体を進む向きへすばやく向け、
+# 離すとすぐ止まる。空中でも押した向きへ動かせ、跳ぶ（agile_jump）ことができる。
 extends RigidBody3D
 
 const StageBuilder := preload("res://battle3d/stage_builder.gd")
@@ -19,6 +21,14 @@ var _jump_airborne: bool = false
 ## スキル（ブースター）で上がる、最高速度の倍率と、加速の倍率（BattleWorld のスキルが入れる。ふだんは 1）
 var speed_mult: float = 1.0
 var accel_mult: float = 1.0
+## 機敏な操作（手で運転する側が毎刻み入れる）：使うか、動きたい向きと強さ（水平、長さ 0〜1）、速さ（m/s）、
+## 向きを変える速さの上限（ラジアン/秒）と倍率、空中で押した向きの速さへ近づく割合（1秒あたり）
+var agile: bool = false
+var move_dir: Vector3 = Vector3.ZERO
+var agile_speed: float = 0.0
+var agile_turn_rate: float = 0.0
+var agile_turn_gain: float = 0.0
+var agile_air_response: float = 0.0
 
 ## 直近の刻みで地面に届いた光線の割合（0〜1）と、地面の向きの平均
 var ground_ratio: float = 0.0
@@ -35,13 +45,19 @@ var _spring_c: float = 0.0
 
 
 ## cfg は rules.json の battle3d.robot、gravity は battle3d.gravity
+## 試走場で胴体と足回りを替えたときは、もう一度呼んで作り直す（前の当たり判定と光線は捨てる）
 func setup(cfg: Dictionary, gravity: float) -> void:
 	_cfg = cfg
+	for c: Node in get_children():
+		if c is CollisionShape3D:
+			remove_child(c)
+			c.free()
+	_ray_origins.clear()
 	var s: Array = cfg["size"]
 	size = Vector3(float(s[0]), float(s[1]), float(s[2]))
 	mass = float(cfg["mass"])
 	collision_layer = StageBuilder.LAYER_ROBOT
-	collision_mask = StageBuilder.LAYER_STAGE | StageBuilder.LAYER_ROBOT
+	collision_mask = StageBuilder.LAYER_STAGE | StageBuilder.LAYER_ROBOT | StageBuilder.LAYER_PROP
 	continuous_cd = true
 	can_sleep = false
 	# 機体どうしの接触を BattleWorld が知るため（体当たり、詰まり）
@@ -113,6 +129,18 @@ func _update_jump(hits: int) -> void:
 		_jump_airborne = false
 
 
+## 今の性能の値（battle3d.robot に胴体と足回りの倍率をかけたもの）
+func cfg() -> Dictionary:
+	return _cfg
+
+
+## 機敏な操作で跳ぶ：上向きの速さを speed にする（重さによらず同じ高さまで跳ぶ）
+func agile_jump(speed: float) -> void:
+	var v: Vector3 = linear_velocity
+	v.y = maxf(v.y, 0.0) * 0.3 + speed
+	linear_velocity = v
+
+
 ## 地面に置いたときの、機体の中心の高さ（地面からの）
 func rest_height() -> float:
 	return size.y * 0.5 + float(_cfg["ride_height"])
@@ -152,9 +180,43 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	ground_ratio = float(hits) / float(_ray_origins.size())
 	_update_jump(hits)
 	ground_normal = normal_sum.normalized() if hits > 0 else Vector3.UP
-	if hits == 0 or disabled:
-		return  # 空中では操縦が効かない。壊れた機体も動かない
+	if disabled:
+		return  # 壊れた機体は動かない
+	if agile:
+		_agile(state, xform, dt, hits > 0)
+		return
+	if hits == 0:
+		return  # 空中では操縦が効かない
 	_drive(state, xform, dt)
+
+
+## 機敏な操作：水平の速さを、押した向き × 速さへすぐ合わせる（地上）か、だんだん近づける（空中）。体は進む向きへすばやく向ける
+func _agile(state: PhysicsDirectBodyState3D, xform: Transform3D, dt: float, grounded: bool) -> void:
+	var lin: Vector3 = state.linear_velocity
+	var want: Vector3 = Vector3(move_dir.x, 0.0, move_dir.z) * agile_speed
+	if grounded and slide_t <= 0.0:
+		lin.x = want.x
+		lin.z = want.z
+	else:
+		var k: float = minf(1.0, agile_air_response * dt)
+		lin.x = lerpf(lin.x, want.x, k)
+		lin.z = lerpf(lin.z, want.z, k)
+	state.linear_velocity = lin
+	var av: Vector3 = state.angular_velocity
+	var target_yaw: float = 0.0
+	var flat := Vector3(move_dir.x, 0.0, move_dir.z)
+	if flat.length_squared() > 1e-4:
+		var fwd := Vector3(xform.basis.x.x, 0.0, xform.basis.x.z)
+		if fwd.length_squared() > 1e-6:
+			fwd = fwd.normalized()
+			var ang: float = atan2(fwd.cross(flat.normalized()).y, fwd.dot(flat.normalized()))
+			target_yaw = clampf(ang * agile_turn_gain, -agile_turn_rate, agile_turn_rate)
+	av.y = target_yaw
+	if grounded:
+		# 傾きの揺れはすぐ止める（ぶれずに機敏に）
+		av.x *= 0.5
+		av.z *= 0.5
+	state.angular_velocity = av
 
 
 ## 接地の割合に応じて、走る・横滑りを止める・曲がるを速さに直接効かせる（重さによらず同じ手触りにするため）

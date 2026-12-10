@@ -169,9 +169,12 @@ func test_ant_legs_walk_with_tripod_gait() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	var sandbox: Node3D = (load("res://view/arena3d/sandbox_3d.tscn") as PackedScene).instantiate()
 	tree.root.add_child(sandbox)
+	# 赤を蟻型にする（試走場は人型でない機体で始まることがある）
+	sandbox._body_pick[0] = -1
+	sandbox._build_view(0)
 	# ふつうに歩くときの脚を見るので、武器とブースターは外す（ブーストの速さでは脚が置き直しになる）
 	for i: int in 2:
-		sandbox._booster[i] = false
+		sandbox._skill_pick[i] = sandbox.SKILL_CHOICES.size() - 1
 		sandbox._loadout[i] = sandbox.LOADOUTS.size() - 1
 		sandbox._apply_loadout(i)
 	sandbox._watch = true
@@ -197,6 +200,7 @@ func test_ant_legs_walk_with_tripod_gait() -> void:
 	for i: int in 6:
 		var f: Vector3 = legs._foot[i]
 		check(f.distance_to(body.global_position) < 3.5 and is_finite(f.y), "脚先が体の近くにある（脚 %d）" % i)
+	sandbox._body_pick[0] = 0  # 選んだ胴体は static で残るので、はじめの値に戻す
 	sandbox.queue_free()
 
 
@@ -638,8 +642,8 @@ func test_rocket_holds_fire_out_of_range() -> void:
 
 func test_unknown_or_unsupported_weapons_are_skipped() -> void:
 	var w := _world(2)
-	var skipped: PackedStringArray = w.set_weapons(0, ["weapon_lifter", "weapon_saw", "no_such_weapon"])
-	check_eq(Array(skipped), ["weapon_saw", "no_such_weapon"], "3Dでまだ動かない武器と、ないIDは付けない")
+	var skipped: PackedStringArray = w.set_weapons(0, ["weapon_lifter", "weapon_harpoon", "no_such_weapon"])
+	check_eq(Array(skipped), ["weapon_harpoon", "no_such_weapon"], "3Dでまだ動かない武器（銛）と、ないIDは付けない")
 	check_eq(w.weapons.slots[0].size(), 1, "リフターだけ付く")
 	check_eq(w.build_summary(0)["weapons"].size(), 1, "操縦士に渡す説明にも武器が入る")
 	w.queue_free()
@@ -715,10 +719,10 @@ func test_cpu_uses_booster_when_charging() -> void:
 	w.queue_free()
 
 
-func test_unsupported_skills_are_skipped() -> void:
+func test_unknown_skills_are_skipped() -> void:
 	var w := _world(2)
-	var skipped: PackedStringArray = w.set_skills(0, ["skill_booster", "skill_shield", "no_such_skill"])
-	check_eq(Array(skipped), ["skill_shield", "no_such_skill"], "3Dでまだ動かないスキルと、ないIDは付けない")
+	var skipped: PackedStringArray = w.set_skills(0, ["skill_booster", "no_such_skill"])
+	check_eq(Array(skipped), ["no_such_skill"], "ないIDは付けない（スキルはすべて3Dで動く）")
 	check_eq(w.skills.slots[0].size(), 1, "ブースターだけ付く")
 	w.queue_free()
 

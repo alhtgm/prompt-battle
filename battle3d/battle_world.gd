@@ -11,10 +11,15 @@ const Observation3D := preload("res://battle3d/observation_3d.gd")
 const Weapons3D := preload("res://battle3d/weapons_3d.gd")
 const Skills3D := preload("res://battle3d/skills_3d.gd")
 const SuddenDeath3D := preload("res://battle3d/sudden_death_3d.gd")
+const Drums3D := preload("res://battle3d/drums_3d.gd")
+const Chassis3D := preload("res://battle3d/chassis3d.gd")
+const Rng := preload("res://core/rng.gd")
 
 const REASON_FALL: String = "fall"
 const REASON_DESTROYED: String = "destroyed"
 const REASON_TIME: String = "time"
+## 自爆装置で相手を道連れにした（両方壊れた）
+const REASON_SELF_DESTRUCT: String = "self_destruct"
 ## 操縦士の答えが読めなかったときの一言（今のバトルと同じ）
 const CONFUSED_SAY: String = "えっと…"
 
@@ -22,18 +27,29 @@ var data: Data3D
 var stage: Dictionary = {}
 var robots: Array[RobotBody] = []
 var rules: Array[RobotRules] = []
+## 機体ごとの胴体と足回りの ID（[胴体, 足回り]。空なら蟻型）
+var chassis_ids: Array = []
 var stage_bodies: Array[StaticBody3D] = []
+## マップを区切る光の障壁の当たり判定（4枚。サドンデスで崩れない）
+var barrier_bodies: Array[StaticBody3D] = []
 var nav_region: NavigationRegion3D
 ## 機体ごとの操縦士（agent/agent_brain.gd の形。null なら手動か何もしない）、そのプロンプト、実行役
 var brains: Array = []
 var prompts: Array[String] = []
 var drivers: Array[Driver3D] = []
-## 武器（リフター、ロケット）と飛んでいる弾
+## 武器と飛んでいる弾
 var weapons: Weapons3D
-## スキル（ブースター）
+## スキル
 var skills: Skills3D
+## ゲーム側の乱数（機関銃のばらつき・火傷にするか）。試合ごとの種から作る（set_seed）。物理そのもののばらつきは気にしない
+var rng: Rng = Rng.new(1)
+var _seed: int = 1
+## 自爆の爆風でダメージを与えている間（壊された側の自爆装置に火をつけない。道連れなので）
+var blasting: bool = false
 ## サドンデス（終盤に外周の床が崩れる）
 var sudden_death: SuddenDeath3D
+## 押せて爆発するドラム缶
+var drums: Drums3D
 
 ## 試合の経過時間（秒）と制限時間
 var time: float = 0.0
@@ -44,7 +60,10 @@ var result: Dictionary = {}
 ## 起きたことの記録（古い順）。画面は読んだところまでを覚えておき、増えた分だけ使う
 ## {"type": "ram", "t", "pos", "speed", "power", "damage": [0への, 1への]} / {"type": "self_right", "robot"} /
 ## {"type": "lift", "robot", "target", "damage", "pos"} / {"type": "shot", "robot", "weapon", "id"} /
-## {"type": "explode", "robot", "id", "pos", "direct", "damage"} / {"type": "skill", "robot", "behavior", "name"} /
+## {"type": "explode", "robot", "id", "pos", "direct", "damage"} / {"type": "skill", "robot", "behavior", "name", "pos"
+## （衝撃波・EMP は "range", "hit"、リペアは "heal"）} / {"type": "strike" / "bumper", "robot", "target", "damage", "pos"} /
+## {"type": "bullet_hit", "robot", "pos", "damage"} / {"type": "burn", "robot", "by"} / {"type": "fuse", "robot"} /
+## {"type": "self_destruct", "robot", "hit", "damage", "range", "pos"} /
 ## {"type": "boost_pad", "robot", "pad"（stages3d.json の boost_pads の番号）} /
 ## {"type": "collapse_warn", "half"（崩れたあとの範囲）, "at"（崩れる時刻）, "from"（今の範囲）} /
 ## {"type": "collapse", "half", "removed"（崩れた床の箱 { pos, size } の配列）} / {"type": "unstick", "pos"} / {"type": "rescue", "robot"} / {"type": "intent", "robot", "intent", "say"} / {"type": "over", "winner", "reason", "pos"（決着したときの2体の位置）}
@@ -62,11 +81,13 @@ func setup(game_data: Data3D, stage_id: String, robot_count: int = 2) -> void:
 	assert(not stage.is_empty(), "stages3d.json にないステージ：%s" % stage_id)
 	stage_bodies = StageBuilder.build(self, stage)
 	nav_region = StageBuilder.build_nav(self, data.cfg["nav"])
+	barrier_bodies = StageBuilder.build_barrier(self, stage, data.cfg["barrier"], float(data.cfg["fall_y"]))
 	var spawns: Array = stage["spawns"]
 	for i: int in clampi(robot_count, 0, spawns.size()):
 		var r := RobotBody.new()
 		r.name = "Robot%d" % i
 		r.setup(data.robot_cfg(), float(data.cfg["gravity"]))
+		chassis_ids.append(["", ""])
 		add_child(r)
 		robots.append(r)
 		rules.append(RobotRules.new())
@@ -79,6 +100,7 @@ func setup(game_data: Data3D, stage_id: String, robot_count: int = 2) -> void:
 	weapons = Weapons3D.new(self)
 	skills = Skills3D.new(self)
 	sudden_death = SuddenDeath3D.new(self)
+	drums = Drums3D.new(self)
 	restart()
 
 
@@ -117,9 +139,26 @@ func use_skill(i: int, index: int = -1) -> void:
 		skills.request(i, index)
 
 
+## i 番の機体の今の性能（battle3d.robot に胴体と足回りの倍率をかけたもの）
+func robot_cfg(i: int) -> Dictionary:
+	return robots[i].cfg() if i >= 0 and i < robots.size() else data.robot_cfg()
+
+
+## i 番の機体の胴体と足回りを替える（chassis3d.json の ID。どちらか空なら蟻型）。当たり判定と性能を作り直し、
+## HP を満タンにして出る位置へ戻す
+func set_chassis(i: int, body_id: String, loco_id: String) -> void:
+	if i < 0 or i >= robots.size():
+		return
+	chassis_ids[i] = [body_id, loco_id]
+	robots[i].setup(Chassis3D.make_cfg(data.robot_cfg(), data.chassis, body_id, loco_id), float(data.cfg["gravity"]))
+	rules[i].reset(float(robot_cfg(i)["max_hp"]))
+	robots[i].disabled = false
+	reset_robot(i)
+
+
 ## 操縦士に渡す機体の説明（今のバトルの BattleSim.build_summary と同じ形。フレームはまだ共通の試作機）
 func build_summary(i: int) -> Dictionary:
-	var rc: Dictionary = data.robot_cfg()
+	var rc: Dictionary = robot_cfg(i)
 	return {
 		"frame": {"name": "試作機", "hp": float(rc["max_hp"]), "speed_penalty": 0.0, "mass": float(rc["mass"])},
 		"weapons": weapons.summary(i) if weapons != null else [],
@@ -127,8 +166,15 @@ func build_summary(i: int) -> Dictionary:
 	}
 
 
+## ゲーム側の乱数の種を決める（試合ごとに。restart で同じ種から作り直す）
+func set_seed(value: int) -> void:
+	_seed = value
+	rng = Rng.new(value)
+
+
 ## 試合を最初からにする（機体を出る位置へ戻し、HPと時間を戻す）
 func restart() -> void:
+	rng = Rng.new(_seed)
 	time = 0.0
 	time_limit = float(_match()["time_limit_sec"])
 	over = false
@@ -136,13 +182,15 @@ func restart() -> void:
 	log.clear()
 	_stuck_t = 0.0
 	for i: int in robots.size():
-		rules[i].reset(float(data.robot_cfg()["max_hp"]))
+		rules[i].reset(float(robot_cfg(i)["max_hp"]))
 		robots[i].disabled = false
 		reset_robot(i)
 	if weapons != null:
 		weapons.reset()
 	if skills != null:
 		skills.reset()
+	if drums != null:
+		drums.reset()
 	if sudden_death != null:
 		_restore_stage()
 		sudden_death.reset(stage_bodies.slice(0, (stage.get("boxes", []) as Array).size()))
@@ -152,10 +200,13 @@ func restart() -> void:
 			brains[i].begin(prompts[i], build_summary(i), data.rules_all)
 
 
-## 操縦の入力を入れる（手動運転もCPUの実行役もここを通す）。試合が終わったあとは効かない
+## 操縦の入力を入れる（手動運転もCPUの実行役もここを通す）。試合が終わったあとと、EMP で止められている間は効かない
 func set_control(i: int, steer: float, throttle: float) -> void:
 	if over or i >= robots.size():
 		return
+	if rules[i].stun_t > 0.0 or rules[i].self_destructed:
+		steer = 0.0
+		throttle = 0.0
 	robots[i].steer = clampf(steer, -1.0, 1.0)
 	robots[i].throttle = clampf(throttle, -1.0, 1.0)
 
@@ -197,6 +248,7 @@ func _physics_process(delta: float) -> void:
 		rules[1].last_touch_t = time
 	for i: int in 2:
 		rules[i].ram_cd = maxf(0.0, rules[i].ram_cd - delta)
+		rules[i].stun_t = maxf(0.0, rules[i].stun_t - delta)
 		_self_right(i, delta)
 		_rescue(i, delta)
 	for i: int in 2:
@@ -209,6 +261,7 @@ func _physics_process(delta: float) -> void:
 			var c: Dictionary = drivers[i].drive(delta)  # 実行役
 			set_control(i, float(c["steer"]), float(c["throttle"]))
 	weapons.step(delta)  # 武器の当たり判定とダメージ、飛んでいる弾
+	drums.step(delta)  # ドラム缶を削り、誘爆させる
 	for i: int in 2:
 		_boost_pads(i, delta)  # 加速板
 	_unstick(delta)
@@ -449,9 +502,13 @@ func _check_over() -> void:
 	if fell[0] or fell[1]:
 		_finish(-1 if fell[0] and fell[1] else (1 if fell[0] else 0), REASON_FALL)
 		return
+	if rules[0].fuse_t >= 0.0 or rules[1].fuse_t >= 0.0:
+		return  # 自爆装置の導火線が燃えている間は決着しない（自爆の結果を待つ）
 	var dead: Array[bool] = [rules[0].hp <= 0.0, rules[1].hp <= 0.0]
 	if dead[0] or dead[1]:
-		_finish(-1 if dead[0] and dead[1] else (1 if dead[0] else 0), REASON_DESTROYED)
+		var both: bool = dead[0] and dead[1]
+		var blast: bool = both and (rules[0].self_destructed or rules[1].self_destructed)
+		_finish(-1 if both else (1 if dead[0] else 0), REASON_SELF_DESTRUCT if blast else REASON_DESTROYED)
 		return
 	if time >= time_limit:
 		var r0: float = rules[0].hp_ratio()
@@ -468,7 +525,7 @@ func _finish(winner: int, reason: String) -> void:
 	for r: RobotBody in robots:
 		r.steer = 0.0
 		r.throttle = 0.0
-	if reason == REASON_DESTROYED:
+	if reason == REASON_DESTROYED or reason == REASON_SELF_DESTRUCT:
 		for i: int in 2:
 			robots[i].disabled = rules[i].hp <= 0.0
 	log.append({"type": "over", "t": time, "winner": winner, "reason": reason,
@@ -499,8 +556,10 @@ func _on_robot_contact(other: Node, i: int) -> void:
 	var by_a: float = clampf(_pre_vel[0].dot(n) / speed, 0.0, 1.0)
 	var by_b: float = clampf(-_pre_vel[1].dot(n) / speed, 0.0, 1.0)
 	var self_share: float = float(ram["self_share"])
-	var to_b: float = damage(1, 0, base * (a.mass / tot) * 2.0 * (by_a + self_share * by_b), a.global_position, "体当たり")
-	var to_a: float = damage(0, 1, base * (b.mass / tot) * 2.0 * (by_b + self_share * by_a), b.global_position, "体当たり")
+	var ram_a: float = float(robot_cfg(0).get("ram_mult", 1.0))  # 胴体による体当たりの強さ（楔・箱型）
+	var ram_b: float = float(robot_cfg(1).get("ram_mult", 1.0))
+	var to_b: float = damage(1, 0, base * ram_a * (a.mass / tot) * 2.0 * (by_a + self_share * by_b), a.global_position, "体当たり")
+	var to_a: float = damage(0, 1, base * ram_b * (b.mass / tot) * 2.0 * (by_b + self_share * by_a), b.global_position, "体当たり")
 	var power: float = clampf(speed / float(ram["impact_full_speed"]), 0.0, 1.0)
 	_chaos(n, speed, power)
 	log.append({"type": "ram", "t": time, "pos": (a.global_position + b.global_position) * 0.5, "speed": speed,
@@ -539,9 +598,10 @@ func _chaos(n: Vector3, speed: float, power: float) -> void:
 
 ## victim に amount のダメージ（全体の倍率と、後ろから受けたときの倍率をかける）。入った量を返す。
 ## from は攻撃が来た位置、label は記録に残す武器の名前。武器（weapons_3d.gd）からも呼ぶ
+## attacker が -1 か victim 自身（ドラム缶の爆発に巻き込まれたときなど）なら、与えた分に数えず、オーバークロックも効かない
 func damage(victim: int, attacker: int, amount: float, from: Vector3, label: String) -> float:
-	if amount <= 0.0 or over:
-		return 0.0
+	if amount <= 0.0 or over or rules[victim].fuse_t >= 0.0 or rules[victim].self_destructed:
+		return 0.0  # 導火線が燃えている機体と、自爆し終えた機体はもうダメージを受けない
 	var ram: Dictionary = data.cfg["hit"]
 	var r: RobotBody = robots[victim]
 	var fwd: Vector3 = _flat(r.global_transform.basis.x)
@@ -550,12 +610,21 @@ func damage(victim: int, attacker: int, amount: float, from: Vector3, label: Str
 	if fwd.length_squared() > 1e-6 and to_from.length_squared() > 1e-6 \
 			and rad_to_deg(fwd.angle_to(to_from)) > float(ram["back_angle_deg"]):
 		mult *= float(ram["back_mult"])
+	if skills != null:
+		mult *= skills.taken_mult(victim)  # シールド
+		if attacker >= 0 and attacker != victim:
+			mult *= skills.dealt_mult(attacker)  # オーバークロック
 	var dmg: float = minf(amount * mult, rules[victim].hp)
 	rules[victim].hp -= dmg
-	rules[attacker].dealt += dmg
+	if attacker >= 0 and attacker != victim:
+		rules[attacker].dealt += dmg
 	rules[victim].damage_since += dmg
 	rules[victim].last_hit_t = time
-	rules[victim].notes.append("被弾:%s:%d" % [label, roundi(dmg)])
+	if dmg >= 0.5:
+		rules[victim].notes.append("被弾:%s:%d" % [label, roundi(dmg)])
+	# HPが尽きたら、自爆装置があれば導火線に火がつく（自爆で壊されたときは道連れなのでつかない）
+	if rules[victim].hp <= 0.0 and not blasting and skills != null:
+		skills.arm_fuse(victim)
 	return dmg
 
 

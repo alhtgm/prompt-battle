@@ -1,5 +1,6 @@
 # 噴射の炎（見た目だけ）。このノードの +z の向きへ噴く。人型メカのブースターと、背中の羽根（ビット）の噴射に使う。
-# 外の青い炎・中の白く熱い芯（衝撃波の節＝ショックダイヤモンド入り、fx_thruster.gdshader）・噴射口の光・後ろへ飛ぶ火の粉・周りを照らす光を重ねる。
+# 外の青い炎・中の白く熱い芯（衝撃波の節＝ショックダイヤモンド入り、fx_thruster.gdshader）・噴射口の光・後ろへ飛ぶ火の粉・周りを照らす光・
+# 炎の後ろの景色が揺れる陽炎（fx_distort.gdshader）を重ねる。炎は明るさ 1 を超える色で描き、画面の光のにじみに拾わせる。
 # 出力（throttle）はなめらかに上げ下げし、点火した瞬間は炎が長く伸びて閃光と輪が出る。
 extends Node3D
 
@@ -24,6 +25,13 @@ const CORE_RADIUS: float = 0.5
 const LIGHT_ENERGY: float = 2.5
 const LIGHT_RANGE: float = 5.0
 const COLOR := Color(0.35, 0.8, 1.0)
+## 炎の明るさ（外の炎・芯）
+const PLUME_INTENSITY: float = 1.6
+const CORE_INTENSITY: float = 3.0
+## 陽炎：炎に対する太さ・長さの倍率と、景色をずらす量（画面の幅に対する割合）
+const HAZE_WIDTH: float = 1.9
+const HAZE_LENGTH: float = 1.5
+const HAZE_STRENGTH: float = 0.014
 
 ## 目標の出力（0〜1。持ち主が毎フレーム入れる）
 var throttle: float = 0.0
@@ -41,6 +49,8 @@ var _time: float = 0.0
 var _plume: MeshInstance3D
 var _core: MeshInstance3D
 var _glow: MeshInstance3D
+var _haze: MeshInstance3D
+var _mat_haze: ShaderMaterial
 var _mat_plume: ShaderMaterial
 var _mat_core: ShaderMaterial
 var _light: OmniLight3D
@@ -55,11 +65,13 @@ func setup(flame_length: float, nozzle_radius: float, light_on: bool = true, spa
 	with_light = light_on
 	with_sparks = sparks_on
 	_phase = phase
-	_mat_plume = _thruster_mat(1.0, 3.0, 0.5)
-	_mat_core = _thruster_mat(1.7, 4.0, 1.0)
+	_mat_plume = _thruster_mat(PLUME_INTENSITY, 3.0, 0.5)
+	_mat_core = _thruster_mat(CORE_INTENSITY, 4.0, 1.0)
 	_mat_core.set_shader_parameter("glow_color", Color(0.55, 0.9, 1.0))
 	_plume = _cone(radius, radius * 0.3, _mat_plume)
 	_core = _cone(radius * CORE_RADIUS, radius * 0.08, _mat_core)
+	_mat_haze = VfxKit.distort_material(2, HAZE_STRENGTH, 3.0, 5.0)
+	_haze = _cone(radius * HAZE_WIDTH, radius * HAZE_WIDTH * 0.8, _mat_haze)
 	var flare := ShaderMaterial.new()
 	flare.shader = FLARE_SHADER
 	flare.set_shader_parameter("tint", COLOR)
@@ -130,7 +142,7 @@ func ignite() -> void:
 	_kick = IGNITE_KICK
 	if kit != null and is_inside_tree():
 		var back: Vector3 = global_transform.basis.z.normalized()
-		kit.flash(global_position + back * length * 0.2, radius * 14.0, COLOR, 0.22, 4.0)
+		kit.flash(global_position + back * length * 0.2, radius * 14.0, COLOR, 0.22, 4.0, 0.8)
 		kit.ring(global_position + back * length * 0.15, back, radius * 22.0, 0.35, COLOR)
 
 
@@ -148,6 +160,7 @@ func _apply(_delta: float) -> void:
 	_plume.visible = on
 	_core.visible = on
 	_glow.visible = on
+	_haze.visible = on
 	if _sparks != null:
 		_sparks.emitting = k > 0.5
 	if _light != null:
@@ -160,6 +173,8 @@ func _apply(_delta: float) -> void:
 	var w: float = 0.6 + 0.4 * k
 	_place_cone(_plume, l, w * (1.0 + _kick * 0.3))
 	_place_cone(_core, l * CORE_LENGTH, w)
+	_place_cone(_haze, l * HAZE_LENGTH, w)
+	_mat_haze.set_shader_parameter("fade", k * (1.0 + _kick))
 	_mat_plume.set_shader_parameter("throttle", k)
 	_mat_core.set_shader_parameter("throttle", k)
 	_glow.scale = Vector3.ONE * radius * 7.0 * (0.6 + 0.4 * k) * (1.0 + _kick)

@@ -1,12 +1,14 @@
 # 暴走モードの双剣の光の刃のエフェクト（見た目だけ）。剣の半分（Half_A・Half_B）1本ぶん。
 # 光の刃（Ext_Core：白く熱い芯、Ext_Aura：外の光の殻）に fx_energy_blade.gdshader を付け、刀身のまわりを赤く照らす光、
-# 刀身から立ちのぼる火の粉、ときどき刀身を走る小さな電撃を出す。出の強さ level は光の刃の伸び具合に合わせて画面が入れる。
+# 刀身から立ちのぼる火の粉、ときどき刀身を走る小さな電撃、刀身のまわりで景色が揺らぐ熱の陽炎（fx_distort.gdshader）を出す。
+# 光は明るさ 1 を超える色で描き、画面の光のにじみに拾わせる。出の強さ level は光の刃の伸び具合に合わせて画面が入れる。
 extends Node3D
 
 const BladeTrail := preload("res://view/arena3d/blade_trail.gd")
 const BLADE_SHADER := preload("res://view/shaders/fx/fx_energy_blade.gdshader")
 const SPARK_SHADER := preload("res://view/shaders/fx/fx_spark.gdshader")
 const SABER_SHADER := preload("res://view/shaders/fx/fx_saber.gdshader")
+const VfxKit := preload("res://view/arena3d/vfx_kit.gd")
 
 ## 刀身を照らす光（強さ・届く距離 m）
 const LIGHT_ENERGY: float = 0.8
@@ -25,6 +27,13 @@ const ARC_LIFE: float = 0.07
 const ARC_SEGMENTS: int = 7
 const ARC_JITTER: float = 0.09
 const ARC_WIDTH: float = 0.018
+## 光の刃（芯・外の殻）・光の帯の明るさ
+const CORE_INTENSITY: float = 4.6
+const AURA_INTENSITY: float = 3.4
+const SABER_INTENSITY: float = 3.4
+## 陽炎の幅（m。剣の m）と、景色をずらす量（画面の幅に対する割合）
+const HAZE_WIDTH: float = 0.9
+const HAZE_STRENGTH: float = 0.018
 
 var trail: BladeTrail
 var level: float = 0.0
@@ -35,6 +44,8 @@ var _light: OmniLight3D
 var _embers: CPUParticles3D
 var _saber: MeshInstance3D
 var _saber_mat: ShaderMaterial
+var _haze: MeshInstance3D
+var _haze_mat: ShaderMaterial
 var _arc_mesh: ImmediateMesh
 var _arc: MeshInstance3D
 ## 電撃：[始まりの割合, 終わりの割合, 経った時間, 種]
@@ -89,6 +100,7 @@ func setup(ext: Node3D, blade_trail: BladeTrail, seed: float) -> void:
 	add_child(_embers)
 	_saber_mat = ShaderMaterial.new()
 	_saber_mat.shader = SABER_SHADER
+	_saber_mat.set_shader_parameter("intensity", SABER_INTENSITY)
 	var sq := QuadMesh.new()
 	sq.size = Vector2.ONE
 	_saber = MeshInstance3D.new()
@@ -98,6 +110,14 @@ func setup(ext: Node3D, blade_trail: BladeTrail, seed: float) -> void:
 	_saber.top_level = true
 	_saber.visible = false
 	add_child(_saber)
+	_haze_mat = VfxKit.distort_material(4, HAZE_STRENGTH, 2.0, 5.0)
+	_haze = MeshInstance3D.new()
+	_haze.mesh = sq
+	_haze.material_override = _haze_mat
+	_haze.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_haze.top_level = true
+	_haze.visible = false
+	add_child(_haze)
 	_arc_mesh = ImmediateMesh.new()
 	_arc = MeshInstance3D.new()
 	_arc.mesh = _arc_mesh
@@ -123,6 +143,7 @@ func _process(delta: float) -> void:
 		m.set_shader_parameter("glow_color", color)
 	_light.visible = on
 	_saber.visible = on
+	_haze.visible = on
 	_embers.emitting = on and level > 0.5
 	if not on:
 		_arcs.clear()
@@ -178,6 +199,10 @@ func _place_saber(base: Vector3, tip: Vector3) -> void:
 	_saber.global_transform = Transform3D(Basis(x * width, -z * ext_len, n), (from + tip) * 0.5)
 	_saber_mat.set_shader_parameter("level", level)
 	_saber_mat.set_shader_parameter("glow_color", color)
+	# 陽炎：刀身の根元から光の刃の先まで、光の帯より広く
+	var hw: float = HAZE_WIDTH * scale_k
+	_haze.global_transform = Transform3D(Basis(x * hw, -z * reach, n), (base + tip) * 0.5)
+	_haze_mat.set_shader_parameter("fade", level)
 
 
 ## 電撃：ときどき刀身の 2 点の間に、折れ曲がった細い光を一瞬出す（カメラを向いた帯）
@@ -227,5 +252,5 @@ func _blade_mat(core: bool) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = BLADE_SHADER
 	m.set_shader_parameter("is_core", 1.0 if core else 0.0)
-	m.set_shader_parameter("intensity", 3.6 if core else 2.8)
+	m.set_shader_parameter("intensity", CORE_INTENSITY if core else AURA_INTENSITY)
 	return m

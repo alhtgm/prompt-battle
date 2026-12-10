@@ -1,5 +1,6 @@
 # 人型メカの剣を振ったときの光（見た目だけ）。刀身の通った跡を残す刃の軌跡と、当たったときの演出（vfx_kit.gd）を出す。
 # 軌跡は刀身の根元と先を毎フレーム記録した帯で、先頭の縁が白く熱く、後ろはシアンから深い青になってノイズで崩れて消える（fx_trail.gdshader）。
+# 軌跡の後ろは空気が揺らぐように景色をゆがめる（fx_distort.gdshader）。光は明るさ 1 を超える色で描き、画面の光のにじみに拾わせる。
 # 振っている間は刀身の発光も強める。構えている間（振っていない間）は刃先がゆっくり明滅し、ときどき小さな光の粒がこぼれる。
 extends Node3D
 
@@ -25,6 +26,9 @@ const IDLE_MOTE_LIFE: float = 1.4
 const IDLE_MOTE_SIZE: float = 0.05
 ## 当たったときの、当たりの演出の大きさ（段ごと：縦切り・横切り・回転切り）
 const IMPACT_SIZE: Array[float] = [1.0, 1.0, 1.4]
+## 軌跡の明るさと、軌跡の後ろのゆがみの量（画面の幅に対する割合）
+const TRAIL_INTENSITY: float = 2.2
+const TRAIL_HAZE: float = 0.022
 ## 軌跡の色：ふだん（芯・光・奥）と、暴走モード（赤）
 const CORE_COLOR := Color(0.9, 0.98, 1.0)
 const GLOW_COLOR := Color(0.2, 0.78, 1.0)
@@ -53,6 +57,7 @@ var _mat: ShaderMaterial
 var _samples: Array = []
 var _mesh: ImmediateMesh
 var _trail: MeshInstance3D
+var _haze: MeshInstance3D
 ## 刀身の発光の材質と、もとの強さ
 var _blade_mats: Array[BaseMaterial3D] = []
 var _blade_base_energy: Array[float] = []
@@ -67,6 +72,7 @@ func setup(w: Node3D) -> void:
 	add_child(kit)
 	var mat := ShaderMaterial.new()
 	mat.shader = TRAIL_SHADER
+	mat.set_shader_parameter("intensity", TRAIL_INTENSITY)
 	_mat = mat
 	_mesh = ImmediateMesh.new()
 	_trail = MeshInstance3D.new()
@@ -76,6 +82,13 @@ func setup(w: Node3D) -> void:
 	_trail.top_level = true
 	_trail.extra_cull_margin = 16384.0
 	add_child(_trail)
+	_haze = MeshInstance3D.new()
+	_haze.mesh = _mesh
+	_haze.material_override = VfxKit.distort_material(3, TRAIL_HAZE, 2.5, 6.0)
+	_haze.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_haze.top_level = true
+	_haze.extra_cull_margin = 16384.0
+	add_child(_haze)
 	if w == null:
 		return
 	var root: Node = w.find_child("Blade_Root*", true, false)
