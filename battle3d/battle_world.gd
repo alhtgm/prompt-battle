@@ -230,6 +230,11 @@ func has_fallen(i: int) -> bool:
 	return robots[i].global_position.y < float(data.cfg["fall_y"])
 
 
+## 落ちた機体を止める高さ（落下線の fall_stop_depth 下）
+func fall_stop_y() -> float:
+	return float(data.cfg["fall_y"]) - float(data.cfg["fall_stop_depth"])
+
+
 func time_left() -> float:
 	return maxf(0.0, time_limit - time)
 
@@ -237,6 +242,7 @@ func time_left() -> float:
 # ---- 刻みごとのルール ----
 
 func _physics_process(delta: float) -> void:
+	_hold_fallen()  # 決着のあとも物理は動くので、試合の前に止める
 	for i: int in robots.size():
 		_pre_vel[i] = robots[i].linear_velocity
 	if robots.size() < 2 or over:
@@ -266,6 +272,15 @@ func _physics_process(delta: float) -> void:
 		_boost_pads(i, delta)  # 加速板
 	_unstick(delta)
 	_check_over()
+
+
+## 止める高さより下まで落ちた機体を、その高さで止める（落ち続けて高さが極端な値になるのを防ぐ）
+func _hold_fallen() -> void:
+	var stop_y: float = fall_stop_y()
+	for r: RobotBody in robots:
+		var p: Vector3 = r.global_position
+		if p.y < stop_y:
+			_teleport(r, Transform3D(r.global_transform.basis, Vector3(p.x, stop_y, p.z)))
 
 
 # ---- 操縦士 ----

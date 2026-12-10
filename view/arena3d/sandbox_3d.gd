@@ -707,7 +707,8 @@ func _update_hud() -> void:
 
 
 func _update_camera(delta: float) -> void:
-	var target: Vector3 = robot_view.global_position
+	var subject: Robot3DView = robot_views[_cam_subject()]
+	var target: Vector3 = _cam_target(subject)
 	if not _chase:
 		var over: Vector3 = CLASSIC_OVERVIEW_POS if _cam_mode == CAM_CLASSIC else _overview_pos()
 		camera.global_position = camera.global_position.lerp(over, minf(1.0, CHASE_FOLLOW * delta))
@@ -723,7 +724,7 @@ func _update_camera(delta: float) -> void:
 			up = _cam_dist * sin(deg_to_rad(_cam_pitch_deg))
 		CAM_CLASSIC:
 			# 機体の真後ろを追う（機体が曲がるとカメラも回る）
-			var rf: Vector3 = robot_view.global_transform.basis.x
+			var rf: Vector3 = subject.global_transform.basis.x
 			rf = Vector3(rf.x, 0, rf.z)
 			fwd = rf.normalized() if rf.length_squared() > 1e-4 else fwd
 			_cam_yaw = atan2(fwd.z, fwd.x)
@@ -740,6 +741,20 @@ func _update_camera(delta: float) -> void:
 	if _shake > 0.0:
 		var t: float = float(Time.get_ticks_msec()) * 0.001
 		camera.global_position += Vector3(sin(t * 61.0), sin(t * 47.0 + 1.0), sin(t * 53.0 + 2.0)) * _shake * SHAKE_MAX
+
+
+## カメラが映す機体の番号。見ている機体が落下線より下に落ちたら、落ちていない相手（勝った機体）を映す
+## （落ちていく機体を追うと、霧の中へ下りていってステージも相手も見えなくなる）
+func _cam_subject() -> int:
+	if world.has_fallen(_followed) and world.robots.size() > 1 and not world.has_fallen(1 - _followed):
+		return 1 - _followed
+	return _followed
+
+
+## カメラが向く先。落下線より下へは下ろさない（2体とも落ちたときも、カメラは落下線のあたりで止まる）
+func _cam_target(subject: Robot3DView) -> Vector3:
+	var p: Vector3 = subject.global_position
+	return Vector3(p.x, maxf(p.y, float(world.data.cfg["fall_y"])), p.z)
 
 
 ## カメラの水平の向き（画面の奥）
