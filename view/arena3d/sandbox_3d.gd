@@ -29,7 +29,7 @@ const MockBrain := preload("res://agent/mock_brain.gd")
 const Rng := preload("res://core/rng.gd")
 
 ## G で順に替えるステージ（stages3d.json のID）。替えるときはシーンを読み直すので、番号は static で残す
-const STAGE_IDS: Array[String] = ["terrace", "bowl", "boost"]
+const STAGE_IDS: Array[String] = ["terrace", "bowl", "boost", "meadow"]
 static var _stage_index: int = 0
 const ROBOT_COLORS: Array[Color] = [Color(0.85, 0.35, 0.15), Color(0.2, 0.45, 0.85)]
 const ROBOT_NAMES: Array[String] = ["赤", "青"]

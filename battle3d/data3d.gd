@@ -6,6 +6,7 @@ extends RefCounted
 const RAMP_DIRS: Array[int] = [0, 90, 180, 270]
 const GameData := preload("res://core/game_data.gd")
 const Chassis3D := preload("res://battle3d/chassis3d.gd")
+const Terrain3D := preload("res://battle3d/terrain3d.gd")
 
 ## battle3d.robot に必要な数値と、その下限
 const ROBOT_NUMBERS: Dictionary = {
@@ -233,14 +234,62 @@ func _load_stages(stages_json: Variant) -> void:
 		_check_list(s, "spawns", where, true, _check_spawn)
 		_check_list(s, "boost_pads", where, false, _check_boost_pad)
 		_check_list(s, "props", where, false, _check_prop)
+		if s.has("terrain"):
+			_check_terrain(s["terrain"], where)
 		if s.has("sudden_death") and not (s["sudden_death"] is bool):
 			errors.append("%s：sudden_death は true か false にする" % where)
 		if s.get("spawns") is Array and (s["spawns"] as Array).size() != 2:
 			errors.append("%s：spawns は2つにする" % where)
 		if errors.size() == before:
 			_resolve_props(s)
+			_fit_to_terrain(s)
 			stages.append(s)
 			stages_by_id[id] = s
+
+
+## 起伏のある地面 { half: 格子の半分の大きさ（m。1 m おきの格子）, hills: [{ pos: [x, z], radius, height }],
+## rim: { width, height }（外周の土手。省略できる）, ripple: 細かいうねりの高さ（省略で 0） }
+func _check_terrain(t: Variant, where: String) -> void:
+	var w: String = "%s：terrain" % where
+	if not (t is Dictionary):
+		errors.append("%s は { } にする" % w)
+		return
+	var d: Dictionary = t
+	_check_number(d, "half", 2.0, w)
+	if _is_finite_number(d.get("half")) and float(d["half"]) != floorf(float(d["half"])):
+		errors.append("%s：half は整数（m）にする" % w)
+	if d.has("ripple"):
+		_check_number(d, "ripple", 0.0, w)
+	if d.has("rim"):
+		if not (d["rim"] is Dictionary):
+			errors.append("%s：rim は { width, height } にする" % w)
+		else:
+			_check_number(d["rim"], "width", 0.1, w + ".rim")
+			_check_number(d["rim"], "height", 0.0, w + ".rim")
+	var hills: Variant = d.get("hills", [])
+	if not (hills is Array):
+		errors.append("%s：hills は [ ] にする" % w)
+		return
+	for i: int in (hills as Array).size():
+		var h: Variant = hills[i]
+		var hw: String = "%s.hills[%d]" % [w, i]
+		if not (h is Dictionary) or not _is_vec((h as Dictionary).get("pos"), 2, -INF):
+			errors.append("%s：pos は数2つ [x, z] にする" % hw)
+			continue
+		_check_number(h, "radius", 0.1, hw)
+		_check_number(h, "height", -INF, hw)
+
+
+## 起伏のある地面のステージで、出る位置の高さ（y）を地面に合わせ、障害物の底を地面に少し埋める（坂に置いても浮かないように）
+func _fit_to_terrain(s: Dictionary) -> void:
+	var t: Variant = s.get("terrain")
+	if not (t is Dictionary):
+		return
+	for sp: Dictionary in s["spawns"]:
+		sp["y"] = Terrain3D.height(t, float(sp["x"]), float(sp["z"]))
+	for p: Dictionary in s.get("props", []):
+		var pos: Array = p["pos"]
+		pos[1] = Terrain3D.lowest_under(t, float(pos[0]), float(pos[2]), float(p["radius"])) - 0.15
 
 
 func _check_box(e: Dictionary, w: String) -> void:

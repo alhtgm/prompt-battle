@@ -5,6 +5,7 @@ extends Node3D
 
 const StageBuilder := preload("res://battle3d/stage_builder.gd")
 const Data3D := preload("res://battle3d/data3d.gd")
+const TerrainView := preload("res://view/arena3d/terrain3d_view.gd")
 
 const FLOOR_COLOR := Color(0.36, 0.36, 0.38)
 const RAISED_COLOR := Color(0.55, 0.47, 0.36)
@@ -36,6 +37,10 @@ func setup(stage: Dictionary, fall_y: float) -> void:
 	_stage = stage
 	_checker = _checker_texture()
 	_build_boxes()
+	if stage.get("terrain") is Dictionary:
+		var terrain := TerrainView.new()
+		add_child(terrain)
+		terrain.setup(stage)
 	for r: Dictionary in stage.get("ramps", []):
 		var prism := PrismMesh.new()
 		var size: Array = r["size"]
@@ -61,6 +66,9 @@ func _build_boxes() -> void:
 			(mi as MeshInstance3D).queue_free()
 	_box_meshes.clear()
 	for b: Dictionary in _stage.get("boxes", []):
+		if bool(b.get("invisible", false)):
+			_box_meshes.append(null)  # 見えない壁
+			continue
 		_box_meshes.append(_box_mesh(Data3D.vec3(b["pos"]), Data3D.vec3(b["size"])))
 
 

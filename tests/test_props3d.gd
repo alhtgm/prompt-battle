@@ -36,7 +36,8 @@ func test_props_stay_clear_of_spawns_ramps_pads_and_collapse() -> void:
 			var pos: Vector3 = Data3D.vec3(p["pos"])
 			var r: float = float(p["radius"])
 			var c := Vector2(pos.x, pos.z)
-			check(maxf(absf(c.x), absf(c.y)) + r <= min_half, "%s：サドンデスで崩れない範囲にある" % s["id"])
+			if bool(s.get("sudden_death", false)):
+				check(maxf(absf(c.x), absf(c.y)) + r <= min_half, "%s：サドンデスで崩れない範囲にある" % s["id"])
 			for sp: Dictionary in s["spawns"]:
 				check(c.distance_to(Vector2(float(sp["x"]), float(sp["z"]))) >= r + 2.0, "%s：出る位置から離れている" % s["id"])
 			for pad: Dictionary in s.get("boost_pads", []):

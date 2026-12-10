@@ -3,6 +3,7 @@
 extends RefCounted
 
 const Data3D := preload("res://battle3d/data3d.gd")
+const Terrain3D := preload("res://battle3d/terrain3d.gd")
 
 ## 当たり判定の層：ステージ（床・坂・壁）と機体と、動く障害物（ドラム缶）
 const LAYER_STAGE: int = 1
@@ -28,6 +29,14 @@ static func build(parent: Node3D, stage: Dictionary) -> Array[StaticBody3D]:
 		shape.radius = float(p["radius"])
 		shape.height = float(p["height"])
 		out.append(_add_body(parent, shape, prop_transform(p).translated_local(Vector3(0, shape.height * 0.5, 0))))
+	# 起伏のある地面（箱の後ろに足す。サドンデスは箱だけを崩す）
+	if stage.get("terrain") is Dictionary:
+		var t: Dictionary = stage["terrain"]
+		var hm := HeightMapShape3D.new()
+		hm.map_width = Terrain3D.grid_size(t)
+		hm.map_depth = Terrain3D.grid_size(t)
+		hm.map_data = Terrain3D.grid(t)
+		out.append(_add_body(parent, hm, Transform3D.IDENTITY))
 	return out
 
 

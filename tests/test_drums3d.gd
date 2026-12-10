@@ -56,7 +56,8 @@ func test_every_stage_places_movable_drums() -> void:
 		(Engine.get_main_loop() as SceneTree).root.add_child(w)
 		w.setup(d, str(s["id"]), 2)
 		var n: int = (s.get("props", []) as Array).filter(func(p: Dictionary) -> bool: return bool(p["movable"])).size()
-		check(n > 0, "%s にドラム缶がある" % s["id"])
+		if str(s["id"]) != "meadow":
+			check(n > 0, "%s にドラム缶がある" % s["id"])  # 草原は仕掛けのないステージ
 		check_eq(w.drums.drums.size(), n, "%s：ドラム缶が全部置かれる" % s["id"])
 		for dr in w.drums.drums:
 			check(dr.body.collision_layer == StageBuilder.LAYER_PROP, "%s：ドラム缶の当たり判定の層" % s["id"])
