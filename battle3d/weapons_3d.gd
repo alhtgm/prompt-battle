@@ -355,12 +355,14 @@ func _update_rockets(delta: float) -> void:
 		var at: Variant = null
 		var direct: bool = false
 		# この刻みに進んだ線を、ステージと機体の本当の当たり判定（自分は除く）に当てる。先に当たった方で止まる
-		var q := PhysicsRayQueryParameters3D.create(prev, r.pos, StageBuilder.LAYER_STAGE | StageBuilder.LAYER_ROBOT,
-			[world.robots[r.owner].get_rid()])
+		var q := PhysicsRayQueryParameters3D.create(prev, r.pos,
+			StageBuilder.LAYER_STAGE | StageBuilder.LAYER_ROBOT | StageBuilder.LAYER_PROP, [world.robots[r.owner].get_rid()])
 		var hit: Dictionary = space.intersect_ray(q)
+		var drum: int = -1
 		if not hit.is_empty():
 			at = hit["position"]
 			direct = target != null and hit["collider"] == target
+			drum = world.drums.index_of(hit["collider"]) if world.drums != null else -1
 		# 爆発する弾（ロケット）は、機体のすぐ脇をかすめても直撃にする（hit_radius）
 		if not direct and target != null and float(cfg["splash_radius"]) > 0.0:
 			var end: Vector3 = at if at != null else r.pos
@@ -371,8 +373,12 @@ func _update_rockets(delta: float) -> void:
 		if at != null:
 			if float(cfg["splash_radius"]) > 0.0:
 				_explode(r, at, direct)
+				if world.drums != null:
+					world.drums.splash(at, float(cfg["splash_radius"]), r.damage, r.owner)  # 爆風でドラム缶も削る
 			else:
 				_bullet_hit(r, at, direct)
+				if drum >= 0:
+					world.drums.hit(drum, r.damage, r.owner)  # 弾がドラム缶に当たった
 			rockets.remove_at(k)
 		elif r.life <= 0.0 or r.pos.y < float(world.data.cfg["fall_y"]):
 			rockets.remove_at(k)

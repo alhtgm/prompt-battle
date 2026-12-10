@@ -1265,6 +1265,9 @@ func _hold_weapon() -> void:
 		_grip_a = (ga as Node3D).position if ga is Node3D else Vector3.ZERO
 		ext_a = half_a.find_child(EXT_A, true, false) as Node3D
 		ext_b = half_b.find_child(EXT_B, true, false) as Node3D
+		for ext: Node3D in [ext_a, ext_b]:
+			if ext != null:
+				ext.visible = false  # 暴走で伸びる光の刃は、ふだん隠れている（最初の更新を待たずに隠す）
 		# 左手の握り：片刃で右手に持った Half_A の置き場所（骨格の座標）を左右反転し、
 		# Half_B（Half_A を刃の上側の軸まわりに 180 度回した形）を前の刃の形へ戻して重ねる。それを左手の骨から見た置き場所にする
 		var r: Transform3D = skeleton.get_bone_global_rest(i) * w.transform * _relative_to(w, half_a) * Transform3D(Basis.IDENTITY, -_grip_a)

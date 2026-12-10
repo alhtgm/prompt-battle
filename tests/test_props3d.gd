@@ -53,7 +53,8 @@ func test_props_stay_clear_of_spawns_ramps_pads_and_collapse() -> void:
 				check(maxf(gx, gz) >= r + 0.5, "%s：坂に重ならない" % s["id"])
 
 
-func test_prop_blocks_like_a_wall() -> void:
+func test_prop_has_collision() -> void:
+	# 動かない障害物は壁の層、動くドラム缶はドラム缶の層に、置いた所で当たり判定がある
 	var d := _data()
 	for id: String in ["terrace", "bowl", "boost"]:
 		var w := BattleWorld.new()
@@ -63,7 +64,7 @@ func test_prop_blocks_like_a_wall() -> void:
 		var p: Dictionary = (w.stage["props"] as Array)[0]
 		var q := PhysicsPointQueryParameters3D.new()
 		q.position = Data3D.vec3(p["pos"]) + Vector3(0, float(p["height"]) * 0.5, 0)
-		q.collision_mask = StageBuilder.LAYER_STAGE
+		q.collision_mask = StageBuilder.LAYER_PROP if bool(p["movable"]) else StageBuilder.LAYER_STAGE
 		var hits: Array[Dictionary] = w.get_world_3d().direct_space_state.intersect_point(q)
 		check(hits.size() > 0, "%s：障害物の中は当たり判定がある" % id)
 		w.queue_free()

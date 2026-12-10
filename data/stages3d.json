@@ -8,11 +8,12 @@
     "spawns": "出る位置 { x, z, y（地面の高さ。省略で 0）, facing_deg } を2つ",
     "sudden_death": "true なら、試合の終盤に外周の床が崩れる（rules.json の battle3d.gimmicks.sudden_death）。省略で false",
     "boost_pads": "加速板（跳ね板）{ pos: 板の中心 [x, 板の高さ, z], size: [x, z] }。乗ると、入った向きへ放物線を描いて跳ねる。省略できる",
-    "props": "障害物 { type: prop_types の名前, pos: 底面の中心 [x, y, z], yaw_deg: 向き（省略で 0） }。動かない（壁と同じ当たり判定）。CPU は経路探索でよける。サドンデスで崩れる外周（中心から min_half より外）には置かない。省略できる",
-    "prop_types": "障害物の種類。model：見た目の3Dモデル（底が高さ0・高さ1にそろえたもの。height 倍して置く）、height：高さ（m）、radius：当たり判定の円柱の半径（m）"
+    "props": "障害物 { type: prop_types の名前, pos: 底面の中心 [x, y, z], yaw_deg: 向き（省略で 0） }。movable でない種類は動かない（壁と同じ当たり判定）で、CPU は経路探索でよける。movable の種類は押すと動き、攻撃すると爆発する（rules.json の battle3d.gimmicks.drum）。サドンデスで崩れる外周（中心から min_half より外）には置かない。省略できる",
+    "prop_types": "障害物の種類。model：見た目の3Dモデル（底が高さ0・高さ1にそろえたもの。height 倍して置く）、height：高さ（m）、radius：当たり判定の円柱の半径（m）、movable：true なら押せて爆発するドラム缶（省略で false）"
   },
   "prop_types": {
-    "drums": { "model": "res://assets/models/props/obstacle_drums.glb", "height": 1.6, "radius": 0.8 }
+    "drums": { "model": "res://assets/models/props/obstacle_drums.glb", "height": 1.6, "radius": 0.8 },
+    "drum": { "model": "res://assets/models/props/drum_hazard.glb", "height": 1.1, "radius": 0.38, "movable": true }
   },
   "stages": [
     {
@@ -42,8 +43,12 @@
         { "pos": [-12, -12], "size": [6, 6] }
       ],
       "props": [
-        { "type": "drums", "pos": [-8, 0, -7], "yaw_deg": 0 },
-        { "type": "drums", "pos": [8, 0, 7], "yaw_deg": 180 }
+        { "type": "drum", "pos": [-7.54, 0, -7], "yaw_deg": 0 },
+        { "type": "drum", "pos": [-8.23, 0, -6.6], "yaw_deg": 70 },
+        { "type": "drum", "pos": [-8.23, 0, -7.4], "yaw_deg": 140 },
+        { "type": "drum", "pos": [7.54, 0, 7], "yaw_deg": 180 },
+        { "type": "drum", "pos": [8.23, 0, 6.6], "yaw_deg": 250 },
+        { "type": "drum", "pos": [8.23, 0, 7.4], "yaw_deg": 320 }
       ],
       "spawns": [
         { "x": -11, "z": 6, "facing_deg": 0 },
@@ -83,8 +88,12 @@
         { "pos": [0, 0], "size": [4, 4] }
       ],
       "props": [
-        { "type": "drums", "pos": [9, 2, 9], "yaw_deg": 45 },
-        { "type": "drums", "pos": [-9, 2, -9], "yaw_deg": 225 }
+        { "type": "drum", "pos": [9.33, 2, 9.33], "yaw_deg": 45 },
+        { "type": "drum", "pos": [8.56, 2, 9.12], "yaw_deg": 115 },
+        { "type": "drum", "pos": [9.12, 2, 8.56], "yaw_deg": 185 },
+        { "type": "drum", "pos": [-9.33, 2, -9.33], "yaw_deg": 225 },
+        { "type": "drum", "pos": [-8.56, 2, -9.12], "yaw_deg": 295 },
+        { "type": "drum", "pos": [-9.12, 2, -8.56], "yaw_deg": 5 }
       ],
       "spawns": [
         { "x": -9, "y": 2, "z": 9, "facing_deg": -45 },
@@ -118,8 +127,12 @@
         { "pos": [9, 0, 9], "size": [2.5, 2.5] }
       ],
       "props": [
-        { "type": "drums", "pos": [-8, 0, 6], "yaw_deg": 30 },
-        { "type": "drums", "pos": [8, 0, -6], "yaw_deg": 210 }
+        { "type": "drum", "pos": [-7.6, 0, 6.23], "yaw_deg": 30 },
+        { "type": "drum", "pos": [-8.4, 0, 6.23], "yaw_deg": 100 },
+        { "type": "drum", "pos": [-8, 0, 5.54], "yaw_deg": 170 },
+        { "type": "drum", "pos": [7.6, 0, -6.23], "yaw_deg": 210 },
+        { "type": "drum", "pos": [8.4, 0, -6.23], "yaw_deg": 280 },
+        { "type": "drum", "pos": [8, 0, -5.54], "yaw_deg": 350 }
       ],
       "spawns": [
         { "x": -11, "z": 9, "facing_deg": 0 },

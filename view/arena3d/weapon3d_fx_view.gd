@@ -59,6 +59,13 @@ const DIRT_COLOR := Color(0.55, 0.48, 0.38)
 const MARK_SIZE: float = 0.16
 const MARK_SEC: float = 5.0
 const MARK_MAX: int = 48
+## ドラム缶の爆発：火の玉の大きさ（m）と秒数、黒煙の粒の数、破片の数、焦げ跡の大きさ（m）
+const DRUM_FIREBALL: float = 2.6
+const DRUM_FIREBALL_SEC: float = 0.35
+const DRUM_SMOKE: int = 7
+const DRUM_DEBRIS: int = 12
+const DRUM_SCORCH: float = 2.6
+const DRUM_FIRE_COLOR := Color(2.0, 0.85, 0.22)
 ## 衝撃波・EMP の輪と球が広がる秒数
 const SHOCK_SEC: float = 0.5
 const EMP_SEC: float = 0.55
@@ -179,6 +186,8 @@ func _on_event(e: Dictionary) -> void:
 			_light(e["pos"], BLAST_COLOR, BLAST_SEC, 1.5)
 		"lift":
 			_flash(e["pos"], LIFT_COLOR, LIFT_SEC, LIFT_SIZE)
+		"drum_explode":
+			_drum_blast(e)
 		"strike", "bumper":
 			var big: bool = str(e["type"]) == "bumper"
 			_flash(e["pos"], IMPACT_COLOR, IMPACT_SEC, IMPACT_SIZE * (1.4 if big else 1.0))
@@ -376,6 +385,23 @@ func _bullet_impact(e: Dictionary) -> void:
 	_add_mark(pos, n, id)
 
 
+## ドラム缶の爆発：白い閃光、ふくらむ火の玉、地面を走る衝撃のゆがみ、飛び散る火花と破片と火の粉、立ちのぼる黒煙、強い光、地面の焦げ跡
+func _drum_blast(e: Dictionary) -> void:
+	var pos: Vector3 = e["pos"]
+	var r: float = float(e.get("radius", 4.0))
+	kit.flash(pos, r * 0.7, Color(1.0, 0.8, 0.5), 0.1, 6.0, 0.5)
+	_flash(pos, DRUM_FIRE_COLOR, DRUM_FIREBALL_SEC, DRUM_FIREBALL)
+	_flash(pos + Vector3.UP * 0.7, BLAST_COLOR * 0.7, DRUM_FIREBALL_SEC * 1.3, DRUM_FIREBALL * 0.6)
+	kit.sparks(pos, Vector3.UP, 30, Vector2(8.0, 18.0), Color(1.0, 0.6, 0.2), 0.5, 160.0, 9.0, 0.03, 0.3)
+	kit.debris(pos, Vector3.UP, DRUM_DEBRIS, Vector2(5.0, 11.0))
+	kit.embers(pos, 24, Color(1.0, 0.5, 0.15), 1.4)
+	kit.smoke(pos + Vector3.UP * 0.8, DRUM_SMOKE, Vector2(1.2, 2.6), 2.6, Color(0.22, 0.2, 0.19))
+	_light(pos, DRUM_FIRE_COLOR, 0.5, 2.0)
+	var ground: Vector3 = _ground_below(pos)
+	kit.shockwave(ground + Vector3.UP * 0.1, Vector3.UP, r * 1.6, 0.45)
+	_add_mark(ground, Vector3.UP, float(e.get("drum", 0)) + 100.0, DRUM_SCORCH)
+
+
 ## 当たった面の外向き（弾の進む線の前後に光線を当てて調べる。見つからなければ 0）
 func _surface_normal(pos: Vector3, dir: Vector3) -> Vector3:
 	if not is_inside_tree():
@@ -386,10 +412,10 @@ func _surface_normal(pos: Vector3, dir: Vector3) -> Vector3:
 
 
 ## 弾の跡：面に貼り付く暗い丸。MARK_SEC 秒で薄れて消え、MARK_MAX を超えたら古いものから消す
-func _add_mark(pos: Vector3, n: Vector3, id: float) -> void:
+func _add_mark(pos: Vector3, n: Vector3, id: float, size: float = MARK_SIZE) -> void:
 	var mi := MeshInstance3D.new()
 	var q := QuadMesh.new()
-	q.size = Vector2.ONE * MARK_SIZE * (0.8 + 0.4 * absf(_hash(id, 8.0)))
+	q.size = Vector2.ONE * size * (0.8 + 0.4 * absf(_hash(id, 8.0)))
 	mi.mesh = q
 	var m := StandardMaterial3D.new()
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA

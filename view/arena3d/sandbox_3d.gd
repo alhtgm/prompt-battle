@@ -16,6 +16,7 @@ const Data3D := preload("res://battle3d/data3d.gd")
 const BattleWorld := preload("res://battle3d/battle_world.gd")
 const ManualInput := preload("res://battle3d/manual_input.gd")
 const StageView := preload("res://view/arena3d/stage_view.gd")
+const DrumsView := preload("res://view/arena3d/drums3d_view.gd")
 const Robot3DView := preload("res://view/arena3d/robot3d_view.gd")
 const Robot3DFxView := preload("res://view/arena3d/robot3d_fx_view.gd")
 const Mech3DView := preload("res://view/arena3d/mech3d_view.gd")
@@ -182,6 +183,9 @@ func _ready() -> void:
 	add_child(stage_view)
 	stage_view.setup(world.stage, float(data.cfg["fall_y"]))
 	stage_view.follow(world)
+	var drums_view := DrumsView.new()
+	add_child(drums_view)
+	drums_view.setup(world)
 	_chassis_data = data.chassis
 	for i: int in world.robots.size():
 		robot_views.append(null)
@@ -607,6 +611,10 @@ func _read_log() -> void:
 			"self_destruct":
 				_lines.append("%5.1fs %s が自爆した%s" % [e["t"], ROBOT_NAMES[e["robot"]],
 					"（%.0f）" % float(e["damage"]) if e["hit"] else "（届かない）"])
+				_shake = maxf(_shake, 1.0)
+			"drum_explode":
+				var dd: Array = e["damage"]
+				_lines.append("%5.1fs ドラム缶が爆発！　赤 -%.1f / 青 -%.1f" % [e["t"], dd[0], dd[1] if dd.size() > 1 else 0.0])
 				_shake = maxf(_shake, 1.0)
 			"collapse_warn":
 				_lines.append("%5.1fs 床が崩れる！（%.0f 秒後）" % [e["t"], float(e["at"]) - float(e["t"])])

@@ -11,6 +11,7 @@ const Observation3D := preload("res://battle3d/observation_3d.gd")
 const Weapons3D := preload("res://battle3d/weapons_3d.gd")
 const Skills3D := preload("res://battle3d/skills_3d.gd")
 const SuddenDeath3D := preload("res://battle3d/sudden_death_3d.gd")
+const Drums3D := preload("res://battle3d/drums_3d.gd")
 const Chassis3D := preload("res://battle3d/chassis3d.gd")
 const Rng := preload("res://core/rng.gd")
 
@@ -45,6 +46,8 @@ var _seed: int = 1
 var blasting: bool = false
 ## サドンデス（終盤に外周の床が崩れる）
 var sudden_death: SuddenDeath3D
+## 押せて爆発するドラム缶
+var drums: Drums3D
 
 ## 試合の経過時間（秒）と制限時間
 var time: float = 0.0
@@ -94,6 +97,7 @@ func setup(game_data: Data3D, stage_id: String, robot_count: int = 2) -> void:
 	weapons = Weapons3D.new(self)
 	skills = Skills3D.new(self)
 	sudden_death = SuddenDeath3D.new(self)
+	drums = Drums3D.new(self)
 	restart()
 
 
@@ -182,6 +186,8 @@ func restart() -> void:
 		weapons.reset()
 	if skills != null:
 		skills.reset()
+	if drums != null:
+		drums.reset()
 	if sudden_death != null:
 		_restore_stage()
 		sudden_death.reset(stage_bodies.slice(0, (stage.get("boxes", []) as Array).size()))
@@ -252,6 +258,7 @@ func _physics_process(delta: float) -> void:
 			var c: Dictionary = drivers[i].drive(delta)  # 実行役
 			set_control(i, float(c["steer"]), float(c["throttle"]))
 	weapons.step(delta)  # 武器の当たり判定とダメージ、飛んでいる弾
+	drums.step(delta)  # ドラム缶を削り、誘爆させる
 	for i: int in 2:
 		_boost_pads(i, delta)  # 加速板
 	_unstick(delta)
@@ -588,6 +595,7 @@ func _chaos(n: Vector3, speed: float, power: float) -> void:
 
 ## victim に amount のダメージ（全体の倍率と、後ろから受けたときの倍率をかける）。入った量を返す。
 ## from は攻撃が来た位置、label は記録に残す武器の名前。武器（weapons_3d.gd）からも呼ぶ
+## attacker が -1 か victim 自身（ドラム缶の爆発に巻き込まれたときなど）なら、与えた分に数えず、オーバークロックも効かない
 func damage(victim: int, attacker: int, amount: float, from: Vector3, label: String) -> float:
 	if amount <= 0.0 or over or rules[victim].fuse_t >= 0.0 or rules[victim].self_destructed:
 		return 0.0  # 導火線が燃えている機体と、自爆し終えた機体はもうダメージを受けない
@@ -600,10 +608,13 @@ func damage(victim: int, attacker: int, amount: float, from: Vector3, label: Str
 			and rad_to_deg(fwd.angle_to(to_from)) > float(ram["back_angle_deg"]):
 		mult *= float(ram["back_mult"])
 	if skills != null:
-		mult *= skills.taken_mult(victim) * skills.dealt_mult(attacker)  # シールドとオーバークロック
+		mult *= skills.taken_mult(victim)  # シールド
+		if attacker >= 0 and attacker != victim:
+			mult *= skills.dealt_mult(attacker)  # オーバークロック
 	var dmg: float = minf(amount * mult, rules[victim].hp)
 	rules[victim].hp -= dmg
-	rules[attacker].dealt += dmg
+	if attacker >= 0 and attacker != victim:
+		rules[attacker].dealt += dmg
 	rules[victim].damage_since += dmg
 	rules[victim].last_hit_t = time
 	if dmg >= 0.5:

@@ -57,7 +57,7 @@ func setup(cfg: Dictionary, gravity: float) -> void:
 	size = Vector3(float(s[0]), float(s[1]), float(s[2]))
 	mass = float(cfg["mass"])
 	collision_layer = StageBuilder.LAYER_ROBOT
-	collision_mask = StageBuilder.LAYER_STAGE | StageBuilder.LAYER_ROBOT
+	collision_mask = StageBuilder.LAYER_STAGE | StageBuilder.LAYER_ROBOT | StageBuilder.LAYER_PROP
 	continuous_cd = true
 	can_sleep = false
 	# 機体どうしの接触を BattleWorld が知るため（体当たり、詰まり）

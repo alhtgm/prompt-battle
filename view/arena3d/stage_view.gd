@@ -188,6 +188,8 @@ func _add_boost_pad(pad: Dictionary) -> void:
 
 ## 障害物：底が高さ0・高さ1にそろえた3Dモデルを、height 倍して置く（読めなければ当たり判定と同じ円柱）
 func _add_prop(p: Dictionary) -> void:
+	if bool(p.get("movable", false)):
+		return  # 動くドラム缶は view/arena3d/drums3d_view.gd が描く
 	var h: float = float(p["height"])
 	var xform: Transform3D = StageBuilder.prop_transform(p)
 	var scene: Variant = load(str(p["model"])) if ResourceLoader.exists(str(p["model"])) else null

@@ -46,6 +46,8 @@ const GIMMICK_NUMBERS: Dictionary = {
 	"boost.takeoff_sec": 0.0, "boost.cooldown_sec": 0.0, "boost.height_tolerance": 0.0,
 	"sudden_death.start_left_sec": 0.0, "sudden_death.warn_sec": 0.0, "sudden_death.interval_sec": 0.1,
 	"sudden_death.step": 0.01, "sudden_death.min_half": 0.0, "sudden_death.keep_in": 0.0,
+	"drum.mass": 0.01, "drum.hp": 0.1, "drum.melee_dps": 0.0, "drum.radius": 0.1, "drum.full_radius": 0.0,
+	"drum.damage": 0.0, "drum.knockback": 0.0, "drum.pop": 0.0, "drum.chain_delay_sec": 0.0,
 }
 ## battle3d.match に必要な数値と、その下限（"self_right.sec" は match.self_right.sec）
 const MATCH_NUMBERS: Dictionary = {
@@ -275,6 +277,8 @@ func _check_prop_type(t: Variant, w: String) -> void:
 		errors.append("%s：model は3Dモデルの場所（文字）にする" % w)
 	_check_number(d, "height", 0.01, w)
 	_check_number(d, "radius", 0.01, w)
+	if d.has("movable") and not (d["movable"] is bool):
+		errors.append("%s：movable は true か false にする" % w)
 
 
 func _check_prop(e: Dictionary, w: String) -> void:
@@ -294,6 +298,7 @@ func _resolve_props(s: Dictionary) -> void:
 		e["model"] = str(t["model"])
 		e["height"] = float(t["height"])
 		e["radius"] = float(t["radius"])
+		e["movable"] = bool(t.get("movable", false))
 		e["yaw_deg"] = float(e.get("yaw_deg", 0.0))
 
 

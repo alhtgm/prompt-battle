@@ -4,12 +4,13 @@ extends RefCounted
 
 const Data3D := preload("res://battle3d/data3d.gd")
 
-## 当たり判定の層：ステージ（床・坂・壁）と機体
+## 当たり判定の層：ステージ（床・坂・壁）と機体と、動く障害物（ドラム缶）
 const LAYER_STAGE: int = 1
 const LAYER_ROBOT: int = 2
+const LAYER_PROP: int = 4
 
 
-## stage の部品を parent の下に組み立てる。作った StaticBody3D の配列を返す
+## stage の部品を parent の下に組み立てる。作った StaticBody3D の配列を返す（動く障害物は battle3d/drums_3d.gd が作る）
 static func build(parent: Node3D, stage: Dictionary) -> Array[StaticBody3D]:
 	var out: Array[StaticBody3D] = []
 	for b: Dictionary in stage.get("boxes", []):
@@ -21,6 +22,8 @@ static func build(parent: Node3D, stage: Dictionary) -> Array[StaticBody3D]:
 		shape.points = ramp_points(r)
 		out.append(_add_body(parent, shape, ramp_transform(r)))
 	for p: Dictionary in stage.get("props", []):
+		if bool(p.get("movable", false)):
+			continue
 		var shape := CylinderShape3D.new()
 		shape.radius = float(p["radius"])
 		shape.height = float(p["height"])
