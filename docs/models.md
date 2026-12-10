@@ -2,6 +2,8 @@
 
 機体のパーツ（フレーム・武器・スキル）を、仮の箱から3Dモデルに置き換える手順。モデルがないパーツは今までどおり箱で描くので、1つずつ増やしていける。
 
+AI でモデルを作る手順（Spark で画像と3D → Blender で仕上げ → ゲームで確かめる）は `docs/model-pipeline.md`。
+
 読み込む処理は `view/arena/part_models.gd`、機体への組み付けは `view/arena/robot_view.gd`、大きさや質感の調整値は `view/look.gd` の「パーツの3Dモデル」にある。
 
 ## 今入っている仮のモデル
