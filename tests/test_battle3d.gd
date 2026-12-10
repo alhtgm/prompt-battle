@@ -817,6 +817,95 @@ func test_sandbox_camera_modes_switch() -> void:
 	sandbox.queue_free()
 
 
+## 機体 v の見た目の、体の部品（top_level でない GeometryInstance3D）の描画レイヤーを集める
+func _body_layers(n: Node, out: Array[int], keep: Node = null) -> void:
+	if n is GeometryInstance3D:
+		out.append((n as GeometryInstance3D).layers)
+	for c: Node in n.get_children():
+		if c == keep or (c is Node3D and (c as Node3D).top_level):
+			continue
+		_body_layers(c, out, keep)
+
+
+func test_sandbox_first_person() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var sandbox: Node3D = (load("res://view/arena3d/sandbox_3d.tscn") as PackedScene).instantiate()
+	tree.root.add_child(sandbox)
+	await _wait_physics(10)
+	sandbox._cam_mode = sandbox.CAM_FIRST
+	sandbox._apply_cam_mode()
+	check(sandbox.input.tank_controls, "主観では機体から見た操作になる")
+	for k: int in 60:
+		await tree.process_frame
+	var cam: Camera3D = sandbox.camera
+	var view: Node3D = sandbox.robot_views[0]
+	var f: Vector3 = view.global_transform.basis.x
+	var flat := Vector3(f.x, 0, f.z).normalized()
+	var look: Vector3 = -cam.global_transform.basis.z
+	check(cam.global_position.distance_to(view.global_position) < 2.0, "主観ではカメラが機体の目の位置にある（%.2f）" % cam.global_position.distance_to(view.global_position))
+	check(look.dot(flat) > 0.9, "主観ではカメラが機体の前を向く（%.2f）" % look.dot(flat))
+	check(cam.global_position.y > view.global_position.y, "目は機体の中心より上")
+	check(absf(cam.fov - sandbox.FPV_FOV) < 1.0, "主観の視野角になる（%.1f）" % cam.fov)
+	# 自分の機体の体は映さず、相手は映す
+	check_eq(cam.cull_mask & sandbox.FPV_HIDDEN_LAYER, 0, "カメラは隠すレイヤーを映さない")
+	var own: Array[int] = []
+	_body_layers(view, own)
+	check(not own.is_empty() and own.all(func(l: int) -> bool: return l == sandbox.FPV_HIDDEN_LAYER), "自分の機体の体は隠すレイヤーにある")
+	var other: Array[int] = []
+	_body_layers(sandbox.robot_views[1], other)
+	check(not other.is_empty() and other.all(func(l: int) -> bool: return l == sandbox.DEFAULT_LAYER), "相手の機体は映る")
+	# ひっくり返ったら後ろ・上へ引いて機体を映し、起き上がったら目線に戻る
+	var upright: Transform3D = view.global_transform
+	view.global_transform = Transform3D(Basis(Vector3.RIGHT, PI) * upright.basis, upright.origin)
+	for k: int in 5:
+		sandbox._update_first_person(1.0)
+	var to_view: Vector3 = view.global_position - cam.global_position
+	check(to_view.length() > 3.0 and cam.global_position.y > view.global_position.y + 1.0, "ひっくり返ったら後ろ・上へ引く（%.2f）" % to_view.length())
+	check((-cam.global_transform.basis.z).dot(to_view.normalized()) > 0.9, "引いたカメラは機体を向く")
+	view.global_transform = upright
+	for k: int in 5:
+		sandbox._update_first_person(1.0)
+	check(cam.global_position.distance_to(view.global_position) < 2.0, "起き上がったら目線に戻る")
+	# EXモードの人型は背が高いので、目も高い
+	var eye_y: float = cam.global_position.y - view.global_position.y
+	sandbox._set_ex(0, true)
+	for k: int in 30:
+		await tree.process_frame
+	if sandbox.mech_views[0] != null:
+		check(cam.global_position.y - sandbox.robot_views[0].global_position.y > eye_y + 0.5, "EXモードでは目が高い")
+		var mv: Node3D = sandbox.mech_views[0]
+		var mech: Array[int] = []
+		_body_layers(mv, mech, mv.weapon)
+		check(not mech.is_empty() and mech.all(func(l: int) -> bool: return l == sandbox.FPV_HIDDEN_LAYER), "EXモードの人型の体も隠す")
+		if mv.weapon != null:
+			var sword: Array[int] = []
+			_body_layers(mv.weapon, sword)
+			check(not sword.is_empty() and sword.all(func(l: int) -> bool: return l == sandbox.DEFAULT_LAYER), "EXモードの剣は主観でも映る")
+		# 背中の羽根は、背中に付いている間は隠し、飛び立ったら映す
+		if mv.bits != null and not mv.bits.bits.is_empty():
+			var docked: Array[int] = []
+			_body_layers(mv.bits.bits[0].node, docked)
+			check(not docked.is_empty() and docked.all(func(l: int) -> bool: return l == sandbox.FPV_HIDDEN_LAYER), "背中に付いている羽根は主観では隠す")
+			if sandbox._launch_bits(0):
+				for k: int in 2:
+					await tree.process_frame
+				var flying: Array[int] = []
+				_body_layers(mv.bits.bits[0].node, flying)
+				check(flying.all(func(l: int) -> bool: return l == sandbox.DEFAULT_LAYER), "飛び立った羽根は主観でも映る")
+			mv.bits.dock_now()
+	sandbox._set_ex(0, false)
+	check(_finite(cam.global_position), "カメラの位置が壊れない")
+	# ほかのモードに戻すと、体はまた映る（モードは static なので戻しておく）
+	sandbox._cam_mode = sandbox.CAM_KEYS
+	sandbox._apply_cam_mode()
+	for k: int in 2:
+		await tree.process_frame
+	var back: Array[int] = []
+	_body_layers(view, back)
+	check(back.all(func(l: int) -> bool: return l == sandbox.DEFAULT_LAYER), "主観をやめると自分の機体がまた映る")
+	sandbox.queue_free()
+
+
 # ---- ギミック：加速板 ----
 
 ## 別の世界にステージを置く（前のテストの経路探索の網が残っている世界を避ける）
