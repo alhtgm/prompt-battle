@@ -75,8 +75,34 @@ func test_core_does_not_depend_on_agent() -> void:
 
 func test_each_script_has_header_comment() -> void:
 	var files: Array[String] = []
-	for d: String in PURE_DIRS + ["res://tests"]:
+	for d: String in PURE_DIRS + ["res://tests", "res://battle3d"]:
 		_collect(d, files)
 	for path: String in files:
 		var first: String = FileAccess.get_file_as_string(path).get_slice("\n", 0)
 		check(first.begins_with("#"), "%s の先頭に役割のコメントがある" % path)
+
+
+func test_battle3d_keeps_its_rules() -> void:
+	# 3D物理の実験（docs/design-3d.md「守ること」）：ノードは使ってよいが、全体の乱数・画面・Input（手動運転の外）には頼らない
+	var files: Array[String] = []
+	_collect("res://battle3d", files)
+	check(not files.is_empty(), "検査するスクリプトがある")
+	var patterns: Array = []
+	for entry: Array in FORBIDDEN:
+		if entry[2]:
+			var re := RegEx.new()
+			re.compile(entry[0])
+			patterns.append([re, entry[1]])
+	var input_re := RegEx.new()
+	input_re.compile("\\bInput\\s*\\.")
+	for path: String in files:
+		var lines: PackedStringArray = FileAccess.get_file_as_string(path).split("\n")
+		for i: int in lines.size():
+			var code: String = _strip_comment(lines[i])
+			for p: Array in patterns:
+				if (p[0] as RegEx).search(code) != null:
+					check(false, "%s:%d %s" % [path, i + 1, p[1]])
+			if code.contains("res://view/"):
+				check(false, "%s:%d battle3d/ から view/ を読み込んでいる" % [path, i + 1])
+			if not path.ends_with("manual_input.gd") and input_re.search(code) != null:
+				check(false, "%s:%d Input を読むのは manual_input.gd だけにする" % [path, i + 1])

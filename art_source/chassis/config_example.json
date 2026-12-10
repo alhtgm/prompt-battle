@@ -1,0 +1,34 @@
+{
+ "_ant_tex": "<repo>/assets/models/parts/frame_spider_bio_body.jpg",
+ "body_brick": {
+  "path": "<work>/baked3/body_brick.glb"
+ },
+ "body_disc": {
+  "path": "<work>/baked3/body_disc.glb",
+  "cut_bottom": 0.12
+ },
+ "body_wedge": {
+  "path": "<work>/baked3/body_wedge.glb"
+ },
+ "body_dome": {
+  "path": "<work>/baked3/body_dome.glb"
+ },
+ "loco_wheel": {
+  "path": "<work>/baked3/loco_wheel.glb",
+  "yaw": 90,
+  "no_tint": true,
+  "desat": 0.85
+ },
+ "loco_track": {
+  "path": "<work>/baked3/loco_track.glb"
+ },
+ "loco_hover": {
+  "path": "<work>/baked3/loco_hover.glb",
+  "pitch": 90
+ },
+ "loco_leg": {
+  "coxa": "<repo>/assets/models/parts/frame_spider_coxa.glb",
+  "femur": "<repo>/assets/models/parts/frame_spider_femur.glb",
+  "tibia": "<repo>/assets/models/parts/frame_spider_tibia.glb"
+ }
+}
