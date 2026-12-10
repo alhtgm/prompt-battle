@@ -6,6 +6,7 @@ extends Node3D
 const RobotBody := preload("res://battle3d/robot_body.gd")
 const AntLegs := preload("res://view/arena3d/ant_legs.gd")
 const PartModels := preload("res://view/arena/part_models.gd")
+const StageBuilder := preload("res://battle3d/stage_builder.gd")
 
 ## 蟻型の胴体のモデル。前は +x、上は +y。"body" が胴体、leg_N が脚の付け根の目印、weapon_N が銃の付け根の目印
 const MODEL_PATH: String = "res://assets/models/parts/frame_spider.glb"
@@ -14,6 +15,11 @@ const MODEL_LENGTH_RATIO: float = 1.3
 
 ## 1刻みでこれより大きく動いたら、置き直したとみなす
 const JUMP_DIST: float = 3.0
+## 体の上と真上の内積がこれ未満（大きく傾いた・ひっくり返った）なら、見た目の胴体が地面に沈まないように持ち上げる
+## （見た目の胴体は物理の箱より大きいので、背中から落ちると沈む）。地面との余裕（m）と、下ろす速さ（1秒あたり）
+const FLIP_DOT: float = 0.5
+const GROUND_CLEAR: float = 0.02
+const LIFT_SETTLE: float = 8.0
 const METAL := Color(0.47, 0.5, 0.49)
 const DARK := Color(0.17, 0.18, 0.19)
 const BRASS := Color(0.85, 0.55, 0.15)
@@ -36,6 +42,12 @@ var _boost_flames: Array[MeshInstance3D] = []
 var boosting: bool = false
 var _prev: Transform3D
 var _curr: Transform3D
+## 見た目の胴体の大きさ（この見た目の座標。脚と武器・スキルの印は入れない）
+var _shell: AABB
+## 体の真下の地面の高さ（物理の刻みで更新）と、見つかったか。沈まないように持ち上げている量
+var _ground_y: float = 0.0
+var _ground_hit: bool = false
+var _lift: float = 0.0
 
 
 func setup(target: RobotBody, color: Color) -> void:
@@ -50,6 +62,7 @@ func setup(target: RobotBody, color: Color) -> void:
 	_curr = body.global_transform
 	_prev = _curr
 	global_transform = _curr
+	_shell = _local_bounds(self)
 	legs = AntLegs.new()
 	add_child(legs)
 	legs.setup(body, self, METAL, DARK, color, hips)
@@ -185,6 +198,12 @@ func _physics_process(_delta: float) -> void:
 	# 置き直したとき（大きく飛んだとき）は、前の位置からなめらかにつながない
 	_prev = now if _curr.origin.distance_to(now.origin) > JUMP_DIST else _curr
 	_curr = now
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var q := PhysicsRayQueryParameters3D.create(now.origin, now.origin + Vector3.DOWN * 4.0, StageBuilder.LAYER_STAGE)
+	var hit: Dictionary = space.intersect_ray(q)
+	_ground_hit = not hit.is_empty()
+	if _ground_hit:
+		_ground_y = (hit["position"] as Vector3).y
 
 
 func _process(_delta: float) -> void:
@@ -192,10 +211,36 @@ func _process(_delta: float) -> void:
 		return
 	var t: float = Engine.get_physics_interpolation_fraction()
 	global_transform = _prev.interpolate_with(_curr, t)
+	_lift_off_ground(_delta)
 	for fl: MeshInstance3D in _boost_flames:
 		fl.visible = boosting
 		if boosting:
 			fl.scale = Vector3.ONE * (0.8 + 0.4 * absf(sin(float(Time.get_ticks_msec()) * 0.05)))
+
+
+## ひっくり返っている間、見た目の胴体の一番低い所が地面より下に入らないように持ち上げる（上げるのはすぐ、下ろすのはなめらかに）
+func _lift_off_ground(delta: float) -> void:
+	var want: float = 0.0
+	if _ground_hit and _shell.has_volume() and global_transform.basis.y.normalized().dot(Vector3.UP) < FLIP_DOT:
+		var low: float = INF
+		for c: int in 8:
+			low = minf(low, (global_transform * _shell.get_endpoint(c)).y)
+		want = maxf(0.0, _ground_y + GROUND_CLEAR - low)
+	_lift = want if want >= _lift else lerpf(_lift, want, 1.0 - exp(-LIFT_SETTLE * delta))
+	if _lift > 0.0:
+		global_position.y += _lift
+
+
+## n の下にある形（MeshInstance3D）をすべて囲む箱（この見た目の座標）
+func _local_bounds(n: Node) -> AABB:
+	var out := AABB()
+	var first: bool = true
+	for mi: Node in n.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		var box: AABB = (global_transform.affine_inverse() * m.global_transform) * m.get_aabb()
+		out = box if first else out.merge(box)
+		first = false
+	return out
 
 
 func _box(size: Vector3, pos: Vector3, color: Color) -> MeshInstance3D:

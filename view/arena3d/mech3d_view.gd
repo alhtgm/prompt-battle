@@ -114,9 +114,25 @@ const LAND_DROP_MAX: float = 0.32
 const LAND_SEC: float = 0.38
 
 # ---- 置き方 ----
-## 体の上と真上の内積がこれ未満（大きく傾いた・ひっくり返った）なら、見た目も体と一緒に倒す。それまでは坂にこの割合だけ沿わせる
+## 体の上と真上の内積がこれ未満（大きく傾いた・ひっくり返った）なら、人型を地面に寝かせる。それまでは坂にこの割合だけ沿わせる
 const FALL_DOT: float = 0.6
 const SLOPE_FOLLOW: float = 0.3
+## 倒れる・起き上がる：足元を支点に寝かせるまでと、寝た姿勢から立つまでの長さ（秒）
+const FALL_SEC: float = 0.35
+const GETUP_SEC: float = 0.45
+## 寝かせる向き：体の上の向きの水平の成分がこれ以上なら、その向きへ頭を向ける（真上・真下に近いときは前の向きのまま）
+const LIE_DIR_MIN: float = 0.3
+## 寝かせたとき、足元を体の中心から頭と逆へずらす距離（m。胴の真ん中が体の中心に来るように）と、寝る向きが追いつく速さ（1秒あたり）
+const LIE_FEET_BACK: float = 1.2
+const LIE_TURN_RATE: float = 8.0
+## 寝ている・倒れていく間、地面より下に入れない骨と、骨から体の表面までの余裕（m）
+const LIE_GROUND_BONES: Array[String] = ["head", "chest", "pelvis", "backpack", "hand_L", "hand_R", "forearm_L", "forearm_R",
+	"upper_arm_L", "upper_arm_R", "foot_L", "foot_R", "shin_L", "shin_R", "wing_L", "wing_R"]
+const LIE_CLEAR: float = 0.22
+## 余裕を付けきる倒れ具合
+const LIE_CLEAR_FULL: float = 0.5
+## 寝きったあと、浮いている分を地面へ下ろし始める倒れ具合
+const LIE_SETTLE_FROM: float = 0.6
 ## 足元：体の真上から下へ飛ばす光線。体の底から地面までがこれ以下なら地面に立たせ、離れていれば空中の姿勢にする
 const RAY_UP: float = 0.5
 const RAY_LEN: float = 6.0
@@ -240,8 +256,15 @@ var _air_time: float = 0.0
 var _fall_speed: float = 0.0
 var _land_drop: float = 0.0
 var _land_t: float = 99.0
-## 大きく傾いて、見た目も一緒に倒しているか
+## 大きく傾いて、人型を寝かせているか
 var _fallen: bool = false
+## 倒れ具合（0：立っている → 1：寝ている）。倒れる・起き上がる間は途中の値
+var _down: float = 0.0
+## 寝かせる向き（頭の向き。水平）と、立っているときの前（真上・真下を向いたときに使う）、寝かせた姿勢（なめらかに追う）
+var _lie_head: Vector3 = Vector3.ZERO
+var _stand_fwd: Vector3 = Vector3.FORWARD
+var _lie_q: Quaternion = Quaternion.IDENTITY
+var _lie_ready: bool = false
 ## 光線で見つけた地面の高さ（物理の刻みで更新）と、見つかったか
 var _ground_y: float = 0.0
 var _ground_hit: bool = false
@@ -360,7 +383,7 @@ func setup(target: RobotBody, follow_view: Node3D = null) -> void:
 
 ## 通常攻撃のボタンを押した（受け付けたら true）。暴走中は双剣の5連撃を振る
 func attack() -> bool:
-	if not uses_model or berserk.locked():
+	if not uses_model or berserk.locked() or _down > 0.0:
 		return false
 	if berserk.raging():
 		return twin.press()
@@ -370,7 +393,7 @@ func attack() -> bool:
 ## 強攻撃のボタンを押した（受け付けたら true）。走っていれば突き払い、止まっていれば竜巻。弱攻撃の回転の途中でも打ち切って出す。
 ## 暴走中は双剣の連撃を振る
 func heavy_attack() -> bool:
-	if not uses_model or berserk.locked():
+	if not uses_model or berserk.locked() or _down > 0.0:
 		return false
 	if berserk.raging():
 		return twin.press()
@@ -496,11 +519,17 @@ func _process(delta: float) -> void:
 	for step: int in twin.hits:
 		swing_hit.emit(step)
 	twin.hits.clear()
+	# 倒れたら、振っている技は打ち切る
+	if _fallen and (combo.playing >= 0 or twin.playing >= 0):
+		combo.reset()
+		twin.reset()
+		_seg = ""
 	var loco: Pose = _locomotion_pose(delta)
 	var upper: Pose = _upper_pose(loco, delta)
 	_place(delta, upper.root)
 	_gait(delta)
 	_apply(upper)
+	_keep_above_ground()
 	_place_half_b()
 	_update_spin_fx(delta)
 	if trail != null:
@@ -575,6 +604,8 @@ func _locomotion_pose(delta: float) -> Pose:
 	_beast = lerpf(_beast, 1.0 if beast_on else 0.0, 1.0 - exp(-BEAST_RATE * delta))
 	if _beast > 0.001:
 		p = Pose.mix(p, Pose.mix(MechMoves.beast(), MechMoves.beast_run(), _run), _beast)
+	if _down > 0.001:
+		p = Pose.mix(p, MechMoves.down(), smoothstep(0.0, 1.0, _down))
 	return p
 
 
@@ -626,11 +657,15 @@ func _place(delta: float, spin_deg: float) -> void:
 	var xf: Transform3D = follow.global_transform if is_instance_valid(follow) else body.global_transform
 	var body_up: Vector3 = xf.basis.y.normalized()
 	_fallen = body_up.dot(Vector3.UP) < FALL_DOT
-	var up: Vector3 = body_up if _fallen else Vector3.UP.lerp(body_up, SLOPE_FOLLOW).normalized()
+	# 倒れ具合：倒れるときは FALL_SEC、起き上がるときは GETUP_SEC かけて進める
+	var down_want: float = 1.0 if _fallen else 0.0
+	_down = down_want if delta <= 0.0 else move_toward(_down, down_want, delta / (FALL_SEC if _fallen else GETUP_SEC))
+	# 立っているときの置き方：倒れている間（起き上がりの戻り先）は真上を向ける
+	var up: Vector3 = Vector3.UP if _fallen else Vector3.UP.lerp(body_up, SLOPE_FOLLOW).normalized()
 	var fwd: Vector3 = xf.basis.x - up * xf.basis.x.dot(up)
-	if fwd.length_squared() < 1e-6:
-		fwd = up.cross(Vector3.RIGHT)
-	fwd = fwd.normalized()
+	fwd = fwd.normalized() if fwd.length_squared() > 1e-4 else _stand_fwd
+	if not _fallen:
+		_stand_fwd = fwd
 	var bottom: float = xf.origin.y - body.size.y * 0.5
 	var on_ground: bool = not _fallen and _ground_hit and bottom - _ground_y < GROUND_GAP_MAX
 	var target_air: float = 0.0 if on_ground or _fallen else 1.0
@@ -652,6 +687,9 @@ func _place(delta: float, spin_deg: float) -> void:
 		_foot_y = want_y if not _foot_ready or delta <= 0.0 else lerpf(_foot_y, want_y, 1.0 - exp(-FOOT_FOLLOW * delta))
 		_foot_ready = true
 		pos = Vector3(xf.origin.x, _foot_y, xf.origin.z)
+	elif _fallen and _ground_hit:
+		_foot_ready = false
+		pos = Vector3(xf.origin.x, _ground_y, xf.origin.z)
 	else:
 		_foot_ready = false
 		pos = xf.origin - up * (body.size.y * 0.5 + HOVER_FALLBACK)
@@ -659,7 +697,50 @@ func _place(delta: float, spin_deg: float) -> void:
 	var b := Basis(up.cross(fwd), up, fwd)
 	if spin_deg != 0.0:
 		b = Basis(up, deg_to_rad(spin_deg)) * b
-	global_transform = Transform3D(b, pos)
+	if _down <= 0.0:
+		_lie_head = Vector3.ZERO
+		_lie_ready = false
+		global_transform = Transform3D(b, pos)
+		return
+	# 寝かせる：頭は体が倒れた向き（体の上の向きの水平の成分）、顔は体の前の向き（横に倒れたら横向き、後ろなら仰向け、前ならうつ伏せ）
+	var flat_up := Vector3(body_up.x, 0.0, body_up.z)
+	if _fallen and flat_up.length() > LIE_DIR_MIN:
+		_lie_head = flat_up.normalized()
+	elif _lie_head == Vector3.ZERO:
+		_lie_head = -_stand_fwd  # いきなり真っ逆さまのときは仰向け
+	var face: Vector3 = xf.basis.x - _lie_head * xf.basis.x.dot(_lie_head)
+	face = face.normalized() if face.length_squared() > 1e-4 else Vector3.UP
+	var lie_q := Basis(_lie_head.cross(face), _lie_head, face).get_rotation_quaternion()
+	if not _lie_ready or delta <= 0.0:
+		_lie_q = lie_q
+		_lie_ready = true
+	else:
+		_lie_q = _lie_q.slerp(lie_q, 1.0 - exp(-LIE_TURN_RATE * delta))
+	var ground_y: float = _ground_y if _ground_hit else xf.origin.y - body.size.y * 0.5
+	var lie_pos := Vector3(xf.origin.x, ground_y, xf.origin.z) - _lie_head * LIE_FEET_BACK
+	# 足元を支点に倒れる・起き上がる（向きは回し、足元は寝る位置へ寄せる）
+	var k: float = smoothstep(0.0, 1.0, _down)
+	var q: Quaternion = b.get_rotation_quaternion().slerp(_lie_q, k)
+	global_transform = Transform3D(Basis(q), pos.lerp(lie_pos, k))
+
+
+## 倒れていく・寝ている間、骨が地面より下に入らないように体ごと持ち上げる。寝きったら浮いている分は地面へ下ろす
+func _keep_above_ground() -> void:
+	if _down <= 0.0 or not _ground_hit:
+		return
+	var low: float = INF
+	var sk: Transform3D = skeleton.global_transform
+	for bn: String in LIE_GROUND_BONES:
+		var i: int = _bones.get(bn, -1)
+		if i >= 0:
+			low = minf(low, (sk * skeleton.get_bone_global_pose(i).origin).y)
+	if low == INF:
+		return
+	# 余裕は倒れ具合に合わせて付ける（立っているときは足の骨が地面にあるので、いきなり全部付けると跳ね上がる）
+	var need: float = _ground_y + LIE_CLEAR * smoothstep(0.0, LIE_CLEAR_FULL, _down) - low
+	if need < 0.0:
+		need *= smoothstep(LIE_SETTLE_FROM, 1.0, _down)
+	global_position.y += need
 
 
 ## 歩きの進み：速さ（とその場で回る速さ）に合わせて位相を進め、1周期の距離・足の前後の幅・足を上げる高さを決める
