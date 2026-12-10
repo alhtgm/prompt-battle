@@ -99,11 +99,14 @@ const FOV_FOLLOW: float = 8.0
 const FPV_TURN_FOLLOW: float = 12.0
 const FPV_TILT_RATIO: float = 0.4
 const FPV_TILT_FOLLOW: float = 6.0
-## 主観：機体がひっくり返ったら（機体の上の向きと真上の内積がこれ未満）、後ろ・上へ引いて機体を映す。引く距離と、引く・戻る速さ
+## 主観：機体がひっくり返ったら（機体の上の向きと真上の内積がこれ未満）か、試合が決着したら（落下を含む）、後ろ・上へ引いて機体を映す。引く距離と、引く・戻る速さ
 const FPV_OUT_UP_DOT: float = 0.5
 const FPV_OUT_BACK: float = 5.0
 const FPV_OUT_UP: float = 3.0
 const FPV_OUT_FOLLOW: float = 4.0
+## 主観：引いている割合がこれ以上なら、自分の機体の体を映す（引いた所から見て、転んだ・落ちた様子が分かるように。
+## 引き始めはまだ体の中にカメラがあるので、少し離れてから映す）
+const FPV_SHOW_BODY_OUT: float = 0.3
 ## 主観の画面の揺れの倍率（目線は近いので弱める）
 const FPV_SHAKE_RATIO: float = 0.3
 ## 主観で自分の機体の体を描かないための描画レイヤー（20番。カメラはこのレイヤーを映さない）
@@ -551,10 +554,12 @@ func _update_hud() -> void:
 
 func _update_camera(delta: float) -> void:
 	var first: bool = _chase and _cam_mode == CAM_FIRST
-	_update_fpv_hide(_followed if first else -1)
 	camera.fov = lerpf(camera.fov, FPV_FOV if first else CAMERA_FOV, minf(1.0, FOV_FOLLOW * delta))
 	if first:
 		_update_first_person(delta)
+	# 主観で目線にいる間だけ、自分の機体の体を隠す（転んだ・落ちたで引いている間は映す）
+	_update_fpv_hide(_followed if first and _fpv_out < FPV_SHOW_BODY_OUT else -1)
+	if first:
 		return
 	var target: Vector3 = robot_view.global_position
 	if not _chase:
@@ -592,7 +597,7 @@ func _update_camera(delta: float) -> void:
 
 
 ## 主観：カメラを機体の目の位置に置き、機体の前を向かせる。向きは素早く、傾きは弱めて滑らかに追う。
-## ひっくり返ったら後ろ・上へ引いて機体を映す（起き上がったら目線に戻る）
+## ひっくり返ったか決着したら（落下を含む）、後ろ・上へ引いて機体を映す（起き上がったら目線に戻る）
 func _update_first_person(delta: float) -> void:
 	var xf: Transform3D = robot_view.global_transform
 	var fwd: Vector3 = xf.basis.x.normalized()
@@ -606,15 +611,18 @@ func _update_first_person(delta: float) -> void:
 		_cam_yaw = lerp_angle(_cam_yaw, atan2(fwd.z, fwd.x), k_turn)
 	var yaw_fwd: Vector3 = _cam_forward()
 	var upright: bool = up.dot(Vector3.UP) >= FPV_OUT_UP_DOT
+	var pull_out: bool = not upright or world.over
 	# 傾き：坂の上り下りは前の上下の角度、横の傾きはカメラの上の向きで写す（どちらも FPV_TILT_RATIO だけ）
 	var want_pitch: float = asin(clampf(fwd.y, -1.0, 1.0)) * FPV_TILT_RATIO if upright else 0.0
 	var want_up: Vector3 = Vector3.UP.lerp(up, FPV_TILT_RATIO).normalized() if upright else Vector3.UP
 	_fpv_pitch = lerpf(_fpv_pitch, want_pitch, k_tilt)
 	_fpv_up = _fpv_up.lerp(want_up, k_tilt).normalized()
-	_fpv_out = lerpf(_fpv_out, 0.0 if upright else 1.0, k_out)
+	_fpv_out = lerpf(_fpv_out, 1.0 if pull_out else 0.0, k_out)
 	var ex: bool = _ex[_followed] and mech_views[_followed] != null
 	var center: Vector3 = xf.origin
-	var eye: Vector3 = center + Vector3.UP * (FPV_EX_EYE_UP if ex else FPV_EYE_UP) + yaw_fwd * (FPV_EX_EYE_FWD if ex else FPV_EYE_FWD) 		+ yaw_fwd.cross(Vector3.UP) * (FPV_EX_EYE_SIDE if ex else 0.0)
+	var side: Vector3 = yaw_fwd.cross(Vector3.UP)
+	var eye: Vector3 = center + Vector3.UP * (FPV_EX_EYE_UP if ex else FPV_EYE_UP) + yaw_fwd * (FPV_EX_EYE_FWD if ex else FPV_EYE_FWD)
+	eye += side * (FPV_EX_EYE_SIDE if ex else 0.0)
 	var look: Vector3 = yaw_fwd * cos(_fpv_pitch) + Vector3.UP * sin(_fpv_pitch)
 	var eye_q := Quaternion(Basis.looking_at(look, _fpv_up))
 	var pos: Vector3 = eye

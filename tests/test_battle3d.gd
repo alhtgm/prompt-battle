@@ -858,14 +858,28 @@ func test_sandbox_first_person() -> void:
 	var upright: Transform3D = view.global_transform
 	view.global_transform = Transform3D(Basis(Vector3.RIGHT, PI) * upright.basis, upright.origin)
 	for k: int in 5:
-		sandbox._update_first_person(1.0)
+		sandbox._update_camera(1.0)
 	var to_view: Vector3 = view.global_position - cam.global_position
 	check(to_view.length() > 3.0 and cam.global_position.y > view.global_position.y + 1.0, "ひっくり返ったら後ろ・上へ引く（%.2f）" % to_view.length())
 	check((-cam.global_transform.basis.z).dot(to_view.normalized()) > 0.9, "引いたカメラは機体を向く")
+	var pulled: Array[int] = []
+	_body_layers(view, pulled)
+	check(pulled.all(func(l: int) -> bool: return l == sandbox.DEFAULT_LAYER), "引いている間は自分の機体の体を映す")
 	view.global_transform = upright
 	for k: int in 5:
-		sandbox._update_first_person(1.0)
+		sandbox._update_camera(1.0)
 	check(cam.global_position.distance_to(view.global_position) < 2.0, "起き上がったら目線に戻る")
+	var again: Array[int] = []
+	_body_layers(view, again)
+	check(again.all(func(l: int) -> bool: return l == sandbox.FPV_HIDDEN_LAYER), "目線に戻ったら体をまた隠す")
+	# 決着（落下を含む）でも引いて映す
+	sandbox.world.over = true
+	for k: int in 5:
+		sandbox._update_camera(1.0)
+	check(cam.global_position.distance_to(view.global_position) > 3.0, "決着したら引いて機体を映す")
+	sandbox.world.over = false
+	for k: int in 5:
+		sandbox._update_camera(1.0)
 	# EXモードの人型は背が高いので、目も高い
 	var eye_y: float = cam.global_position.y - view.global_position.y
 	sandbox._set_ex(0, true)
