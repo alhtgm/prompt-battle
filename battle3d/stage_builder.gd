@@ -40,6 +40,38 @@ static func build(parent: Node3D, stage: Dictionary) -> Array[StaticBody3D]:
 	return out
 
 
+## マップを区切る光の障壁の、上から見た正方形の内側の半分の大きさ（中心から壁の内側の面まで）
+static func barrier_half(stage: Dictionary, barrier_cfg: Dictionary) -> float:
+	return float(stage["half_size"]) + float(barrier_cfg["margin"])
+
+
+## マップを区切る光の障壁の当たり判定（4枚の壁）を parent の下に組み立てる（rules.json の battle3d.barrier）。
+## 床の高さ 0 から height 上まで、落下線より depth 下まで。サドンデスで崩れる床とは別に持つ
+static func build_barrier(parent: Node3D, stage: Dictionary, barrier_cfg: Dictionary, fall_y: float) -> Array[StaticBody3D]:
+	var out: Array[StaticBody3D] = []
+	var inner: float = barrier_half(stage, barrier_cfg)
+	var t: float = float(barrier_cfg["thickness"])
+	var top: float = float(barrier_cfg["height"])
+	var bottom: float = fall_y - float(barrier_cfg["depth"])
+	var mid: float = inner + t * 0.5
+	var long: float = (inner + t) * 2.0
+	var cy: float = (top + bottom) * 0.5
+	var h: float = top - bottom
+	for k: int in 4:
+		var shape := BoxShape3D.new()
+		var pos: Vector3
+		if k < 2:
+			shape.size = Vector3(t, h, long)
+			pos = Vector3(mid if k == 0 else -mid, cy, 0)
+		else:
+			shape.size = Vector3(long, h, t)
+			pos = Vector3(0, cy, mid if k == 2 else -mid)
+		var body := _add_body(parent, shape, Transform3D(Basis.IDENTITY, pos))
+		body.name = "Barrier%d" % k
+		out.append(body)
+	return out
+
+
 ## 障害物の向きと位置（底面の中心が原点）
 static func prop_transform(p: Dictionary) -> Transform3D:
 	return Transform3D(Basis(Vector3.UP, -deg_to_rad(float(p.get("yaw_deg", 0.0)))), Data3D.vec3(p["pos"]))

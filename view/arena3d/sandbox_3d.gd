@@ -16,6 +16,7 @@ const Data3D := preload("res://battle3d/data3d.gd")
 const BattleWorld := preload("res://battle3d/battle_world.gd")
 const ManualInput := preload("res://battle3d/manual_input.gd")
 const StageView := preload("res://view/arena3d/stage_view.gd")
+const HorizonView := preload("res://view/arena3d/horizon_view.gd")
 const DrumsView := preload("res://view/arena3d/drums3d_view.gd")
 const Robot3DView := preload("res://view/arena3d/robot3d_view.gd")
 const Robot3DFxView := preload("res://view/arena3d/robot3d_fx_view.gd")
@@ -183,6 +184,10 @@ func _ready() -> void:
 	add_child(stage_view)
 	stage_view.setup(world.stage, float(data.cfg["fall_y"]))
 	stage_view.follow(world)
+	var horizon := HorizonView.new()
+	add_child(horizon)
+	horizon.setup(world.stage, data.cfg)
+	horizon.follow(world)
 	var drums_view := DrumsView.new()
 	add_child(drums_view)
 	drums_view.setup(world)
@@ -753,8 +758,7 @@ func _face_camera_to(i: int) -> void:
 
 func _add_lights() -> void:
 	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.1, 0.11, 0.13)
+	HorizonView.configure_environment(env)  # 空と、遠くほどかすむ霞（地平線まで続く荒野）
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.55, 0.58, 0.65)
 	env.ambient_light_energy = 0.6

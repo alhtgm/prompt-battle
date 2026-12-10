@@ -62,6 +62,8 @@ const NAV_NUMBERS: Dictionary = {
 	"cell_size": 0.01, "cell_height": 0.01, "agent_radius": 0.0, "agent_height": 0.01, "max_climb": 0.0,
 	"max_slope_deg": 0.0,
 }
+## battle3d.barrier（マップを区切る光の障壁）に必要な数値と、その下限
+const BARRIER_NUMBERS: Dictionary = {"margin": 0.0, "height": 1.0, "depth": 0.0, "thickness": 0.05}
 ## battle3d.driver に必要な数値と、その下限
 ## 試走場の EXモードの機敏な操作（battle3d.ex_agile）。書いてある数が最小
 const AGILE_NUMBERS: Dictionary = {
@@ -196,6 +198,7 @@ func _load_cfg(battle3d: Variant) -> void:
 	_check_group("gimmicks", GIMMICK_NUMBERS)
 	_check_group("match", MATCH_NUMBERS)
 	_check_group("nav", NAV_NUMBERS)
+	_check_group("barrier", BARRIER_NUMBERS)
 	_check_group("driver", DRIVER_NUMBERS)
 	_check_group("ex_agile", AGILE_NUMBERS)
 	var size: Variant = robot.get("size")

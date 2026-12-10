@@ -30,6 +30,8 @@ var rules: Array[RobotRules] = []
 ## 機体ごとの胴体と足回りの ID（[胴体, 足回り]。空なら蟻型）
 var chassis_ids: Array = []
 var stage_bodies: Array[StaticBody3D] = []
+## マップを区切る光の障壁の当たり判定（4枚。サドンデスで崩れない）
+var barrier_bodies: Array[StaticBody3D] = []
 var nav_region: NavigationRegion3D
 ## 機体ごとの操縦士（agent/agent_brain.gd の形。null なら手動か何もしない）、そのプロンプト、実行役
 var brains: Array = []
@@ -79,6 +81,7 @@ func setup(game_data: Data3D, stage_id: String, robot_count: int = 2) -> void:
 	assert(not stage.is_empty(), "stages3d.json にないステージ：%s" % stage_id)
 	stage_bodies = StageBuilder.build(self, stage)
 	nav_region = StageBuilder.build_nav(self, data.cfg["nav"])
+	barrier_bodies = StageBuilder.build_barrier(self, stage, data.cfg["barrier"], float(data.cfg["fall_y"]))
 	var spawns: Array = stage["spawns"]
 	for i: int in clampi(robot_count, 0, spawns.size()):
 		var r := RobotBody.new()
