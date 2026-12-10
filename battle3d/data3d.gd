@@ -187,6 +187,7 @@ func _load_cfg(battle3d: Variant) -> void:
 	cfg.erase("_notes")
 	_check_number(cfg, "gravity", 0.0, "battle3d")
 	_check_number(cfg, "fall_y", -INF, "battle3d")
+	_check_number(cfg, "fall_stop_depth", 0.0, "battle3d")
 	var robot: Variant = cfg.get("robot")
 	if not (robot is Dictionary):
 		errors.append("rules.json：battle3d.robot を { } で書く")

@@ -149,6 +149,51 @@ func test_drives_into_pit_and_falls() -> void:
 	w.queue_free()
 
 
+func test_fallen_robot_stops_below_fall_line() -> void:
+	# 落ちた機体は、決着のあとも落ち続けず、落下線の少し下（fall_stop_depth）で止まる
+	var w := _world(2)
+	w.place_robot(0, Vector3(12, 0, 12), 0)  # 北東の角の穴の上
+	w.place_robot(1, Vector3(-6, 0, -6), 0)
+	await _wait_physics(360)  # 6 秒。止めなければ 150 m 以上落ちる
+	var fall_y: float = float(w.data.cfg["fall_y"])
+	var p: Vector3 = w.robots[0].global_position
+	check(_finite(p), "高さが壊れない（%s）" % str(p))
+	check(w.over and w.result.get("reason") == BattleWorld.REASON_FALL, "落下で決着する")
+	check(p.y < fall_y, "落下線より下にいる（%.2f）" % p.y)
+	check(absf(p.y - w.fall_stop_y()) < 0.1, "止める高さで止まる（%.2f、止める高さ %.2f）" % [p.y, w.fall_stop_y()])
+	check(w.robots[0].linear_velocity.length() < 1.0, "止まっている（速さ %.2f）" % w.robots[0].linear_velocity.length())
+	check(w.robots[1].global_position.y > fall_y, "落ちていない機体はそのまま")
+	w.restart()
+	await _wait_physics(30)
+	check(w.robots[0].global_position.y > -0.5, "やり直すと止めた機体もステージへ戻る（%.2f）" % w.robots[0].global_position.y)
+	w.queue_free()
+
+
+func test_sandbox_camera_stays_above_fall_line() -> void:
+	# 試走場で見ている機体が外周から落ちても、カメラは落下線より下へ追わず、落ちていない機体を映す
+	var tree := Engine.get_main_loop() as SceneTree
+	var sandbox: Node3D = (load("res://view/arena3d/sandbox_3d.tscn") as PackedScene).instantiate()
+	tree.root.add_child(sandbox)
+	await _wait_physics(10)
+	var w: BattleWorld = sandbox.world
+	var fall_y: float = float(w.data.cfg["fall_y"])
+	var edge: float = float(w.stage["half_size"]) + 2.5  # 外周と障壁の間の穴
+	var followed: int = sandbox._followed
+	w.place_robot(followed, Vector3(edge, 0, 0), 0)
+	for k: int in 240:
+		await tree.physics_frame
+		await tree.process_frame
+	var cam: Vector3 = sandbox.camera.global_position
+	check(w.has_fallen(followed), "見ている機体は落ちた（%.2f）" % w.robots[followed].global_position.y)
+	check(_finite(cam), "カメラの位置が壊れない（%s）" % str(cam))
+	check(cam.y > fall_y, "カメラは落下線より上にいる（%.2f）" % cam.y)
+	if not w.has_fallen(1 - followed):
+		check_eq(sandbox._cam_subject(), 1 - followed, "落ちていない相手を映す")
+		var other: Vector3 = w.robots[1 - followed].global_position
+		check(cam.distance_to(other) < 30.0, "カメラが相手の近くにいる（%.1f m）" % cam.distance_to(other))
+	sandbox.queue_free()
+
+
 func test_sandbox_scene_runs() -> void:
 	# 試走場（view/arena3d/sandbox_3d.tscn）が画面なしでもエラーなく動き、機体の見た目が物理の体に付いていく
 	var tree := Engine.get_main_loop() as SceneTree
