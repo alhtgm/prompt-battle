@@ -179,6 +179,9 @@ var stages_by_id: Dictionary[String, Dictionary] = {}
 var first_stage_id: String = ""
 ## 読み込みと検証で見つかった問題（空なら正常）
 var errors: PackedStringArray = PackedStringArray()
+## 抽選と選択肢から外すパーツの型の ID（ID → true）。本編を3Dのバトルで遊ぶとき、3Dでまだ動かないパーツを外す。
+## get_part では引ける（外しても型の情報は残す）
+var excluded_part_ids: Dictionary = {}
 
 
 ## フォルダから4ファイルを読む。問題がなければ true
@@ -214,10 +217,11 @@ func load_from_values(parts_json: Variant, perks_json: Variant, rules_json: Vari
 
 
 ## ある種類の型をデータファイルの順で返す
+## kind のパーツの型（excluded_part_ids に入れたものは除く。抽選と選択肢に使う）
 func defs_of_kind(kind: String) -> Array[PartDef]:
 	var out: Array[PartDef] = []
 	for d: PartDef in parts:
-		if d.kind == kind:
+		if d.kind == kind and not excluded_part_ids.has(d.id):
 			out.append(d)
 	return out
 

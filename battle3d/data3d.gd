@@ -124,7 +124,59 @@ func load_dir(dir: String = "res://data") -> bool:
 	if not game_data.load_dir(dir):
 		errors.append_array(game_data.errors)
 		ok = false
+	var mg_errs: PackedStringArray = check_main_game()
+	if not mg_errs.is_empty():
+		errors.append_array(mg_errs)
+		ok = false
 	return ok
+
+
+## 本編で3Dのバトルを使う設定（battle3d.main_game）。書いていなければ空
+func main_game() -> Dictionary:
+	var mg: Variant = cfg.get("main_game", {})
+	return mg if mg is Dictionary else {}
+
+
+## battle3d.main_game を確かめる（書いていなければ何もしない）。ステージ・胴体・足回り・フレームの ID がそろっているか
+func check_main_game() -> PackedStringArray:
+	var errs := PackedStringArray()
+	if not cfg.has("main_game"):
+		return errs
+	var mg: Variant = cfg["main_game"]
+	if not (mg is Dictionary):
+		errs.append("rules.json：battle3d.main_game を { } で書く")
+		return errs
+	var st: Variant = (mg as Dictionary).get("stages")
+	if not (st is Array) or (st as Array).is_empty():
+		errs.append("rules.json：battle3d.main_game.stages にステージの ID を1つ以上書く")
+	else:
+		for id: Variant in st:
+			if not stages_by_id.has(str(id)):
+				errs.append("rules.json：battle3d.main_game.stages の %s が stages3d.json にない" % str(id))
+	for key: String in ["hp_ref"]:
+		if not _is_finite_number((mg as Dictionary).get(key)) or float(mg[key]) <= 0.0:
+			errs.append("rules.json：battle3d.main_game.%s は 0 より大きい数にする" % key)
+	var pen: Variant = (mg as Dictionary).get("speed_penalty_ref")
+	if not _is_finite_number(pen) or float(pen) < 0.0 or float(pen) >= 1.0:
+		errs.append("rules.json：battle3d.main_game.speed_penalty_ref は 0 以上 1 未満の数にする")
+	var frames: Variant = (mg as Dictionary).get("frames", {})
+	if not (frames is Dictionary):
+		errs.append("rules.json：battle3d.main_game.frames を { } で書く")
+		return errs
+	for fid: Variant in frames:
+		var f: Variant = frames[fid]
+		if game_data != null and game_data.get_part(str(fid)) == null:
+			errs.append("rules.json：battle3d.main_game.frames の %s が parts.json にない" % str(fid))
+		if not (f is Dictionary):
+			errs.append("rules.json：battle3d.main_game.frames.%s を { } で書く" % str(fid))
+			continue
+		var body: String = str((f as Dictionary).get("body", ""))
+		var loco: String = str((f as Dictionary).get("loco", ""))
+		if body.is_empty() != loco.is_empty():
+			errs.append("rules.json：battle3d.main_game.frames.%s は body と loco を両方書くか、両方空にする（蟻型）" % str(fid))
+		elif not body.is_empty() and (Chassis3D.find(chassis, "bodies", body).is_empty() or Chassis3D.find(chassis, "locos", loco).is_empty()):
+			errs.append("rules.json：battle3d.main_game.frames.%s の胴体か足回りが chassis3d.json にない" % str(fid))
+	return errs
 
 
 ## 武器の型（parts.json）。なければ null

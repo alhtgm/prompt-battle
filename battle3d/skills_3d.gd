@@ -22,6 +22,11 @@ class Slot:
 	var active_t: float = 0.0
 	## 残りの使用回数。-1 は無制限
 	var charges: int = -1
+	## 抽選したステータス（本編のパーツの実物）。ないものは範囲の真ん中
+	var stats: Dictionary = {}
+
+	func stat(stat_name: String) -> float:
+		return float(stats[stat_name]) if stats.has(stat_name) else Data3D.mid_stat(def, stat_name)
 
 	func is_ready() -> bool:
 		return cd <= 0.0 and active_t <= 0.0 and charges != 0 and def.behavior != "self_destruct"
@@ -39,17 +44,26 @@ func _init(battle_world: Node3D) -> void:
 	world = battle_world
 
 
+## 3Dで動くスキルか（parts.json のスキルのID）
+func supports(id: String) -> bool:
+	var def: GameData.PartDef = world.data.skill_def(id)
+	return def != null and SUPPORTED.has(def.behavior)
+
+
 ## 機体 i にスキルを付ける（parts.json のスキルのID）。3Dでまだ動かないスキルと、ないIDは付けずに返す
-func set_skills(i: int, ids: Array) -> PackedStringArray:
+## stats は ids と同じ順の、抽選したステータスの辞書（本編のパーツの実物）。なければ範囲の真ん中
+func set_skills(i: int, ids: Array, stats: Array = []) -> PackedStringArray:
 	var skipped := PackedStringArray()
 	var list: Array[Slot] = []
-	for id: Variant in ids:
-		var def: GameData.PartDef = world.data.skill_def(str(id))
-		if def == null or not SUPPORTED.has(def.behavior):
-			skipped.append(str(id))
+	for k: int in ids.size():
+		var id: String = str(ids[k])
+		if not supports(id):
+			skipped.append(id)
 			continue
 		var s := Slot.new()
-		s.def = def
+		s.def = world.data.skill_def(id)
+		if k < stats.size() and stats[k] is Dictionary:
+			s.stats = (stats[k] as Dictionary).duplicate()
 		list.append(s)
 	slots[i] = list
 	reset_robot(i)
@@ -129,7 +143,7 @@ func taken_mult(i: int) -> float:
 	var m: float = 1.0
 	for s: Slot in slots[i]:
 		if s.def.behavior == "shield" and s.active_t > 0.0:
-			m *= 1.0 - clampf(Data3D.mid_stat(s.def, "damage_cut"), 0.0, 1.0)
+			m *= 1.0 - clampf(s.stat("damage_cut"), 0.0, 1.0)
 	return m
 
 
@@ -138,7 +152,7 @@ func dealt_mult(i: int) -> float:
 	var m: float = 1.0
 	for s: Slot in slots[i]:
 		if s.def.behavior == "overclock" and s.active_t > 0.0:
-			m *= maxf(0.0, Data3D.mid_stat(s.def, "damage_mult"))
+			m *= maxf(0.0, s.stat("damage_mult"))
 	return m
 
 
@@ -191,7 +205,7 @@ func step(delta: float) -> void:
 		for s: Slot in slots[i]:
 			if s.def.behavior == "booster" and s.active_t > 0.0:
 				var cfg: Dictionary = world.data.cfg["skills"]["booster"]
-				speed_mult = maxf(speed_mult, Data3D.mid_stat(s.def, "speed_mult"))
+				speed_mult = maxf(speed_mult, s.stat("speed_mult"))
 				accel_mult = maxf(accel_mult, float(cfg["accel_mult"]))
 		if rr.fuse_t >= 0.0:
 			var sd: Slot = self_destruct_slot(i)
@@ -227,7 +241,7 @@ func _use(i: int, s: Slot) -> void:
 		"repair":
 			var rr = world.rules[i]
 			var before: float = rr.hp
-			rr.hp = minf(rr.max_hp, rr.hp + Data3D.mid_stat(s.def, "heal"))
+			rr.hp = minf(rr.max_hp, rr.hp + s.stat("heal"))
 			e["heal"] = rr.hp - before
 		"shockwave":
 			var cfg: Dictionary = world.data.cfg["skills"]["shockwave"]
@@ -238,7 +252,7 @@ func _use(i: int, s: Slot) -> void:
 				var en = world.robots[en_i]
 				var out: Vector3 = _flat(en.global_position - r.global_position)
 				out = out.normalized() if out.length_squared() > 1e-4 else _flat(r.global_transform.basis.x).normalized()
-				en.linear_velocity += out * Data3D.mid_stat(s.def, "knockback") / maxf(0.01, en.mass) \
+				en.linear_velocity += out * s.stat("knockback") / maxf(0.01, en.mass) \
 					+ Vector3.UP * float(cfg["pop"])
 				world.rules[en_i].trigger = "吹き飛ばされた"
 		"emp":
@@ -248,7 +262,7 @@ func _use(i: int, s: Slot) -> void:
 			e["hit"] = en_i >= 0
 			if en_i >= 0:
 				var er = world.rules[en_i]
-				er.stun_t = maxf(er.stun_t, Data3D.mid_stat(s.def, "stun_sec"))
+				er.stun_t = maxf(er.stun_t, s.stat("stun_sec"))
 				er.trigger = "動けなくされた"
 				er.notes.append("EMPで停止")
 	world.log.append(e)
@@ -269,7 +283,7 @@ func _explode(i: int, s: Slot) -> void:
 	if en_i >= 0:
 		var en = world.robots[en_i]
 		world.blasting = true
-		dmg = world.damage(en_i, i, Data3D.mid_stat(s.def, "blast_damage"), me.global_position, s.def.name)
+		dmg = world.damage(en_i, i, s.stat("blast_damage"), me.global_position, s.def.name)
 		world.blasting = false
 		var out: Vector3 = _flat(en.global_position - me.global_position)
 		out = out.normalized() if out.length_squared() > 1e-4 else Vector3.RIGHT

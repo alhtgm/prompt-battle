@@ -14,6 +14,8 @@ const SuddenDeath3D := preload("res://battle3d/sudden_death_3d.gd")
 const Drums3D := preload("res://battle3d/drums_3d.gd")
 const Chassis3D := preload("res://battle3d/chassis3d.gd")
 const Rng := preload("res://core/rng.gd")
+const Build := preload("res://core/build.gd")
+const GameData := preload("res://core/game_data.gd")
 
 const REASON_FALL: String = "fall"
 const REASON_DESTROYED: String = "destroyed"
@@ -29,6 +31,8 @@ var robots: Array[RobotBody] = []
 var rules: Array[RobotRules] = []
 ## 機体ごとの胴体と足回りの ID（[胴体, 足回り]。空なら蟻型）
 var chassis_ids: Array = []
+## 機体ごとの本編のフレーム（set_build で決める。{"name", "hp", "speed_penalty"}。空なら試作機）
+var frame_info: Array = []
 var stage_bodies: Array[StaticBody3D] = []
 ## マップを区切る光の障壁の当たり判定（4枚。サドンデスで崩れない）
 var barrier_bodies: Array[StaticBody3D] = []
@@ -88,6 +92,7 @@ func setup(game_data: Data3D, stage_id: String, robot_count: int = 2) -> void:
 		r.name = "Robot%d" % i
 		r.setup(data.robot_cfg(), float(data.cfg["gravity"]))
 		chassis_ids.append(["", ""])
+		frame_info.append({})
 		add_child(r)
 		robots.append(r)
 		rules.append(RobotRules.new())
@@ -105,8 +110,8 @@ func setup(game_data: Data3D, stage_id: String, robot_count: int = 2) -> void:
 
 
 ## 機体 i に武器を付ける（parts.json の武器のID）。3Dでまだ動かない武器と、ないIDは付けずに返す
-func set_weapons(i: int, ids: Array) -> PackedStringArray:
-	var skipped: PackedStringArray = weapons.set_weapons(i, ids)
+func set_weapons(i: int, ids: Array, stats: Array = []) -> PackedStringArray:
+	var skipped: PackedStringArray = weapons.set_weapons(i, ids, stats)
 	if brains[i] != null:
 		brains[i].begin(prompts[i], build_summary(i), data.rules_all)
 	return skipped
@@ -126,8 +131,8 @@ func set_brain(i: int, brain: Variant, prompt: String = "") -> void:
 
 
 ## 機体 i にスキルを付ける（parts.json のスキルのID）。3Dでまだ動かないスキルと、ないIDは付けずに返す
-func set_skills(i: int, ids: Array) -> PackedStringArray:
-	var skipped: PackedStringArray = skills.set_skills(i, ids)
+func set_skills(i: int, ids: Array, stats: Array = []) -> PackedStringArray:
+	var skipped: PackedStringArray = skills.set_skills(i, ids, stats)
 	if brains[i] != null:
 		brains[i].begin(prompts[i], build_summary(i), data.rules_all)
 	return skipped
@@ -156,11 +161,45 @@ func set_chassis(i: int, body_id: String, loco_id: String) -> void:
 	reset_robot(i)
 
 
-## 操縦士に渡す機体の説明（今のバトルの BattleSim.build_summary と同じ形。フレームはまだ共通の試作機）
+## 本編の機体（core/build.gd）で組む：フレームから胴体・足回り・HP・最高速度を決め（rules.json の battle3d.main_game）、
+## 抽選したステータスのまま武器とスキルを付ける。HP を満タンにして出る位置へ戻す。3Dでまだ動かないパーツの ID を返す
+func set_build(i: int, build: Build) -> PackedStringArray:
+	var skipped := PackedStringArray()
+	if i < 0 or i >= robots.size() or build == null or build.frame == null:
+		return skipped
+	var mg: Dictionary = data.main_game()
+	var fid: String = build.frame.def_id
+	var hp: float = build.frame.get_stat("hp", float(mg.get("hp_ref", 120.0)))
+	var pen: float = build.frame.get_stat("speed_penalty", 0.0)
+	var fdef: GameData.PartDef = data.game_data.get_part(fid) if data.game_data != null else null
+	chassis_ids[i] = Chassis3D.frame_ids(mg, fid)
+	robots[i].setup(Chassis3D.make_frame_cfg(data.robot_cfg(), data.chassis, mg, fid, hp, pen), float(data.cfg["gravity"]))
+	frame_info[i] = {"name": fdef.name if fdef != null else fid, "hp": hp, "speed_penalty": pen}
+	rules[i].reset(float(robot_cfg(i)["max_hp"]))
+	robots[i].disabled = false
+	reset_robot(i)
+	var ids: Array = []
+	var stats: Array = []
+	for w: Variant in build.weapons:
+		ids.append(w.def_id)
+		stats.append((w.stats as Dictionary).duplicate())
+	skipped.append_array(set_weapons(i, ids, stats))
+	ids = []
+	stats = []
+	for sk: Variant in build.skills:
+		ids.append(sk.def_id)
+		stats.append((sk.stats as Dictionary).duplicate())
+	skipped.append_array(set_skills(i, ids, stats))
+	return skipped
+
+
+## 操縦士に渡す機体の説明（今のバトルの BattleSim.build_summary と同じ形。本編のフレームがなければ共通の試作機）
 func build_summary(i: int) -> Dictionary:
 	var rc: Dictionary = robot_cfg(i)
+	var fi: Dictionary = frame_info[i] if i < frame_info.size() else {}
 	return {
-		"frame": {"name": "試作機", "hp": float(rc["max_hp"]), "speed_penalty": 0.0, "mass": float(rc["mass"])},
+		"frame": {"name": str(fi.get("name", "試作機")), "hp": float(rc["max_hp"]),
+			"speed_penalty": float(fi.get("speed_penalty", 0.0)), "mass": float(rc["mass"])},
 		"weapons": weapons.summary(i) if weapons != null else [],
 		"skills": skills.summary(i) if skills != null else [],
 	}
@@ -284,6 +323,7 @@ func _think(i: int) -> void:
 	if flipped and not r.was_flipped:
 		r.trigger = "ひっくり返された"
 		r.notes.append("ひっくり返された")
+		log.append({"type": "flip", "t": time, "robot": i})
 	r.was_flipped = flipped
 	var en_near: bool = Observation3D.near_pit(self, robots[1 - i].global_position,
 		float(data.cfg["driver"]["near_pit_dist"]))
@@ -519,6 +559,18 @@ func _check_over() -> void:
 		_finish(winner, REASON_TIME)
 
 
+## 今の残りHPで、時間切れと同じ決め方ですぐ決着させる（本編の「最後まで飛ばす」。もう決着していれば何もしない）
+func end_by_time() -> void:
+	if over or robots.size() < 2:
+		return
+	var r0: float = rules[0].hp_ratio()
+	var r1: float = rules[1].hp_ratio()
+	var winner: int = -1
+	if absf(r0 - r1) >= float(_match()["draw_hp_ratio_diff"]):
+		winner = 0 if r0 > r1 else 1
+	_finish(winner, REASON_TIME)
+
+
 func _finish(winner: int, reason: String) -> void:
 	over = true
 	result = {"winner": winner, "reason": reason, "t": time}
@@ -607,8 +659,9 @@ func damage(victim: int, attacker: int, amount: float, from: Vector3, label: Str
 	var fwd: Vector3 = _flat(r.global_transform.basis.x)
 	var to_from: Vector3 = _flat(from - r.global_position)
 	var mult: float = float(ram["damage_scale"])
-	if fwd.length_squared() > 1e-6 and to_from.length_squared() > 1e-6 \
-			and rad_to_deg(fwd.angle_to(to_from)) > float(ram["back_angle_deg"]):
+	var back: bool = fwd.length_squared() > 1e-6 and to_from.length_squared() > 1e-6 \
+			and rad_to_deg(fwd.angle_to(to_from)) > float(ram["back_angle_deg"])
+	if back:
 		mult *= float(ram["back_mult"])
 	if skills != null:
 		mult *= skills.taken_mult(victim)  # シールド
@@ -622,6 +675,9 @@ func damage(victim: int, attacker: int, amount: float, from: Vector3, label: Str
 	rules[victim].last_hit_t = time
 	if dmg >= 0.5:
 		rules[victim].notes.append("被弾:%s:%d" % [label, roundi(dmg)])
+	if dmg > 0.0:
+		# 本編の画面（実況・演出）が読む、今のバトルと同じ形の被弾の記録
+		log.append({"type": "hit", "t": time, "robot": victim, "by": attacker, "weapon": label, "damage": dmg, "back": back})
 	# HPが尽きたら、自爆装置があれば導火線に火がつく（自爆で壊されたときは道連れなのでつかない）
 	if rules[victim].hp <= 0.0 and not blasting and skills != null:
 		skills.arm_fuse(victim)

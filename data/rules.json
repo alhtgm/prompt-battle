@@ -167,7 +167,7 @@
   },
   "battle3d": {
     "_notes": {
-      "about": "3D物理の実験（docs/design-3d.md）の数値。本流のバトルは使わない",
+      "about": "3D物理のバトル（docs/design-3d.md）の数値。本編のひとり用のバトルも main_game の設定でこれを使う",
       "gravity": "重力の強さ（m/s²）",
       "fall_y": "機体の中心がこの高さより下になったら落ちた扱い",
       "ex_agile": "試走場の EXモード（人型メカ）を手で運転するときだけの機敏な操作。加速なしで押した向きへすぐ動き、離すとすぐ止まる。Shift で走る（ダッシュ）、Space で跳ぶ（空中でもう一度跳べる）。ダッシュと跳ぶのはスタミナがあるときだけ",
@@ -224,7 +224,8 @@
       "match": "決着。time_limit_sec は制限時間、draw_hp_ratio_diff は時間切れで引き分けにする残りHPの割合の差",
       "match.self_right": "ひっくり返ったら起き上がる。上の向きが angle_deg より傾いたまま sec 秒たったら、lift だけ持ち上げてまっすぐに戻す",
       "match.rescue": "救出。四隅が接地していないまま、速さ speed 未満（上下の動きも含む）が sec 秒続いたら（壁の上などに乗り上げた）、経路探索の網の上の一番近い所へ戻す。ひっくり返っているときは起き上がりに任せる",
-      "match.stuck": "詰まりの押し離し。2体が触れ合ったまま、どちらも速さ speed 未満が sec 秒続いたら、反対向きに push_speed の速さで押し離す"
+      "match.stuck": "詰まりの押し離し。2体が触れ合ったまま、どちらも速さ speed 未満が sec 秒続いたら、反対向きに push_speed の速さで押し離す",
+      "main_game": "本編（ひとり用の6人戦）のバトルを3D物理で行うときの設定（battle3d/battle3d_backend.gd）。single_player：true ならひとり用の本編のバトルを3Dにする（通信対戦はいつも平面の計算）。stages：ラウンドごとに選ぶ stages3d.json のステージ。hp_ref：parts.json のフレームのHPがこの値のとき、機体のHPを battle3d.robot.max_hp にする（比例させる）。speed_penalty_ref：フレームの速度低下がこの値のとき最高速度を変えない（(1 - 速度低下) ÷ (1 - speed_penalty_ref) をかける）。frames：parts.json のフレームごとの、chassis3d.json の胴体（body）と足回り（loco）。空なら蟻型。HPは胴体の倍率ではなくフレームのHPで決める"
     },
     "gravity": 9.8,
     "fall_y": -5.0,
@@ -434,6 +435,20 @@
       "self_right": { "angle_deg": 80.0, "sec": 3.0, "lift": 0.6 },
       "stuck": { "speed": 0.5, "sec": 4.0, "push_speed": 3.0 },
       "rescue": { "speed": 0.5, "sec": 3.0 }
+    },
+    "main_game": {
+      "single_player": true,
+      "stages": ["terrace", "bowl", "boost", "meadow"],
+      "hp_ref": 120.0,
+      "speed_penalty_ref": 0.12,
+      "frames": {
+        "frame_light":    { "body": "body_disc",  "loco": "loco_hover" },
+        "frame_standard": { "body": "body_brick", "loco": "loco_wheel" },
+        "frame_heavy":    { "body": "body_dome",  "loco": "loco_track" },
+        "frame_wedge":    { "body": "body_wedge", "loco": "loco_wheel" },
+        "frame_tank":     { "body": "body_brick", "loco": "loco_track" },
+        "frame_spider":   { "body": "",           "loco": "" }
+      }
     }
   }
 }

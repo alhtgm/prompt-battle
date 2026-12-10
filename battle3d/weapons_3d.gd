@@ -55,19 +55,28 @@ func _init(battle_world: Node3D) -> void:
 	world = battle_world
 
 
-## 機体 i に武器を付ける（parts.json の武器のID）。3Dでまだ動かない武器と、ないIDは付けずに返す
-func set_weapons(i: int, ids: Array) -> PackedStringArray:
+## 3Dで動く武器か（parts.json の武器のID）
+func supports(id: String) -> bool:
+	var def: GameData.PartDef = world.data.weapon_def(id)
+	return def != null and SUPPORTED.has(def.behavior) and not LEFT_TO_OTHER_BRANCHES.has(def.id)
+
+
+## 機体 i に武器を付ける（parts.json の武器のID）。3Dでまだ動かない武器と、ないIDは付けずに返す。
+## stats は ids と同じ順の、抽選したステータス（{"damage", "knockback"}。本編のパーツの実物）。なければ範囲の真ん中
+func set_weapons(i: int, ids: Array, stats: Array = []) -> PackedStringArray:
 	var skipped := PackedStringArray()
 	var list: Array[Slot] = []
-	for id: Variant in ids:
-		var def: GameData.PartDef = world.data.weapon_def(str(id))
-		if def == null or not SUPPORTED.has(def.behavior) or LEFT_TO_OTHER_BRANCHES.has(def.id):
-			skipped.append(str(id))
+	for k: int in ids.size():
+		var id: String = str(ids[k])
+		if not supports(id):
+			skipped.append(id)
 			continue
+		var def: GameData.PartDef = world.data.weapon_def(id)
+		var st: Dictionary = stats[k] if k < stats.size() and stats[k] is Dictionary else {}
 		var s := Slot.new()
 		s.def = def
-		s.damage = Data3D.mid_stat(def, "damage")
-		s.knockback = Data3D.mid_stat(def, "knockback")
+		s.damage = float(st.get("damage", Data3D.mid_stat(def, "damage")))
+		s.knockback = float(st.get("knockback", Data3D.mid_stat(def, "knockback")))
 		list.append(s)
 	slots[i] = list
 	reset_robot(i)

@@ -18,6 +18,7 @@ const GameClient := preload("res://net/game_client.gd")
 const OnlineScreen := preload("res://view/online/online_screen.gd")
 const DevSession := preload("res://core/dev_session.gd")
 const DevSetupScreen := preload("res://view/dev/dev_setup_screen.gd")
+const Battle3DBackend := preload("res://battle3d/battle3d_backend.gd")
 
 ## ひとりで遊ぶときの、人間のプレイヤーのID
 const HUMAN_ID: int = 0
@@ -52,6 +53,11 @@ var _step_pending: int = 0
 var _shown_round: int = -1
 ## 開発モードの設定（core/dev_session.gd の default_setup の形）。設定画面・やり直し・編集で使い回す（空なら初めて開く）
 var dev_setup: Dictionary = {}
+## ひとりで遊ぶ本編のバトルを3D物理で行うか（rules.json の battle3d.main_game.single_player と両方 true のとき）。
+## テストでは画面に追加する前に false にすると、今までどおり平面の計算で進む
+var use_battle3d: bool = true
+## 本編の3Dのバトルの作り役（battle3d/battle3d_backend.gd）。3Dで遊んでいる間だけある
+var battle3d: Battle3DBackend = null
 
 
 func _ready() -> void:
@@ -202,6 +208,7 @@ func _input(event: InputEvent) -> void:
 func show_title() -> void:
 	set_dev_paused(false)
 	leave_online()
+	_release_battle3d()
 	session = null
 	_shown_phase = ""
 	_show(TitleScreen.new())
@@ -211,6 +218,7 @@ func show_title() -> void:
 func open_dev_mode() -> void:
 	set_dev_paused(false)
 	leave_online()
+	_release_battle3d()
 	session = null
 	_shown_phase = ""
 	if dev_setup.is_empty():
@@ -254,6 +262,7 @@ func open_online() -> void:
 ## 通信対戦につなぐ。host_server なら、このPCで画面なしのサーバーを裏で起動してから自分もつなぐ。問題があれば理由を返す
 func start_online(host: String, port: int, player_name: String, host_server: bool) -> String:
 	leave_online()
+	_release_battle3d()
 	if host_server:
 		var args: PackedStringArray = ["--headless", "--path", ProjectSettings.globalize_path("res://"),
 			"res://net/server_main.tscn", "--", "--port=%d" % port]
@@ -296,7 +305,16 @@ func start_game(seed_value: int = 0) -> void:
 	var setup: Array = [{"name": "あなた", "is_human": true}]
 	for i: int in range(1, int(data.rule("players"))):
 		setup.append({"name": "CPU%d" % i, "is_human": false})
-	session = MatchSession.new(data, seed_value, setup, agents)
+	_release_battle3d()
+	var backend: Battle3DBackend = _make_battle3d()
+	var match_data: GameData = data
+	if backend != null:
+		# 3Dでまだ動かないパーツは配らない（型の情報は main.data から引ける）
+		match_data = GameData.new()
+		match_data.load_dir()
+		for id: String in Battle3DBackend.unsupported_part_ids(match_data):
+			match_data.excluded_part_ids[id] = true
+	session = MatchSession.new(match_data, seed_value, setup, agents, backend)
 	battle_speed = 1.0
 	cinematic_scale = 1.0
 	set_dev_paused(false)
@@ -328,6 +346,8 @@ func _process(delta: float) -> void:
 			if _step_pending > 0:
 				_step_pending -= 1
 				session.update(1.0 / float(data.rule("tick_rate")))
+			if battle3d != null:
+				battle3d.set_speed(0.0)  # 3Dの物理も止める（1コマ送りは平面の計算だけ）
 			# 止めていても、操作（出撃ボタンなど）で段階が変わったら画面は切り替える
 			_sync_screen()
 			return
@@ -339,8 +359,39 @@ func _process(delta: float) -> void:
 	var speed: float = battle_speed if session.phase == MatchSession.PHASE_BATTLE else 1.0
 	if session.phase == MatchSession.PHASE_BATTLE and cinematics and not session.is_online():
 		speed *= cinematic_scale
-	session.update(delta * speed)
+	if battle3d != null:
+		# 3Dの物理は世界が自分の刻みで進むので、速さ（演出の一瞬の停止も）は物理の速さとして渡す。
+		# Engine.time_scale で速くするので、ここに来る delta はもう速さがかかっている
+		battle3d.set_speed(speed if session.phase == MatchSession.PHASE_BATTLE else 1.0)
+		session.update(delta)
+	else:
+		session.update(delta * speed)
 	_sync_screen()
+
+
+## ひとりで遊ぶ本編を3Dで行うなら、3Dのバトルの作り役を作って子に置く。3Dにしないか、データが読めなければ null
+func _make_battle3d() -> Battle3DBackend:
+	if not use_battle3d:
+		return null
+	var b := Battle3DBackend.new()
+	if not b.setup() or not Battle3DBackend.enabled_for_single_player(b.data3d):
+		if not b.data3d.errors.is_empty():
+			push_error("3Dのデータが読めないので、平面のバトルで遊ぶ：\n" + "\n".join(b.data3d.errors))
+		b.free()
+		return null
+	b.name = "Battle3D"
+	add_child(b)
+	battle3d = b
+	return b
+
+
+## 3Dのバトルの作り役を片付け、物理の速さをもとに戻す
+func _release_battle3d() -> void:
+	if battle3d != null:
+		battle3d.release()
+		battle3d.reset_speed()
+		battle3d.queue_free()
+		battle3d = null
 
 
 ## 試合の段階が変わっていれば、対応する画面に切り替える

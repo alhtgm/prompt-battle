@@ -175,6 +175,7 @@ func test_game_screens_follow_an_online_match() -> void:
 	server.start(data, PORT + 2)
 	var main: Node = load("res://view/main.tscn").instantiate()
 	main.use_llm = false
+	main.use_battle3d = false  # 平面の計算で回す前提のテスト（3Dの本編は test_match3d.gd）
 	_tree().root.add_child(main)
 	await _frame()
 	check_eq(main.start_online("127.0.0.1", PORT + 2, "あなた", false), "", "画面からつなげる")

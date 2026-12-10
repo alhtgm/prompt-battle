@@ -65,6 +65,7 @@ func test_play_through_from_title_to_final_ranking() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	var main: Node = load("res://view/main.tscn").instantiate()
 	main.use_llm = false  # テストでは本番の頭脳のサーバーを起動しない
+	main.use_battle3d = false  # 平面の計算で回す前提のテスト（3Dの本編は test_match3d.gd）
 	tree.root.add_child(main)
 	await _frame()
 	check(_is(main.screen, TitleScreen), "最初はタイトル画面")
@@ -161,6 +162,7 @@ func test_draft_screen_cards_summary_tooltip_and_back() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	var main: Node = load("res://view/main.tscn").instantiate()
 	main.use_llm = false
+	main.use_battle3d = false  # 平面の計算で回す前提のテスト（3Dの本編は test_match3d.gd）
 	tree.root.add_child(main)
 	await _frame()
 	check(main.screen.menu_buttons.size() >= 3, "タイトルにメニューのボタンが並ぶ")
@@ -206,6 +208,7 @@ func test_title_robot_swaps_each_turn() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	var main: Node = load("res://view/main.tscn").instantiate()
 	main.use_llm = false
+	main.use_battle3d = false  # 平面の計算で回す前提のテスト（3Dの本編は test_match3d.gd）
 	tree.root.add_child(main)
 	await _frame()
 	var title: Node = main.screen
@@ -230,6 +233,7 @@ func test_result_loot_and_final_screens() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	var main: Node = load("res://view/main.tscn").instantiate()
 	main.use_llm = false
+	main.use_battle3d = false  # 平面の計算で回す前提のテスト（3Dの本編は test_match3d.gd）
 	tree.root.add_child(main)
 	await _frame()
 	main.start_game(777)
@@ -335,6 +339,7 @@ func test_scrap_screens() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	var main: Node = load("res://view/main.tscn").instantiate()
 	main.use_llm = false
+	main.use_battle3d = false  # 平面の計算で回す前提のテスト（3Dの本編は test_match3d.gd）
 	tree.root.add_child(main)
 	await _frame()
 	main.start_game(777)

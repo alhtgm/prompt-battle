@@ -37,6 +37,28 @@ static func make_cfg(base: Dictionary, chassis: Dictionary, body_id: String, loc
 	return cfg
 
 
+## 本編のフレーム（parts.json の frame の ID）に対応する [胴体, 足回り] の ID（rules.json の battle3d.main_game.frames）。
+## 書いていなければ蟻型（["", ""]）
+static func frame_ids(main_game: Dictionary, frame_id: String) -> Array[String]:
+	var f: Variant = (main_game.get("frames", {}) as Dictionary).get(frame_id, {})
+	if not (f is Dictionary):
+		return ["", ""]
+	return [str((f as Dictionary).get("body", "")), str((f as Dictionary).get("loco", ""))]
+
+
+## 本編のフレームで組んだ機体の性能。胴体と足回りの倍率（make_cfg）に、フレームの HP と速度低下を反映する。
+## HP は胴体の倍率ではなく、フレームの HP ÷ hp_ref × 基本の HP。最高速度は (1 - 速度低下) ÷ (1 - speed_penalty_ref) 倍
+static func make_frame_cfg(base: Dictionary, chassis: Dictionary, main_game: Dictionary, frame_id: String,
+		frame_hp: float, speed_penalty: float) -> Dictionary:
+	var ids: Array[String] = frame_ids(main_game, frame_id)
+	var cfg: Dictionary = make_cfg(base, chassis, ids[0], ids[1])
+	var hp_ref: float = maxf(1.0, float(main_game.get("hp_ref", 120.0)))
+	cfg["max_hp"] = maxf(1.0, float(base["max_hp"]) * frame_hp / hp_ref)
+	var pen_ref: float = clampf(float(main_game.get("speed_penalty_ref", 0.0)), 0.0, 0.95)
+	cfg["max_speed"] = float(cfg["max_speed"]) * clampf(1.0 - speed_penalty, 0.05, 1.0) / (1.0 - pen_ref)
+	return cfg
+
+
 ## chassis の list（bodies か locos）から id の項目を探す。なければ空
 static func find(chassis: Dictionary, list: String, id: String) -> Dictionary:
 	for e: Variant in chassis.get(list, []):

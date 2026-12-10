@@ -8,8 +8,11 @@ const ArenaView := preload("res://view/arena/arena_view.gd")
 const Look := preload("res://view/look.gd")
 const PostOverlay := preload("res://view/post_overlay.gd")
 const BattleDirector := preload("res://view/arena/battle_director.gd")
+const Arena3DView := preload("res://view/arena3d/arena3d_view.gd")
 
 const LOG_LINES: int = 6
+## 3Dの試合の早送りの倍率（「最後まで飛ばす」の代わり）
+const FAST_FORWARD_3D: float = 8.0
 ## 頭上の文字どうしの最小のすき間（ピクセル）
 const BUBBLE_GAP: float = 4.0
 const COL_TEXT := Color(0.9, 0.87, 0.8)
@@ -20,6 +23,8 @@ const SIDE_COLORS: Array[Color] = [Color(0.45, 0.78, 1.0), Color(1.0, 0.62, 0.25
 var main: Node
 var arena: Node3D
 var watched_battle: Variant = null
+## 3D物理の試合を映しているとき、その試合の SubViewport（アリーナはその中に置く）
+var arena_viewport: SubViewport = null
 var header: Label
 var side_names: Array[Label] = []
 var side_intents: Array[Label] = []
@@ -48,22 +53,10 @@ func build_ui() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	watched_battle = _pick_battle()
 
-	# 3Dのアリーナ（自分だけの3D空間に、低い解像度で描いて拡大する）
-	var container := SubViewportContainer.new()
-	container.stretch = true
-	container.stretch_shrink = Look.PIXEL_SHRINK
-	container.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	container.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	container.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(container)
-	var vp := SubViewport.new()
-	vp.own_world_3d = true
-	container.add_child(vp)
-	arena = ArenaView.new()
-	vp.add_child(arena)
-	arena.setup(main.data, watched_battle.sim.stage if watched_battle != null else {})
-	if watched_battle != null:
-		arena.bind(watched_battle.sim)
+	if watched_battle != null and "viewport" in watched_battle.sim:
+		_build_arena3d()
+	else:
+		_build_arena()
 	# アリーナだけに強い画面効果（ざらつき・色の段数・周辺の暗さ）をかける。文字の板はこの上に出す
 	var post := PostOverlay.new()
 	add_child(post)
@@ -87,6 +80,9 @@ func build_ui() -> void:
 	top.add_child(row)
 	row.visible = not main.session.is_online()  # 通信対戦では、速さはサーバーが決める
 	var specs: Array = [["1倍", set_speed.bind(1.0)], ["4倍", set_speed.bind(4.0)], ["最後まで飛ばす", skip]]
+	if arena_viewport != null:
+		# 3Dの物理は一気に計算を終えられないので、「飛ばす」は速い早送りにする
+		specs[2] = ["早送り（%d倍）" % roundi(FAST_FORWARD_3D), set_speed.bind(FAST_FORWARD_3D)]
 	if main.agents.llm_server != null:
 		specs.append(["LLMの記録（F2）", toggle_llm_panel])
 	if OS.is_debug_build():
@@ -143,6 +139,60 @@ func build_ui() -> void:
 
 
 ## 開発用の板：右の真ん中に、本番の頭脳への問い合わせを新しい順に並べる
+## 平面の計算の試合を映すアリーナ（自分だけの3D空間に、低い解像度で描いて拡大する）
+func _build_arena() -> void:
+	var container := SubViewportContainer.new()
+	container.stretch = true
+	container.stretch_shrink = Look.PIXEL_SHRINK
+	container.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	container.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	container.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(container)
+	var vp := SubViewport.new()
+	vp.own_world_3d = true
+	container.add_child(vp)
+	arena = ArenaView.new()
+	vp.add_child(arena)
+	arena.setup(main.data, watched_battle.sim.stage if watched_battle != null else {})
+	if watched_battle != null:
+		arena.bind(watched_battle.sim)
+
+
+## 3D物理の試合を映すアリーナ。試合の世界（SubViewport）の中に見た目とカメラを足し、その絵を低い解像度のまま拡大して映す
+func _build_arena3d() -> void:
+	arena_viewport = watched_battle.sim.viewport
+	arena_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_fit_arena_viewport()
+	arena = Arena3DView.new()
+	arena_viewport.add_child(arena)
+	arena.setup(watched_battle.sim, main.battle3d.data3d)
+	var view := TextureRect.new()
+	view.texture = arena_viewport.get_texture()
+	view.stretch_mode = TextureRect.STRETCH_SCALE
+	view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	view.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(view)
+
+
+## 3Dの試合の絵の大きさを、画面の大きさ ÷ 縮める倍率に合わせる
+func _fit_arena_viewport() -> void:
+	if arena_viewport == null or not is_instance_valid(arena_viewport):
+		return
+	var want := Vector2i((get_viewport_rect().size / float(Look.PIXEL_SHRINK)).max(Vector2.ONE))
+	if arena_viewport.size != want:
+		arena_viewport.size = want
+
+
+func _exit_tree() -> void:
+	# 3Dの試合の世界は作り役のものなので、足した見た目だけ外して、描くのをやめる
+	if arena_viewport != null and is_instance_valid(arena_viewport):
+		arena_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		if arena != null and is_instance_valid(arena):
+			arena.queue_free()
+
+
 func _build_llm_panel() -> void:
 	var panel := PanelContainer.new()
 	var style := StyleBoxFlat.new()
@@ -270,6 +320,9 @@ func _fill_prompts() -> void:
 func _process(delta: float) -> void:
 	if main != null and main.session != null and main.session.phase == "battle":
 		arena.paused = main.dev_paused
+		if arena_viewport != null:
+			_fit_arena_viewport()
+			delta /= maxf(Engine.time_scale, 0.001)  # 3Dは物理を Engine.time_scale で速める・遅くするので、演出には実時間を渡す
 		director.update(delta)
 		_dev_camera_keys(delta)
 		refresh()
@@ -381,8 +434,11 @@ func set_speed(x: float) -> void:
 	main.battle_speed = x
 
 
-## 3試合とも決着まで一気に進める
+## 3試合とも決着まで一気に進める（3Dの試合は一気に計算できないので、早送りにする）
 func skip() -> void:
+	if arena_viewport != null:
+		set_speed(FAST_FORWARD_3D)
+		return
 	main.session.run_battles_to_end()
 
 

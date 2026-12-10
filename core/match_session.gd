@@ -33,7 +33,8 @@ class Battle:
 	var ghost_of: int = -1
 	## 両者のプロンプト（観戦で見せるかどうかは画面が決める）
 	var prompts: Array = ["", ""]
-	var sim: BattleSim
+	## 試合の計算。ふつうは BattleSim。3Dの試合の作り役（battle_backend）があれば、それが作った同じ名前で読める包み
+	var sim: Variant
 
 
 var data: GameData
@@ -56,6 +57,10 @@ var battle_end_left: float = -1.0
 
 var _rng: Rng
 var _agents: RefCounted
+## バトルの作り役（なければ平面の計算 BattleSim）。ノードを持つ作り役（battle3d/battle3d_backend.gd）を画面側が渡す。
+## pick_stage(rng, round_no, last_stage_id) -> Dictionary と make_battle(builds, brains, prompts, names, rng, stage, index)
+## -> 試合（BattleSim と同じ名前の over / result / robots / log / step() / run_to_end() を持つ）を呼ぶだけで、型には依存しない
+var battle_backend: Object = null
 var _next_uid: int = 1
 var _draft_picks: Dictionary = {}
 ## 直前に脱落した人の記録（奇数のときの相手）
@@ -64,8 +69,10 @@ var _accum: float = 0.0
 
 
 ## player_setup は {"name": String, "is_human": bool} の配列。agents は agent/default_agents.gd の形
-func _init(game_data: GameData, seed_v: int, player_setup: Array, agents: RefCounted) -> void:
+## backend はバトルの作り役（battle_backend。なければ平面の計算）
+func _init(game_data: GameData, seed_v: int, player_setup: Array, agents: RefCounted, backend: Object = null) -> void:
 	data = game_data
+	battle_backend = backend
 	seed_value = seed_v
 	_rng = Rng.new(seed_v)
 	_agents = agents
@@ -452,6 +459,8 @@ func _start_round() -> void:
 
 ## このラウンドのステージを選ぶ。1ラウンド目は決まったもの、2ラウンド目からは直前と違うものを種から選ぶ
 func _pick_stage() -> Dictionary:
+	if battle_backend != null:
+		return battle_backend.pick_stage(_rng.fork("round/%d/stage" % round_no), round_no, str(stage.get("id", "")))
 	if round_no <= 1 or data.stages.size() <= 1:
 		return data.first_stage()
 	var choices: Array[Dictionary] = []
@@ -514,7 +523,11 @@ func _add_battle(a: int, b: int) -> void:
 		brains.append(_agents.make_brain(humans[side], _rng.fork("round/%d/brain/%d/%d" % [round_no, k, side]),
 			ids[side], humans[1 - side]))
 	bt.prompts = prompts.duplicate()
-	bt.sim = BattleSim.new(data, builds, brains, prompts, names, _rng.fork("round/%d/battle/%d" % [round_no, k]), stage)
+	var battle_rng: Rng = _rng.fork("round/%d/battle/%d" % [round_no, k])
+	if battle_backend != null:
+		bt.sim = battle_backend.make_battle(builds, brains, prompts, names, battle_rng, stage, k)
+	else:
+		bt.sim = BattleSim.new(data, builds, brains, prompts, names, battle_rng, stage)
 	battles.append(bt)
 
 

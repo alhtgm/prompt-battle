@@ -140,6 +140,7 @@ func test_screens_title_setup_battle_edit_restart() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	var main: Node = load("res://view/main.tscn").instantiate()
 	main.use_llm = false
+	main.use_battle3d = false  # 平面の計算で回す前提のテスト（3Dの本編は test_match3d.gd）
 	tree.root.add_child(main)
 	await _frame()
 	check(main.screen is TitleScreen, "最初はタイトル")
