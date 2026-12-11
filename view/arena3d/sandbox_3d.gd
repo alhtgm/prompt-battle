@@ -176,7 +176,9 @@ var hud: Label
 var speed_lines: SpeedLinesView
 var input: ManualInput
 var _chase: bool = true
-var _keys_down: Dictionary = {}
+## 前のフレームに押されていたキー。G でシーンを読み直しても残すため static にする
+## （空に戻ると、押したままの G を新しいシーンが「今押された」と見なして、また読み直してしまう）
+static var _keys_down: Dictionary = {}
 var _shake: float = 0.0
 ## 前のフレームに、見ている機体がブースト中だったか（点火の瞬間を見分ける）
 var _was_boosting: bool = false

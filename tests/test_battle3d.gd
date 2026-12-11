@@ -164,6 +164,34 @@ func test_sandbox_scene_runs() -> void:
 	sandbox.queue_free()
 
 
+func test_sandbox_held_key_not_repressed_after_reload() -> void:
+	# G でシーンを読み直したとき、押したままの G を新しいシーンで「今押された」と見なさない（1回の G でステージが2〜3個飛ぶ不具合）
+	var scene := load("res://view/arena3d/sandbox_3d.tscn") as PackedScene
+	var old_scene: Node3D = scene.instantiate()
+	_send_key(KEY_G, true)
+	check(old_scene._pressed(KEY_G), "G を押した瞬間は「今押された」になる")
+	# 読み直し後の新しいシーン（G はまだ押されたまま）
+	var new_scene: Node3D = scene.instantiate()
+	check(not new_scene._pressed(KEY_G), "読み直した直後、押したままの G は「今押された」にならない")
+	_send_key(KEY_G, false)
+	check(not new_scene._pressed(KEY_G), "離したときは「今押された」にならない")
+	_send_key(KEY_G, true)
+	check(new_scene._pressed(KEY_G), "もう一度押せば「今押された」になる")
+	_send_key(KEY_G, false)
+	new_scene._pressed(KEY_G)
+	old_scene.free()
+	new_scene.free()
+
+
+## キーを押す・離す入力を送る（同じフレームで同じ入力を使い回すとエラーになるので、毎回作る）
+func _send_key(key: Key, pressed: bool) -> void:
+	var ev := InputEventKey.new()
+	ev.physical_keycode = key
+	ev.pressed = pressed
+	Input.parse_input_event(ev)
+	Input.flush_buffered_events()
+
+
 func test_ant_legs_walk_with_tripod_gait() -> void:
 	# 蟻型の脚：歩くと脚が踏み出し、浮いている脚はいつも3本まで（三脚歩行）。脚先は地面の近くにある
 	var tree := Engine.get_main_loop() as SceneTree

@@ -1,10 +1,19 @@
 # Godot 4
 .godot/
 /android/
+# Godot がエディタを開いたとき・--import のときに各自のPCで作り直すファイル（チームではコミットしない）
+*.import
+*.uid
+# glb の読み込み時に Godot が取り出すテクスチャ（assets/models/ にはモデル .glb だけを置く）
+/assets/models/**/*.png
+/assets/models/**/*.jpg
 
 # ビルド成果物
 /build/
 *.tmp
+
+# 自分のPCだけのメモ（変更の記録・起動方法）
+/how-to-run.md
 
 # OS
 .DS_Store
