@@ -192,11 +192,6 @@ static func twin() -> RefCounted:
 	return c
 
 
-## 段の数
-func step_count() -> int:
-	return step_sec.size()
-
-
 func _start(step: int) -> void:
 	playing = step
 	t = 0.0

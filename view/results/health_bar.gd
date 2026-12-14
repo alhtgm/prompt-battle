@@ -32,17 +32,6 @@ func total_sec() -> float:
 	return delay + Look.HP_BAR_HOLD_SEC + Look.HP_BAR_DRAIN_SEC
 
 
-## 動きが終わったか
-func is_done() -> bool:
-	return _t >= total_sec()
-
-
-## 動きを最後まで飛ばす
-func finish_now() -> void:
-	_t = total_sec()
-	queue_redraw()
-
-
 func _process(delta: float) -> void:
 	if _t < total_sec():
 		_t += delta

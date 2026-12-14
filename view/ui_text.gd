@@ -139,11 +139,6 @@ static func part_line(data: GameData, p: PartInstance) -> String:
 	return "%s%s　%s" % [def.name, "（%s）" % how if not how.is_empty() else "", " / ".join(bits)]
 
 
-static func perk_line(data: GameData, perk_id: String) -> String:
-	var perk: GameData.PerkDef = data.get_perk(perk_id)
-	return "%s：%s" % [perk.name, perk.description] if perk != null else perk_id
-
-
 ## バトルの出来事1つを実況の行にする。表示しないものは空文字
 static func event_line(e: Dictionary, names: Array) -> String:
 	var t: String = "%5.1f秒 " % float(e.get("t", 0.0))

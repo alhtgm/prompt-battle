@@ -506,11 +506,6 @@ func berserk_key(key: int) -> bool:
 	return uses_model and berserk.press(key, _time)
 
 
-## いま振っている連撃（暴走中は双剣）
-func active_combo() -> RefCounted:
-	return twin if berserk.raging() else combo
-
-
 ## 剣が相手に届いたとき（画面が swing_hit を受けて、届くと決めたら呼ぶ）。振りを一瞬止め、当たった所を光らせる
 func confirm_hit(step: int, pos: Vector3) -> void:
 	_hit_flash = 1.0

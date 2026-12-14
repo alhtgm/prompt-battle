@@ -155,10 +155,6 @@ func hit(from_world: Vector3) -> void:
 	_hit_sparks.restart()
 
 
-func is_visible_shield() -> bool:
-	return state != State.OFF
-
-
 func _enter(next: State) -> void:
 	state = next
 	phase_t = 0.0
