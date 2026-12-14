@@ -291,10 +291,6 @@ func rule(path: String) -> Variant:
 	return found[1]
 
 
-func has_rule(path: String) -> bool:
-	return _find_rule(path)[0]
-
-
 # ---- 内部 ----
 
 func _find_rule(path: String) -> Array:

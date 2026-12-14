@@ -35,10 +35,6 @@ func text() -> String:
 	return body.get_string_from_utf8()
 
 
-func is_running() -> bool:
-	return state == State.RUNNING
-
-
 ## 少し進める。返すのは今の状態
 func poll() -> State:
 	if state != State.RUNNING:

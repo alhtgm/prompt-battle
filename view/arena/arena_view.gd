@@ -233,11 +233,6 @@ func set_cinematic(focus: Vector3, weight: float, zoom: float) -> void:
 	_cine_target_z = clampf(zoom, 0.0, 1.0)
 
 
-func clear_cinematic() -> void:
-	_cine_target_w = 0.0
-	_cine_target_z = 0.0
-
-
 ## 強い一撃でカメラをぐっと押し込む（strength は 0〜1。すぐ戻る）
 func punch(strength: float) -> void:
 	_punch = maxf(_punch, clampf(strength, 0.0, 1.0))
